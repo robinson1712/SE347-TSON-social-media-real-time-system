@@ -99,7 +99,7 @@ curl -X POST http://localhost:8080/api/posts/<postId>/share -H "Authorization: B
 curl "http://localhost:8080/api/search?q=Nguyen&limit=5" -H "Authorization: Bearer $TOKEN"
 ```
 
-WebSocket (STOMP): chat tại `ws://localhost:8080/ws?token=$TOKEN` (SockJS) hoặc `ws://localhost:8080/ws/websocket?token=$TOKEN` (raw WebSocket, bỏ qua SockJS framing); notification tại `ws://localhost:8080/ws-notifications?token=$TOKEN` (SockJS) hoặc `.../ws-notifications/websocket?token=$TOKEN` (raw) — hai đường dẫn khác nhau vì gateway chỉ route được một service cho mỗi path.
+WebSocket (STOMP): chat tại `ws://localhost:8080/ws/websocket`, thông báo tại `ws://localhost:8080/ws-notifications/websocket`. Trình duyệt gửi `v12.stomp` và `auth.<accessToken>` trong `Sec-WebSocket-Protocol`. Gateway xác thực rồi loại phần chứa token trước khi chuyển tiếp. Client đặt được HTTP header có thể dùng `Authorization: Bearer <accessToken>`.
 
 Swagger UI: **1 điểm truy cập chung** qua gateway tại `http://localhost:8080/swagger-ui.html` — dropdown góc trên bên phải để chuyển qua lại giữa 15 business service (không cần nhớ port riêng từng service nữa). Mỗi service vẫn expose Swagger UI riêng trên port của nó nếu cần test trực tiếp không qua gateway, vd `http://localhost:8084/swagger-ui/index.html` (post-service).
 

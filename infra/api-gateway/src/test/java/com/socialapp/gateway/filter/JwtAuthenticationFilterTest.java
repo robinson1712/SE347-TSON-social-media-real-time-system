@@ -80,4 +80,28 @@ class JwtAuthenticationFilterTest {
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         verify(chain, never()).filter(any());
     }
+
+    @Test
+    void authenticatesNativeSocketAndOnlyForwardsStompProtocols() {
+        String access = tokenProvider.generateAccessToken("alice", List.of("USER"));
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/ws/websocket")
+                        .header("Upgrade", "websocket")
+                        .header("Sec-WebSocket-Protocol", "v12.stomp, auth." + access, "v11.stomp")
+                        .build());
+        filter.filter(exchange, chain).block();
+
+        var forwarded = org.mockito.ArgumentCaptor.forClass(ServerWebExchange.class);
+        verify(chain).filter(forwarded.capture());
+        var headers = forwarded.getValue().getRequest().getHeaders();
+        assertThat(headers.getFirst("X-User-Id")).isEqualTo("alice");
+        assertThat(headers.getFirst("Sec-WebSocket-Protocol")).isEqualTo("v12.stomp, v11.stomp");
+    }
+
+    @Test
+    void acceptsLogoutWithoutAnAccessTokenSoAuthServiceCanRevokeTheRefreshToken() {
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/api/auth/logout").build());
+        filter.filter(exchange, chain).block();
+        verify(chain).filter(any());
+    }
 }

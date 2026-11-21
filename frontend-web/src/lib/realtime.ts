@@ -35,6 +35,7 @@ export function parseFrames(input: string): { frames: Frame[]; rest: string } {
 
 type Options = {
   url: () => string;
+  accessToken: () => string;
   destination: string;
   onMessage: (message: unknown) => void;
   onStatus?: (connected: boolean) => void;
@@ -64,7 +65,7 @@ export class StompConnection {
     const pending = this.pending;
     const url = this.options.url();
     let socket: WebSocket;
-    try { socket = new WebSocket(url, ["v12.stomp", "v11.stomp", "v10.stomp"]); }
+    try { socket = new WebSocket(url, ["v12.stomp", "v11.stomp", "v10.stomp", `auth.${this.options.accessToken()}`]); }
     catch (error) { this.failed(error instanceof Error ? error.message : "Không mở được chat."); return pending; }
     this.socket = socket;
     this.buffer = "";

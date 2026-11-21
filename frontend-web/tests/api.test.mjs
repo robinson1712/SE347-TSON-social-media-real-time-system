@@ -59,6 +59,66 @@ test('failed refresh clears the session without retry loops', available, async t
   assert.equal(client.getSession(), null);
   assert.equal(calls.length, 2);
 });
+test('a temporary failure during refresh preserves the saved session and succeeds on retry', async t => {
+  let refreshes = 0;
+  const { client, calls } = await fixture(t, c => {
+    if (c.path === '/api/auth/refresh') {
+      if (++refreshes === 1) return { status: 503, raw: 'Service unavailable', type: 'text/plain' };
+      return { body: { success: true, data: { accessToken: 'access-new' } } };
+    }
+    return c.authorization === 'Bearer access-new'
+      ? { body: { success: true, data: { id: 'saved-post', authorId: 'user-1' } } }
+      : { status: 401, body: { success: false } };
+  });
+  client.setSession(session);
+  await assert.rejects(client.request('/api/posts/saved-post'), { status: 503 });
+  assert.equal(calls.length, 2);
+  assert.equal(client.getSession()?.accountId, 'user-1');
+  client.restoreSession();
+  assert.deepEqual(await client.request('/api/posts/saved-post'), { id: 'saved-post', authorId: 'user-1' });
+  assert.equal(refreshes, 2);
+});
+test('a non-JSON 401 on the retried request ends the session', async t => {
+  const { client, calls } = await fixture(t, c => c.path === '/api/auth/refresh'
+    ? { body: { success: true, data: { accessToken: 'access-new' } } }
+    : { status: 401, raw: 'Unauthorized', type: 'text/plain' });
+  client.setSession(session);
+  await assert.rejects(client.request('/api/feed/me'), { status: 401 });
+  assert.equal(client.getSession(), null);
+  assert.equal(calls.length, 3);
+});
+test('critical reads retry a rate limit once and writes are never replayed', async t => {
+  let reads = 0;
+  const { client, calls } = await fixture(t, c => {
+    if (c.method === 'GET' && ++reads === 2) return { body: { success: true, data: { id: 'saved-post' } } };
+    return { status: 429, raw: '', type: 'text/plain' };
+  });
+  client.setSession(session);
+  assert.deepEqual(await client.request('/api/posts/saved-post', { retryRateLimit: true }), { id: 'saved-post' });
+  await assert.rejects(client.request('/api/users/me', { retryRateLimit: true }), { status: 429 });
+  await assert.rejects(client.request('/api/posts', { method: 'POST', retryRateLimit: true }), { status: 429 });
+  assert.equal(reads, 4);
+  assert.equal(calls.filter(call => call.method === 'POST').length, 1);
+  assert.equal(client.getSession()?.accountId, 'user-1');
+});
+test('logout clears a copy of the same session in another tab, including after reload', async t => {
+  const key = 'vibesocial.session.v1';
+  const firstStorage = storage(), secondStorage = storage(), sharedStorage = storage();
+  const first = new ApiClient({ storage: firstStorage, logoutStorage: sharedStorage });
+  const second = new ApiClient({ storage: secondStorage, logoutStorage: sharedStorage });
+  first.setSession(session);
+  secondStorage.setItem(key, firstStorage.getItem(key));
+  second.restoreSession();
+  assert.equal(second.getSession()?.accountId, 'user-1');
+  await first.logout();
+  const callsBefore = second.getVersion();
+  second.checkLogout();
+  assert.equal(second.getSession(), null);
+  assert.ok(second.getVersion() > callsBefore);
+  second.setSession({ ...session, accountId: 'user-2' });
+  second.restoreSession();
+  assert.equal(second.getSession()?.accountId, 'user-2');
+});
 test('a delayed 401 for an old token uses the token already refreshed by another request', available, async t => {
   let refreshes = 0;
   const { client } = await fixture(t, async c => {

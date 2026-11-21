@@ -129,6 +129,9 @@ public class AuthService {
 
         Account account = accountRepository.findById(tokenRow.getAccountId())
                 .orElseThrow(() -> new UnauthorizedException("Account not found"));
+        if (account.getStatus() == AccountStatus.BANNED) {
+            throw new UnauthorizedException("Invalid refresh token");
+        }
 
         String accessToken = jwtTokenProvider.generateAccessToken(account.getId(), account.getRoles());
         return new AccessTokenResponse(accessToken);

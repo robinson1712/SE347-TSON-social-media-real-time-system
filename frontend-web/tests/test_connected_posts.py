@@ -140,3 +140,26 @@ async def run(browser):
     report = next(item for item in reversed(requests) if item["path"] == "/api/moderation/reports")
     assert report["body"]["targetId"] == "post-1" and report["body"]["reason"] == "SPAM"
     print("PASS edit failure/retry, delete and direct post fetch; HTTP request audit", flush=True)
+
+    published = next(p for p in control("/__test/state")["posts"] if p["content"] == "Fixture post draft")
+    post_url = f"{BASE_URL}/post/{published['id']}"
+    card = f"#post{published['id']}"
+    await browser.send("Page.navigate", {"url": post_url})
+    await poll(browser, f"document.querySelector('{card} [data-post-text]')?.textContent.trim() === 'Fixture post draft'", "open the newly published post")
+    await asyncio.wait_for(browser.send("Page.reload"), 10)
+    await poll(browser, f"document.querySelector('{card} .author-name')?.getAttribute('href') === '/profile/user-1'", "reload keeps the post and the author", 20)
+    await asyncio.wait_for(browser.send("Runtime.evaluate", {
+        "expression": f"setTimeout(() => window.pb09Tab = window.open({json.dumps(post_url)}, 'pb09-test'), 0)",
+        "userGesture": True,
+    }), 10)
+    await poll(browser, f"window.pb09Tab?.document.querySelector('{card}')", "second tab restores the copied session", 20)
+    await browser.send("Page.bringToFront")
+    await click(browser, '[aria-label="Sign out"]')
+    await poll(browser, "document.querySelector('#login-email') && window.pb09Tab?.document.querySelector('#login-email')", "both tabs sign out", 20)
+    await input_text(browser, "#login-email", "friend@example.test")
+    await input_text(browser, "#login-password", "Passw0rd!test")
+    await click(browser, ".login-submit")
+    await poll(browser, "document.querySelector('.profile-name')?.textContent === 'Bạn Kiểm Thử'", "the next account has its own profile", 20)
+    assert await browser.evaluate("window.pb09Tab.location.pathname === '/login' && !window.pb09Tab.document.querySelector('.profile-name')")
+    await browser.evaluate("window.pb09Tab.close()")
+    print("PASS PB-09 saved post reload, copied session across two tabs, logout and account switch", flush=True)

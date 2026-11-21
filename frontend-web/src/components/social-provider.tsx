@@ -1,7 +1,7 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { MotionConfig } from "motion/react";
-import { api, ApiError, SessionChangedError } from "@/lib/api-client";
+import { api, ApiError, SessionChangedError, type Session } from "@/lib/api-client";
 import { assetUrl, privacyToApi, toComment, toMessage, toPerson, toPost } from "@/lib/adapters";
 import { StompConnection } from "@/lib/realtime";
 import type { CommentDto, ConversationDto, FriendshipDto, GroupDto, MessageDto, NotificationDto, PageDto, PostDto, ProfileDto, StoryDto } from "@/lib/backend";
@@ -25,9 +25,9 @@ async function pages<T extends { id: string }>(path: string): Promise<T[]> {
     if (data.last || !data.content.length || (data.totalPages !== undefined && page + 1 >= data.totalPages)) return unique(result);
   }
 }
-function useSocialState() {
-  const session = useSyncExternalStore(subscribeSession, sessionSnapshot, serverSessionSnapshot);
-  const [ready, setReady] = useState(false), [loading, setLoading] = useState(false), [error, setError] = useState("");
+function useSocialState(session: Session | null) {
+  const ready = true;
+  const [loading, setLoading] = useState(false), [error, setError] = useState("");
   const [people, setPeople] = useState<Person[]>([emptySelf]), [posts, setPosts] = useState<Post[]>([]);
   const [feedIds, setFeedIds] = useState<string[]>([]), [hasMoreFeed, setHasMoreFeed] = useState(false);
   const feedPage = useRef(0), feedPending = useRef(false);
@@ -37,7 +37,11 @@ function useSocialState() {
   const [joined, setJoined] = useState<string[]>([]), [pendingGroups, setPendingGroups] = useState<string[]>([]), [saved, setSaved] = useState<string[]>([]);
   const [stories, setStories] = useState<StoryItem[]>([]), [seenStories, setSeenStories] = useState<string[]>([]), [storyLikes, setStoryLikes] = useState<string[]>([]);
   const [notifications, setNotifications] = useState<NotificationView[]>([]);
-  const [preferences, setPreferences] = useState({ audience: "Public", notifications: true }), [theme, setTheme] = useState("light");
+  const [preferences, setPreferences] = useState({ audience: "Public", notifications: true });
+  const [theme, setTheme] = useState(() => {
+    try { return localStorage.getItem("vibesocial_theme") === "dark" ? "dark" : "light"; }
+    catch { return "light"; }
+  });
   const [composerDraft, setComposerDraft] = useState<ComposerDraft>({ text: "", attachment: null, audience: null });
   const [messageDrafts, setMessageDrafts] = useState<Record<string, string>>({}), [draftAccount, setDraftAccount] = useState("");
   const [storageError, setStorageError] = useState("");
@@ -111,7 +115,10 @@ function useSocialState() {
     setPosts(current => current.map(post => post.id === postId ? { ...post, comments, commentCount: comments.length } : post));
     setTopics(current => current.map(topic => topic.id === postId ? { ...topic, replies: comments.map(comment => `${comment.author}: ${comment.text}`) } : topic));
   }), [perform, ensureProfiles]);
-  const loadPost = useCallback((id: string) => perform(async () => { await hydratePosts([await api.request<PostDto>(`/api/posts/${encodeURIComponent(id)}`)]); }), [perform, hydratePosts]);
+  const loadPost = useCallback((id: string) => perform(async () => {
+    const post = await api.request<PostDto>(`/api/posts/${encodeURIComponent(id)}`, { retryRateLimit: true });
+    await hydratePosts([post]);
+  }), [perform, hydratePosts]);
   const loadTopic = useCallback((id: string) => perform(async () => {
     const dto = await api.request<PostDto>(`/api/posts/${encodeURIComponent(id)}`);
     if (!dto.groupId) throw new ApiError("Bài viết không thuộc thảo luận nhóm.", 404);
@@ -167,7 +174,7 @@ function useSocialState() {
       setLoading(true); setError("");
       try {
         const result = await Promise.allSettled([
-          api.request<ProfileDto>("/api/users/me"), api.request<PostDto[]>("/api/feed/me?page=0&size=20"), pages<ProfileDto>("/api/users/me/friends"), pages<FriendshipDto>("/api/users/me/friend-requests"),
+          api.request<ProfileDto>("/api/users/me", { retryRateLimit: true }), api.request<PostDto[]>("/api/feed/me?page=0&size=20"), pages<ProfileDto>("/api/users/me/friends"), pages<FriendshipDto>("/api/users/me/friend-requests"),
           api.request<{ profile: ProfileDto }[]>("/api/users/me/suggestions?limit=20"), pages<{ id: string; targetId: string; targetType: string }>("/api/saved/mine"),
           pages<GroupDto>("/api/groups"), pages<GroupDto>("/api/groups/me"), api.request<StoryDto[]>("/api/stories/feed"),
         ] as const);
@@ -344,44 +351,36 @@ function useSocialState() {
     const person = profileCache.current.get(dto.authorId);
     setStories(current => unique([{ id: dto.id, authorId: dto.authorId, name: person?.name || dto.authorId, image: dto.mediaUrl, avatar: assetUrl(person?.avatar), mediaType: dto.mediaType || "IMAGE" }, ...current]));
   }), [perform, uploadMedia]);
-  useEffect(() => { void Promise.resolve().then(() => { api.restoreSession(); setReady(true); }); }, []);
   useEffect(() => {
-    if (!ready) return;
     let active = true;
     const urls = objectURLs.current;
     void Promise.resolve().then(async () => {
-      if (!active) return;
-      profileCache.current.clear(); profilePending.current.clear(); groupCache.current.clear(); storyCache.current.clear(); conversationIndex.current.clear(); requestCache.current.clear();
-      knownMessageIds.current.clear();
-      uploadedFiles.current = new WeakMap();
-      setPeople([emptySelf]); setPosts([]); setFeedIds([]); setTopics([]); setCategories([]); setConversations({});
-      setFriends([]); setRequests([]); setFollowing([]); setJoined([]); setPendingGroups([]); setSaved([]); setStories([]); setSeenStories([]); setStoryLikes([]); setNotifications([]); setError(""); setLoading(false);
-      writePreview(null); writeStory(null); setDraftAccount(""); setPreferences({ audience: "Public", notifications: true });
-      if (!session?.accountId) { setComposerDraft({ text: "", attachment: null, audience: null }); setMessageDrafts({}); return; }
+      if (!active || !session?.accountId) return;
       try {
         const raw = localStorage.getItem(`vibesocial.drafts.${session.accountId}`), stored = raw ? JSON.parse(raw) : {};
         setComposerDraft({ text: typeof stored.text === "string" ? stored.text : "", attachment: null, audience: ["Public", "Friends", "Only Me"].includes(stored.audience) ? stored.audience : null });
         setMessageDrafts(stored.messages && typeof stored.messages === "object" ? Object.fromEntries(Object.entries(stored.messages).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {});
         if (stored.preferences && ["Public", "Friends", "Only Me"].includes(stored.preferences.audience)) setPreferences({ audience: stored.preferences.audience, notifications: stored.preferences.notifications !== false });
-        setTheme(localStorage.getItem("vibesocial_theme") === "dark" ? "dark" : "light");
       } catch { setStorageError("Không đọc được tùy chọn trình duyệt. Dữ liệu server không bị ảnh hưởng."); }
       setDraftAccount(session.accountId);
       try { await refreshData(); } catch { /* Retry banner displays errors; failed authentication clears the session. */ }
     });
     return () => { active = false; urls.forEach((_, url) => URL.revokeObjectURL(url)); urls.clear(); };
     // Only account identity owns the data lifecycle; token rotation must preserve loaded data.
-  }, [ready, session?.accountId, refreshData]);
+  }, [session?.accountId, refreshData]);
   useEffect(() => {
-    if (!ready || !session?.accountId) return;
+    if (!session?.accountId) return;
     let active = true;
     let bootRetry: ReturnType<typeof setTimeout> | undefined;
     const endpoint = (path: string) => {
       const base = process.env.NEXT_PUBLIC_WS_BASE_URL || api.baseUrl || window.location.origin, url = new URL(`${base.replace(/\/$/, "")}${path}/websocket`);
-      url.protocol = url.protocol === "https:" || url.protocol === "wss:" ? "wss:" : "ws:"; url.searchParams.set("token", api.getSession()?.accessToken || ""); return url.toString();
+      url.protocol = url.protocol === "https:" || url.protocol === "wss:" ? "wss:" : "ws:";
+      return url.toString();
     };
+    const accessToken = () => api.getSession()?.accessToken || "";
     const boot = () => { void api.request("/api/auth/me").then(() => {
       if (!active) return;
-      const chat = new StompConnection({ url: () => endpoint("/ws"), destination: "/user/queue/messages", onStatus: connected => {
+      const chat = new StompConnection({ url: () => endpoint("/ws"), accessToken, destination: "/user/queue/messages", onStatus: connected => {
         setChatConnected(connected);
         if (connected) void loadConversations().catch(failure => { if (!(failure instanceof SessionChangedError)) writeToast("Đã nối lại chat. Chưa tải bù được lịch sử; hãy mở lại cuộc trò chuyện để thử lại."); });
         if (!connected) {
@@ -389,7 +388,7 @@ function useSocialState() {
           pendingSends.current.clear();
         }
       }, onMessage: data => { void receiveMessage(data as MessageDto).catch(() => {}); }, onError: writeToast });
-      const notify = new StompConnection({ url: () => endpoint("/ws-notifications"), destination: "/user/queue/notifications", onMessage: () => { void refreshNotifications().catch(() => {}); } });
+      const notify = new StompConnection({ url: () => endpoint("/ws-notifications"), accessToken, destination: "/user/queue/notifications", onMessage: () => { void refreshNotifications().catch(() => {}); } });
       chatSocket.current = chat; notificationSocket.current = notify; void chat.connect().catch(() => {}); void notify.connect().catch(() => {});
     }).catch(failure => {
       if (!active || !api.getSession()) return;
@@ -406,7 +405,7 @@ function useSocialState() {
       sends.forEach(pending => { clearTimeout(pending.timeout); pending.reject(new SessionChangedError()); }); sends.clear();
     };
     // Reconnect reads the latest token; do not restart sockets on token refresh.
-  }, [ready, session?.accountId, receiveMessage, refreshNotifications, loadConversations]);
+  }, [session?.accountId, receiveMessage, refreshNotifications, loadConversations]);
   useEffect(() => {
     if (!draftAccount || draftAccount !== session?.accountId) return;
     try { localStorage.setItem(`vibesocial.drafts.${draftAccount}`, JSON.stringify({ text: composerDraft.text, audience: composerDraft.audience, messages: messageDrafts, preferences })); }
@@ -439,7 +438,25 @@ function useSocialState() {
 }
 const SocialContext = createContext<ReturnType<typeof useSocialState> | null>(null);
 export function SocialProvider({ children }: { children: ReactNode }) {
-  const state = useSocialState();
-  return <SocialContext.Provider value={state}><MotionConfig reducedMotion="user">{state.ready ? children : <main className="empty-state" role="status" aria-busy="true">Đang khôi phục phiên…</main>}</MotionConfig></SocialContext.Provider>;
+  const session = useSyncExternalStore(subscribeSession, sessionSnapshot, serverSessionSnapshot);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const stopWatching = api.watchLogout();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      api.restoreSession();
+      setReady(true);
+    });
+    return () => { active = false; stopWatching(); };
+  }, []);
+  return <MotionConfig reducedMotion="user">{ready
+    ? <SocialSession key={api.getVersion()} session={session}>{children}</SocialSession>
+    : <main className="empty-state" role="status" aria-busy="true">Đang khôi phục phiên…</main>}
+  </MotionConfig>;
+}
+function SocialSession({ session, children }: { session: Session | null; children: ReactNode }) {
+  const state = useSocialState(session);
+  return <SocialContext.Provider value={state}>{children}</SocialContext.Provider>;
 }
 export function useSocial() { const state = useContext(SocialContext); if (!state) throw new Error("SocialProvider missing"); return state; }

@@ -31,7 +31,7 @@ function harness() {
     disconnect() {}
   }
   const source = readFileSync(new URL('../src/components/social-provider.tsx', import.meta.url), 'utf8')
-    .replace('    session, ready, loading:', '    __test: { receiveMessage, loadConversations, renderNotifications, setReady, chatSocket }, session, ready, loading:')
+    .replace('    session, ready, loading:', '    __test: { receiveMessage, loadConversations, renderNotifications, chatSocket }, session, ready, loading:')
     + '\nexport { useSocialState };';
   const exports = {};
   runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
@@ -40,7 +40,7 @@ function harness() {
     setTimeout: (...args) => { const timer = setTimeout(...args); timer.unref(); return timer; }, clearTimeout,
     setInterval: () => 1, clearInterval,
   });
-  const render = () => { cursor = 0; effects.length = 0; return exports.useSocialState(); };
+  const render = () => { cursor = 0; effects.length = 0; return exports.useSocialState(session); };
   return { render, effects, sockets, calls, setRequest: fn => { const previous = request; request = (path, options) => fn(path, options, previous); } };
 }
 const message = (id, extra = {}) => ({ id, conversationId: 'chat', senderId: 'self', content: 'same text', sentAt: '2026-10-25T01:00:00Z', ...extra });
@@ -74,7 +74,7 @@ test('late conversation refresh preserves realtime messages and other conversati
 });
 
 test('reconnect backfills history immediately and marks the open conversation read', async () => {
-  const h = harness(); h.render().__test.setReady(true); h.render();
+  const h = harness(); h.render();
   const socketEffect = h.effects.find(effect => effect.toString().includes('new realtime_1.StompConnection'));
   assert.ok(socketEffect, 'socket lifecycle effect located'); socketEffect(); await tick();
   h.sockets[0].options.onStatus(false); h.sockets[0].options.onStatus(true); await tick();
