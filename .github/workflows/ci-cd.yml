@@ -21,6 +21,9 @@ jobs:
     env:
       # Local fixture only: this build is a test artifact, never a production release.
       GATEWAY_UPSTREAM: http://127.0.0.1:3399
+      # Browser smoke replaces the Maps script with a deterministic test double.
+      NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: test-only-maps-key
+      NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID: test-only-map-id
     defaults:
       run:
         working-directory: frontend-web

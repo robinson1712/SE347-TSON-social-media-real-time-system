@@ -6,6 +6,7 @@ import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.dto.PageResponse;
 import com.socialapp.common.security.CurrentUserContext;
 import com.socialapp.post.dto.PlaceResponse;
+import com.socialapp.post.dto.PlaceRatingResponse;
 import com.socialapp.post.dto.PlacePatchRequest;
 import com.socialapp.post.repository.PlaceReadRepository;
 import lombok.RequiredArgsConstructor;
@@ -23,7 +24,19 @@ public class PlaceQueryService {
     private final PlaceReadRepository places;
 
     public PlaceResponse getPlace(String id) {
-        return places.findVisibleById(id).orElseThrow(() -> new ResourceNotFoundException("Place not found"));
+        var place = isAdmin() ? places.findById(id) : places.findVisibleById(id);
+        return place.orElseThrow(() -> new ResourceNotFoundException("Place not found"));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PlaceRatingResponse rating(String id) {
+        getPlace(id);
+        return places.rating(id);
+    }
+
+    private boolean isAdmin() {
+        List<String> roles = CurrentUserContext.getRoles();
+        return CurrentUserContext.isAuthenticated() && roles != null && roles.contains("ADMIN");
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -40,8 +53,7 @@ public class PlaceQueryService {
 
     @Transactional
     public PlaceResponse updatePlace(String id, PlacePatchRequest patch) {
-        List<String> roles = CurrentUserContext.getRoles();
-        if (roles == null || !roles.contains("ADMIN")) throw new ForbiddenException("Admin role required");
+        if (!isAdmin()) throw new ForbiddenException("Admin role required");
         if (patch == null || (patch.name() == null && patch.primaryCategoryId() == null
                 && patch.secondaryCategoryIds() == null && patch.businessStatus() == null && patch.location() == null)) {
             throw new BadRequestException("At least one Place field is required");

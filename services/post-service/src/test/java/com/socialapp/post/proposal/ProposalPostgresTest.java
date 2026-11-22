@@ -24,6 +24,38 @@ class ProposalPostgresTest extends ProposalApiTest {
         return ds;
     }
     @AfterEach void cleanupSchema() { if (admin!=null && schema!=null) new JdbcTemplate(admin).execute("drop schema "+schema+" cascade"); }
+    @Test void adminMustSupplyPinBeforeApprovingAnAddressOnlyProposal() throws Exception {
+        image("alice", "image/jpeg");
+        var proposal = create(request("Address A", null, null, List.of("img")));
+        String path = "/api/place-proposals/" + proposal.id() + "/decision";
+        String body = """
+                {"decision":"APPROVE","location":{"address":"Verified A","latitude":10.77351234,"longitude":106.65987654}}
+                """;
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path)
+                        .header("Idempotency-Key", "approve").contentType("application/json").content(body))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        com.socialapp.common.security.CurrentUserContext.setForTests("admin", List.of("ADMIN"));
+        var noPin = new ProposalRequest.Decision("APPROVE", null);
+        assertThatThrownBy(() -> service.approve(proposal.id(), noPin, "approve"))
+                .isInstanceOfSatisfying(ProposalFailure.class, error -> assertThat(error.code).isEqualTo("INVALID_LOCATION"));
+        var approved = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path)
+                        .header("Idempotency-Key", "approve").contentType("application/json").content(body))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk()).andReturn();
+        var result = service.get(proposal.id());
+        assertThat(result.status()).isEqualTo("APPROVED");
+        assertThat(jdbc.queryForObject("select latitude from places where id=?", Double.class, result.placeId()))
+                .isEqualTo(10.77351234);
+        assertThat(jdbc.queryForObject("select longitude from places where id=?", Double.class, result.placeId()))
+                .isEqualTo(106.65987654);
+        var replay = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path)
+                        .header("Idempotency-Key", "approve").contentType("application/json").content(body))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk()).andReturn();
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        assertThat(mapper.readTree(replay.getResponse().getContentAsString()).get("data"))
+                .isEqualTo(mapper.readTree(approved.getResponse().getContentAsString()).get("data"));
+        assertThat(jdbc.queryForObject("select count(*) from places", Integer.class)).isOne();
+    }
+
     @Test void retriesReplaySnapshotAndRejectDifferentPayload() {
         image("alice","image/jpeg");
         var req=request("X",null,null,List.of("img"));

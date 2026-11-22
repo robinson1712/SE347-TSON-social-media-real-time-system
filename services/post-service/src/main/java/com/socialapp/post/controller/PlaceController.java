@@ -4,6 +4,12 @@ import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.dto.PageResponse;
 import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.post.dto.PlaceResponse;
+import com.socialapp.post.dto.PlaceRatingResponse;
+import com.socialapp.common.security.CurrentUserContext;
+import com.socialapp.post.entity.Post;
+import com.socialapp.post.service.PostService;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import com.socialapp.post.dto.PlacePatchRequest;
 import com.socialapp.post.service.PlaceQueryService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -26,6 +32,7 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class PlaceController {
     private final PlaceQueryService places;
+    private final PostService posts;
     private final ObjectMapper objectMapper;
 
     @GetMapping
@@ -57,6 +64,25 @@ public class PlaceController {
     @GetMapping("/{id}")
     public ApiResponse<PlaceResponse> getPlace(@PathVariable String id) {
         return ApiResponse.success(places.getPlace(id));
+    }
+
+    @GetMapping("/{id}/posts")
+    public ApiResponse<PageResponse<Post>> getPlacePosts(@PathVariable String id,
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String postType) {
+        if (page < 0 || size < 1 || size > 100) throw new BadRequestException("Invalid Place pagination");
+        if (postType != null && !Set.of("REVIEW", "SHARE").contains(postType)) {
+            throw new BadRequestException("Invalid Place post type");
+        }
+        places.getPlace(id);
+        var paging = PageRequest.of(page, size, Sort.by(Sort.Order.desc("publishedAt"), Sort.Order.desc("id")));
+        return ApiResponse.success(PageResponse.from(posts.getPublishedPostsAtPlace(
+                id, CurrentUserContext.getUserId(), postType, paging)));
+    }
+
+    @GetMapping("/{id}/rating")
+    public ApiResponse<PlaceRatingResponse> getPlaceRating(@PathVariable String id) {
+        return ApiResponse.success(places.rating(id));
     }
 
     @PatchMapping("/{id}")

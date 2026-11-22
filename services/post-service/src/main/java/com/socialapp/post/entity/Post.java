@@ -35,6 +35,18 @@ public class Post {
     @com.fasterxml.jackson.annotation.JsonIgnore
     private String publishStatus;
 
+    @org.hibernate.annotations.Formula("place_id")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String placeId;
+
+    @org.hibernate.annotations.Formula("post_type")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String postType;
+
+    @org.hibernate.annotations.Formula("published_at")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private Instant publishedAt;
+
     @Id
     @Builder.Default
     private String id = UUID.randomUUID().toString();

@@ -1,6 +1,7 @@
 package com.socialapp.post.repository;
 
 import com.socialapp.post.dto.PlaceResponse;
+import com.socialapp.post.dto.PlaceRatingResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -27,6 +28,7 @@ public class PlaceReadRepository {
     private final String secondaryCategories;
     private final String categoriesTable;
     private final String placesTable;
+    private final String rating;
     private final NamedParameterJdbcTemplate namedJdbc;
 
     public PlaceReadRepository(JdbcTemplate jdbc, @Value("${spring.flyway.default-schema}") String schema) {
@@ -44,10 +46,31 @@ public class PlaceReadRepository {
                 """.formatted(secondaryCategories);
         visiblePlaces = " from " + placesTable + " p where p.record_status = 'ACTIVE'";
         byId = projection + visiblePlaces + " and p.id = ?";
+        rating = """
+                select avg(author_score) as rating, count(*) as review_count from (
+                    select distinct on (p.author_id) r.author_score
+                    from %s.posts p join %s.review_data r on r.post_id = p.id
+                    where p.place_id = ? and p.post_type = 'REVIEW' and p.publish_status = 'PUBLISHED'
+                    order by p.author_id, p.published_at desc, p.id desc
+                ) latest
+                """.formatted(quotedSchema, quotedSchema);
     }
 
     public Optional<PlaceResponse> findVisibleById(String id) {
         return jdbc.query(byId, PLACE_MAPPER, id).stream().findFirst();
+    }
+
+    public Optional<PlaceResponse> findById(String id) {
+        return jdbc.query(projection + " from " + placesTable + " p where p.id = ?", PLACE_MAPPER, id)
+                .stream().findFirst();
+    }
+
+    public PlaceRatingResponse rating(String id) {
+        // PB-21 adds community votes and versioned summaries. Until then, P = A and w = 1.
+        return jdbc.queryForObject(rating, (rs, row) -> {
+            var score = rs.getBigDecimal("rating");
+            return new PlaceRatingResponse(id, score == null ? null : score.doubleValue(), rs.getInt("review_count"), 1);
+        }, id);
     }
 
     public Page<PlaceResponse> searchVisible(String query, String categoryId, PageRequest page) {

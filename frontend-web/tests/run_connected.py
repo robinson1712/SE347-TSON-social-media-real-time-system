@@ -179,7 +179,7 @@ async def main():
                 await wait_http(url, process)
             print(f'Connected fixture regressions: {BASE_URL}; fixture {FIXTURE_URL} (not live Java)', flush=True)
             supported_modules = ['test_connected_posts', 'test_connected_screens', 'test_connected_chat',
-                                 'test_connected_password_reset', 'test_connected_private_media']
+                                 'test_connected_password_reset', 'test_connected_private_media', 'test_connected_places']
             modules = sys.argv[1:] or supported_modules
             assert set(modules) <= set(supported_modules), 'Unknown connected test module'
             for name in modules:

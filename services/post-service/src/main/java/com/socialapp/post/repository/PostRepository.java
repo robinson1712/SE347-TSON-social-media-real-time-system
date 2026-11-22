@@ -34,6 +34,10 @@ public interface PostRepository extends JpaRepository<Post, String> {
     @Query("select p from Post p where p.pageId = :pageId and (p.publishStatus is null or p.publishStatus = 'PUBLISHED') order by p.createdAt desc")
     Page<Post> findByPageIdOrderByCreatedAtDesc(@Param("pageId") String pageId, Pageable pageable);
 
+    Page<Post> findByPlaceIdAndPublishStatus(String placeId, String status, Pageable pageable);
+
+    Page<Post> findByPlaceIdAndPublishStatusAndPostType(String placeId, String status, String postType, Pageable pageable);
+
     List<Post> findByIdIn(List<String> ids);
 
     // Global search only ever searches PUBLIC posts — see PostService.searchPublicPosts.

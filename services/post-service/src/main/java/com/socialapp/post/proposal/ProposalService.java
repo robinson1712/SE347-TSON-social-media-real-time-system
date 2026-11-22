@@ -27,8 +27,7 @@ public class ProposalService {
 
     public ProposalView create(ProposalRequest request, String key) {
         String actor = actor();
-        if (key == null || key.isBlank() || key.length() > 128)
-            throw failure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Idempotency-Key phải dài 1–128 ký tự");
+        validateKey(key);
         validate(request);
         String payload = fingerprint(request);
         // A committed replay never needs media-service. The write transaction checks again
@@ -63,6 +62,57 @@ public class ProposalService {
         jdbc.update("update post_idempotency set response_status=201,response_body=cast(? as jsonb) where actor_id=? and operation=? and request_key=?",
                 json(result), actor, "create-proposal", key);
         return result;
+    }
+
+    @Transactional
+    public ProposalView approve(String id, ProposalRequest.Decision request, String key) {
+        String actor = actor();
+        if (!admin()) throw failure(HttpStatus.FORBIDDEN, "FORBIDDEN", "Chỉ Admin được duyệt đề xuất");
+        validateKey(key);
+        if (request == null || !"APPROVE".equals(request.decision())) {
+            throw failure(HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", "Chỉ hỗ trợ phê duyệt đề xuất");
+        }
+
+        // Preserve the existing approval contract on the consolidated Place schema.
+        String operation = "decide-proposal/" + fingerprint(id);
+        String payload = fingerprint(request);
+        jdbc.update("insert into post_idempotency(actor_id,operation,request_key,request_hash) values (?,?,?,?) on conflict do nothing",
+                actor, operation, key, payload);
+        var replay = jdbc.queryForMap("select request_hash,response_body from post_idempotency where actor_id=? and operation=? and request_key=? for update",
+                actor, operation, key);
+        var result = cached(replay, payload);
+        if (result != null) return result;
+
+        var proposal = jdbc.query("select * from place_proposals where id=? for update", (rs, row) -> view(rs), id)
+                .stream().findFirst().orElseThrow(this::missing);
+        if (!"PENDING".equals(proposal.status())) {
+            throw failure(HttpStatus.CONFLICT, "PROPOSAL_ALREADY_DECIDED", "Đề xuất đã được xử lý");
+        }
+        var location = request.location();
+        String address = location == null ? proposal.address() : location.address();
+        Double latitude = location == null ? proposal.latitude() : location.latitude();
+        Double longitude = location == null ? proposal.longitude() : location.longitude();
+        if (blank(address) || !validCoordinates(latitude, longitude)) {
+            throw failure(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_LOCATION", "Cần địa chỉ và tọa độ đã xác nhận");
+        }
+
+        String placeId = UUID.randomUUID().toString();
+        jdbc.update("insert into places(id,name,primary_category_id,address,latitude,longitude) values (?,?,?,?,?,?)",
+                placeId, proposal.name(), proposal.primaryCategoryId(), address.strip(), latitude, longitude);
+        jdbc.update("insert into place_secondary_categories(place_id,category_id) select ?,category_id "
+                + "from place_proposal_secondary_categories where proposal_id=?", placeId, id);
+        jdbc.update("update place_proposals set status='APPROVED',place_id=?,address=?,latitude=?,longitude=?,decided_at=current_timestamp where id=?",
+                placeId, address.strip(), latitude, longitude, id);
+        result = get(id);
+        jdbc.update("update post_idempotency set response_status=200,response_body=cast(? as jsonb) where actor_id=? and operation=? and request_key=?",
+                json(result), actor, operation, key);
+        return result;
+    }
+
+    private void validateKey(String key) {
+        if (key == null || key.isBlank() || key.length() > 128) {
+            throw failure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Idempotency-Key phải dài 1–128 ký tự");
+        }
     }
 
     private ProposalView cached(Map<String, Object> row, String payload) {
@@ -145,9 +195,13 @@ public class ProposalService {
         if (r.secondaryCategoryIds() != null && r.secondaryCategoryIds().contains(r.primaryCategoryId()))
             throw failure(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_CATEGORY", "Lĩnh vực phụ không được trùng lĩnh vực chính");
         boolean lat = r.latitude() != null, lon = r.longitude() != null;
-        if (lat != lon || lat && (!Double.isFinite(r.latitude()) || !Double.isFinite(r.longitude()) || Math.abs(r.latitude()) > 90 || Math.abs(r.longitude()) > 180)
+        if (lat != lon || lat && !validCoordinates(r.latitude(), r.longitude())
                 || blank(r.address()) && !lat || r.address() != null && r.address().isBlank())
             throw failure(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_LOCATION", "Cần địa chỉ hoặc cặp tọa độ hợp lệ");
+    }
+    private boolean validCoordinates(Double latitude, Double longitude) {
+        return latitude != null && longitude != null && Double.isFinite(latitude) && Double.isFinite(longitude)
+                && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
     }
     private boolean uniqueIds(List<String> ids) { return ids.stream().noneMatch(this::blank) && new HashSet<>(ids).size() == ids.size(); }
     private boolean blank(String s) { return s == null || s.isBlank(); }
@@ -163,7 +217,7 @@ public class ProposalService {
     private boolean admin() { return CurrentUserContext.getRoles() != null && CurrentUserContext.getRoles().contains("ADMIN"); }
     private ProposalFailure missing() { return failure(HttpStatus.NOT_FOUND, "PROPOSAL_NOT_FOUND", "Không tìm thấy đề xuất"); }
     private ProposalFailure failure(HttpStatus status, String code, String message) { return new ProposalFailure(status, code, message); }
-    private String fingerprint(ProposalRequest request) {
+    private String fingerprint(Object request) {
         try {
             return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
                     .digest(json(request).getBytes(java.nio.charset.StandardCharsets.UTF_8)));

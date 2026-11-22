@@ -149,6 +149,44 @@ class PostMigrationPostgresTest {
     }
 
     @Test
+    void placeReviewPaginationAndRatingUseConsolidatedPublishedData() throws Exception {
+        inSchema(schema -> {
+            flyway(schema, false).migrate();
+            execute(schema, "insert into places(id,name,primary_category_id) values ('branch','Cafe','cafe'), ('empty','Empty','cafe')");
+            execute(schema, """
+                    insert into posts(id,author_id,privacy,post_type,place_id,publish_status,published_at,edit_count,version,content)
+                    values ('review-old','alice','PUBLIC','REVIEW','branch','PUBLISHED','2026-09-01',null,1,'Old review'),
+                           ('review-new','alice','PUBLIC','REVIEW','branch','PUBLISHED','2026-10-01',null,1,'Current review'),
+                           ('review-bob','bob','PUBLIC','REVIEW','branch','PUBLISHED','2026-10-02',null,1,'Other review'),
+                           ('share','alice','PUBLIC','SHARE','branch','PUBLISHED','2026-11-01',0,1,'Newest share')
+                    """);
+            execute(schema, "insert into review_data(post_id,author_score) values ('review-old',5),('review-new',3),('review-bob',4)");
+            var jdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
+            try (var factory = hibernate(schema, "validate"); var session = factory.openSession()) {
+                var repository = new JpaRepositoryFactory(session).getRepository(PostRepository.class);
+                var posts = new PostService(repository, null, null, null);
+                var mvc = MockMvcBuilders.standaloneSetup(new PlaceController(
+                                new PlaceQueryService(new PlaceReadRepository(jdbc, schema)), posts, new ObjectMapper()))
+                        .setControllerAdvice(new GlobalExceptionHandler()).build();
+                String path = "/api/places/branch/posts";
+                mvc.perform(get(path).param("size", "1")).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.content[0].id").value("share"));
+                mvc.perform(get(path).param("postType", "REVIEW").param("size", "1")).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.content[0].id").value("review-bob"))
+                        .andExpect(jsonPath("$.data.content[0].postType").value("REVIEW"))
+                        .andExpect(jsonPath("$.data.last").value(false));
+                mvc.perform(get(path).param("postType", "REVIEW").param("size", "1").param("page", "1"))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.data.content[0].id").value("review-new"));
+                mvc.perform(get("/api/places/branch/rating")).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.rating").value(3.5)).andExpect(jsonPath("$.data.nReview").value(2));
+                mvc.perform(get("/api/places/empty/rating")).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.rating").value(org.hamcrest.Matchers.nullValue()))
+                        .andExpect(jsonPath("$.data.nReview").value(0));
+            }
+        });
+    }
+
+    @Test
     void placeDetailKeepsPhysicalBranchesDistinctAndClosedPlacesReadable() throws Exception {
         inSchema(schema -> {
             flyway(schema, false).migrate();
@@ -164,7 +202,7 @@ class PostMigrationPostgresTest {
             execute(schema, "insert into places(id, name, primary_category_id, address) values ('literal','Cafe 100%', 'food', 'Percent Street')");
             var jdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
             var mvc = MockMvcBuilders.standaloneSetup(new PlaceController(new PlaceQueryService(
-                            new PlaceReadRepository(jdbc, schema)), new com.fasterxml.jackson.databind.ObjectMapper()))
+                            new PlaceReadRepository(jdbc, schema)), mock(PostService.class), new ObjectMapper()))
                     .setControllerAdvice(new GlobalExceptionHandler()).build();
 
             mvc.perform(get("/api/places/a")).andExpect(status().isOk())
@@ -201,6 +239,8 @@ class PostMigrationPostgresTest {
 
             try {
                 CurrentUserContext.setForTests("operator", List.of("ADMIN"));
+                mvc.perform(get("/api/places/hidden")).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.recordStatus").value("ARCHIVED"));
                 mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/places/a")
                                 .contentType("application/json").content("""
                                         {"name":"Cafe Renamed","primaryCategoryId":"food","secondaryCategoryIds":[],

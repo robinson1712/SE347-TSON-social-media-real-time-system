@@ -55,7 +55,7 @@ class ProposalApiTest {
         var proxy=new ProxyFactory(new ProposalService(jdbc,media,new ObjectMapper().findAndRegisterModules(),tx.getTransactionManager()));
         proxy.addAdvice(new TransactionInterceptor(tx.getTransactionManager(),new AnnotationTransactionAttributeSource()));
         service=(ProposalService)proxy.getProxy();
-        mvc = MockMvcBuilders.standaloneSetup(new ProposalController(service)).setControllerAdvice(new ProposalExceptionHandler()).build();
+        mvc = MockMvcBuilders.standaloneSetup(new ProposalController(service, new ObjectMapper())).setControllerAdvice(new ProposalExceptionHandler()).build();
         CurrentUserContext.setForTests("alice",List.of("USER"));
     }
     boolean postgres() { return false; }
@@ -124,6 +124,19 @@ class ProposalApiTest {
         mvc.perform(post("/api/place-proposals").contentType("application/json").content("{"))
             .andExpect(status().isBadRequest());
     }
+    @Test void httpRejectsInvalidCoordinatesWithoutWriting() throws Exception {
+        for (String values : List.of("91,106.6", "10.7,181", "106.6,10.7", "NaN,106.6")) {
+            String[] point = values.split(",");
+            mvc.perform(post("/api/place-proposals").header("Idempotency-Key", "invalid-pin")
+                    .contentType("application/json").content("""
+                            {"name":"X","primaryCategoryId":"cafe","imageIds":["img"],"latitude":%s,"longitude":%s}
+                            """.formatted(point[0], point[1])))
+                    .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("INVALID_LOCATION"));
+        }
+        assertThat(jdbc.queryForObject("select count(*) from place_proposals", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from post_idempotency", Integer.class)).isZero();
+    }
+
     @Test void httpCreatesPendingAndAllowsAdminToReadEvidence() throws Exception {
         image("alice","image/jpeg");
         var result=mvc.perform(post("/api/place-proposals").header("Idempotency-Key","http-create").contentType("application/json")

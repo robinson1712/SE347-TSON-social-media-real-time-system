@@ -115,9 +115,11 @@ class JwtAuthenticationFilterTest {
     }
 
 
-    @Test
-    void permitsGuestPlaceDetailWithoutForwardingIdentityHeaders() {
-        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/places/branch-a")
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "/api/places/branch-a", "/api/places/branch-a/posts", "/api/places/branch-a/rating"})
+    void permitsGuestPlaceDetailWithoutForwardingIdentityHeaders(String path) {
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
                 .header("X-User-Id", "admin").header("X-User-Roles", "ADMIN").build());
         filter.filter(exchange, chain).block();
         var forwarded = org.mockito.ArgumentCaptor.forClass(ServerWebExchange.class);
@@ -135,9 +137,11 @@ class JwtAuthenticationFilterTest {
         assertThat(forwarded.getValue().getRequest().getHeaders()).doesNotContainKeys("X-User-Id", "X-User-Roles");
     }
 
-    @Test
-    void validatesAuthorizationWhenPresentOnPlaceDetail() {
-        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/places/branch-a")
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "/api/places/branch-a", "/api/places/branch-a/posts", "/api/places/branch-a/rating"})
+    void validatesAuthorizationWhenPresentOnPlaceDetail(String path) {
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
                 .header("Authorization", "Bearer " + tokenProvider.generateRefreshToken("alice")).build());
         filter.filter(exchange, chain).block();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
@@ -154,9 +158,9 @@ class JwtAuthenticationFilterTest {
     }
 
     @Test
-    void optionalAuthDoesNotApplyToPlaceWritesOrChildRoutes() {
+    void optionalAuthDoesNotApplyToPlaceWritesOrUnknownChildRoutes() {
         var write = MockServerWebExchange.from(MockServerHttpRequest.patch("/api/places/branch-a").build());
-        var child = MockServerWebExchange.from(MockServerHttpRequest.get("/api/places/branch-a/posts").build());
+        var child = MockServerWebExchange.from(MockServerHttpRequest.get("/api/places/branch-a/private").build());
         filter.filter(write, chain).block();
         filter.filter(child, chain).block();
         assertThat(write.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);

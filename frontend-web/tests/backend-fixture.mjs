@@ -34,7 +34,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
     state = {
       requests: [], wsEvents: [], profiles: [profile(own, 'Thiên Sơn'), profile('user-2', 'Bạn Kiểm Thử'), profile('user-3', 'Người gửi lời mời')],
       posts: [post('post-1', 'user-2', 'Bài viết từ backend'), post('post-2', own, 'Bài viết của Thiên Sơn')],
-      comments: [], reactions: [], saved: [], reports: [], uploads: [],
+      comments: [], reactions: [], saved: [], reports: [], uploads: [], proposals: [],
       friendships: [{ id: 'friendship-1', requesterId: 'user-3', addresseeId: own, status: 'PENDING', createdAt: now, respondedAt: null }, { id: 'friendship-2', requesterId: 'user-2', addresseeId: own, status: 'ACCEPTED', createdAt: now, respondedAt: now }],
       follows: [{ followerId: own, followeeId: 'user-2' }, { followerId: 'user-2', followeeId: own }], blocks: [], dismissed: [],
       conversations: [{ id: 'conversation-1', type: 'PRIVATE', participantIds: [own, 'user-2'], lastMessagePreview: 'Tin nhắn từ backend', lastMessageAt: now, createdAt: now }],
@@ -187,7 +187,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, origin), path = url.pathname, method = req.method;
     res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization'); res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,Idempotency-Key'); res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
     if (method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
     const reply = (status, data, success = true) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(success ? { success: true, message: 'OK', ...(data == null ? {} : { data }), timestamp: stamp() } : { success: false, message: data, timestamp: stamp() })); };
     let body = {}, entry;
@@ -209,7 +209,9 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       }
       if (path === '/__test/state' && method === 'GET') { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(state)); return; }
       if (path.startsWith('/media/') && method === 'GET') { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(png); return; }
-      entry = { method, path, query: Object.fromEntries(url.searchParams), body, status: 0 }; state.requests.push(entry);
+      entry = { method, path, query: Object.fromEntries(url.searchParams), body, status: 0 };
+      if (path === '/api/place-proposals') entry.idempotencyKey = req.headers['idempotency-key'];
+      state.requests.push(entry);
       const failIndex = failures.findIndex(f => f.method === method && f.path === path);
       if (failIndex !== -1) { const failure = failures.splice(failIndex, 1)[0]; throw Object.assign(new Error(failure.message || 'Lỗi backend kiểm thử'), { status: failure.status || 500 }); }
       if (path === '/api/auth/password-reset/request' && method === 'POST') {
@@ -230,8 +232,46 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       }
       if (path === '/api/auth/refresh' && method === 'POST') { valid(['refresh-user-1', 'refresh-user-2'].includes(body.refreshToken), 'Invalid refresh token', 401); entry.status = 200; reply(200, { accessToken: body.refreshToken.replace('refresh-', 'access-') }); return; }
       if (path === '/api/auth/logout' && method === 'POST') { entry.status = 200; reply(200, null); return; }
-      const token = req.headers.authorization?.replace(/^Bearer /, ''); valid(['access-user-1', 'access-user-2'].includes(token), 'Missing or invalid access token', 401);
+      const token = req.headers.authorization?.replace(/^Bearer /, '');
+      const publicPlace = method === 'GET' && path.match(/^\/api\/places\/([^/]+)(?:\/(posts|rating))?$/);
+      if (publicPlace) {
+        valid(!token || ['access-user-1', 'access-user-2'].includes(token), 'Invalid access token', 401);
+        valid(publicPlace[1] === 'place-test', 'Place not found', 404);
+        entry.viewer = token ? token.replace('access-', '') : 'guest';
+        entry.status = 200;
+        const detail = { id: 'place-test', name: 'Café từ SE347', location: { address: '268 Lý Thường Kiệt' } };
+        const review = { postId: 'review-test', postType: 'REVIEW', content: 'Đánh giá từ dữ liệu ứng dụng' };
+        const placeRead = publicPlace[2];
+        const shares = Array.from({ length: 20 }, (_, i) => ({ postId: String(i), postType: 'SHARE' }));
+        const reviews = [review, ...Array.from({ length: 20 }, (_, i) => ({
+          postId: 'older-review-' + i, postType: 'REVIEW', content: 'Đánh giá cũ ' + (i + 1),
+        }))];
+        const items = url.searchParams.get('postType') === 'REVIEW' ? reviews : [...shares, ...reviews];
+        reply(200, placeRead === 'posts' ? page(items, url.searchParams)
+          : placeRead === 'rating' ? { placeId: 'place-test', rating: 4.25, nReview: 1, summaryVersion: 1 } : detail);
+        return;
+      }
+      valid(['access-user-1', 'access-user-2'].includes(token), 'Missing or invalid access token', 401);
       const actor = token.replace('access-', '');
+      if (method === 'POST' && path === '/api/place-proposals') {
+        const key = entry.idempotencyKey;
+        valid(typeof key === 'string' && key.length > 0, 'Idempotency-Key is required');
+        const previous = state.proposals.find(item => item.actor === actor && item.key === key);
+        if (previous) {
+          valid(JSON.stringify(previous.body) === JSON.stringify(body), 'Idempotency key reused', 409);
+          entry.status = 201; reply(201, previous.proposal); return;
+        }
+        valid(body.name && ['cafe', 'restaurant-food', 'fashion-store'].includes(body.primaryCategoryId) && body.imageIds?.length > 0, 'Missing Place information', 422);
+        valid(body.imageIds.every(id => state.uploads.some(upload => upload.id === id && upload.ownerId === actor
+          && upload.contentType.startsWith('image/'))), 'Invalid photo', 422);
+        const hasPin = Object.hasOwn(body, 'latitude') || Object.hasOwn(body, 'longitude');
+        valid(hasPin
+          ? Number.isFinite(body.latitude) && Math.abs(body.latitude) <= 90 && Number.isFinite(body.longitude) && Math.abs(body.longitude) <= 180
+          : typeof body.address === 'string' && body.address.trim(), 'Invalid location', 422);
+        const proposal = { ...body, id: id('proposal'), status: 'PENDING', createdAt: stamp() };
+        state.proposals.push({ actor, key, body, proposal });
+        entry.status = 201; reply(201, proposal); return;
+      }
       if (/^\/api\/media\/[^/]+\/content\/[^/]+$/.test(path) && method === 'GET') {
         const upload = state.uploads.find(item => item.url === path); valid(upload, 'Media not found', 404);
         const linked = state.posts.filter(post => post.mediaUrls.includes(path));

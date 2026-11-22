@@ -131,6 +131,13 @@ public class PostService {
                 .toList();
     }
 
+    public Page<Post> getPublishedPostsAtPlace(String placeId, String viewerId, String postType, Pageable pageable) {
+        Page<Post> page = postType == null
+                ? postRepository.findByPlaceIdAndPublishStatus(placeId, "PUBLISHED", pageable)
+                : postRepository.findByPlaceIdAndPublishStatusAndPostType(placeId, "PUBLISHED", postType, pageable);
+        return filterVisible(page, blankToNull(viewerId));
+    }
+
     /** Private Feign endpoint used by comment-service to enforce current post privacy. */
     public ContentAccessResponse commentAccess(String id, String viewerId) {
         return postRepository.findById(id)

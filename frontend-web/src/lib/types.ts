@@ -23,6 +23,7 @@ export type Message = {
 };
 export type Conversation = { id?: string; participantId?: string; unread: number; messages: Message[] };
 export type Attachment = {
+  id?: string;
   file?: File;
   url: string;
   type: "image" | "video" | "document";

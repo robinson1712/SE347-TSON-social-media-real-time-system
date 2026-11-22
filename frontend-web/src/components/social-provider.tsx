@@ -191,7 +191,7 @@ function useSocialState(session: Session | null) {
     if (purpose !== "CHAT" && !image && !video) throw new ApiError("Mục này chỉ nhận ảnh JPEG/PNG/GIF/WebP hoặc video MP4/WebM/MOV.", 0);
     const body = new FormData(); body.append("file", file); body.append("purpose", purpose);
     const uploaded = await api.request<{ id: string; url: string }>("/api/media/upload", { method: "POST", body });
-    const attachment: Attachment = { url: uploaded.url, name: file.name, type: image ? "image" : video ? "video" : "document" };
+    const attachment: Attachment = { id: uploaded.id, url: uploaded.url, name: file.name, type: image ? "image" : video ? "video" : "document" };
     const cached = uploadedFiles.current.get(file) || new Map<string, Attachment>();
     cached.set(purpose, attachment); uploadedFiles.current.set(file, cached);
     return attachment;
@@ -384,10 +384,21 @@ function useSocialState(session: Session | null) {
     uploadMedia, trackObjectURL, releaseObjectURL,
   };
 }
-const SocialContext = createContext<ReturnType<typeof useSocialState> | null>(null);
+type ReportSessionInterruption = () => void;
+const SocialContext = createContext<(ReturnType<typeof useSocialState> & {
+  reportSessionInterruption: ReportSessionInterruption;
+}) | null>(null);
 export function SocialProvider({ children }: { children: ReactNode }) {
   const session = useSyncExternalStore(subscribeSession, sessionSnapshot, serverSessionSnapshot);
   const [ready, setReady] = useState(false);
+  // This notice survives the session subtree remount and contains no account data.
+  const [sessionNotice, setSessionNotice] = useState(false);
+  const reportSessionInterruption = useCallback(() => setSessionNotice(true), []);
+  useEffect(() => {
+    if (!sessionNotice) return;
+    const timer = setTimeout(() => setSessionNotice(false), 4200);
+    return () => clearTimeout(timer);
+  }, [sessionNotice]);
   useEffect(() => {
     const stopWatching = api.watchLogout();
     let active = true;
@@ -399,12 +410,23 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     return () => { active = false; stopWatching(); };
   }, []);
   return <MotionConfig reducedMotion="user">{ready
-    ? <SocialSession key={api.getVersion()} session={session}>{children}</SocialSession>
+    ? <SocialSession key={api.getVersion()} session={session} reportSessionInterruption={reportSessionInterruption}>
+        {children}
+      </SocialSession>
     : <main className="empty-state" role="status" aria-busy="true">Đang khôi phục phiên…</main>}
+    {sessionNotice && (
+      <div className="toast-container" role="status">
+        <div className="toast">Phiên đăng nhập đã thay đổi. Hãy kiểm tra đề xuất trước khi gửi lại.</div>
+      </div>
+    )}
   </MotionConfig>;
 }
-function SocialSession({ session, children }: { session: Session | null; children: ReactNode }) {
+function SocialSession({ session, children, reportSessionInterruption }: {
+  session: Session | null;
+  children: ReactNode;
+  reportSessionInterruption: ReportSessionInterruption;
+}) {
   const state = useSocialState(session);
-  return <SocialContext.Provider value={state}>{children}</SocialContext.Provider>;
+  return <SocialContext.Provider value={{ ...state, reportSessionInterruption }}>{children}</SocialContext.Provider>;
 }
 export function useSocial() { const state = useContext(SocialContext); if (!state) throw new Error("SocialProvider missing"); return state; }

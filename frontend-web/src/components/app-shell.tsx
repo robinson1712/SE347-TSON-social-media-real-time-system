@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   Send,
   LogOut,
+  MapPin,
 } from "lucide-react";
 import { Button } from "./ui/button";
 import { useSocial } from "./social-provider";
@@ -40,6 +41,7 @@ const destinations = [
   ["friends", "Friends", Users],
   ["notifications", "Notifications", Bell],
   ["settings", "Settings", Settings],
+  ["place-proposals/new", "Đề xuất địa điểm", MapPin],
 ] as const;
 function ShareFlightOverlay({
   flight,
@@ -128,6 +130,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     currentPath = useRef(pathname),
     returning = useRef(false),
     screenMotion = useAnimationControls();
+  const publicPlace = /^\/places\/[^/]+\/?$/.test(pathname);
   const [returnPaths, setReturnPaths] = useState<Record<string, string>>({});
   const [pending, setPending] = useState("");
   const pendingRef = useRef(false);
@@ -138,8 +141,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     finally { pendingRef.current = false; setPending(""); }
   }
   useEffect(() => {
-    if (ready && !session && pathname !== "/login") router.replace("/login");
-  }, [ready, session, pathname, router]);
+    if (ready && !session && pathname !== "/login" && !publicPlace) router.replace("/login");
+  }, [ready, session, pathname, router, publicPlace]);
   const returnSource = internalPath(returnPaths[pathname]);
   const section = pathname.split("/")[1];
   const isSelf =
@@ -167,7 +170,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       ? ""
       : section === "profile"
         ? "friends"
-        : section;
+        : section === "place-proposals" ? "place-proposals/new" : section;
   const title =
     (
       {
@@ -177,6 +180,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         settings: "Settings",
         profile: "Profile",
         post: "Post",
+        places: "Địa điểm",
+        "place-proposals": "Đề xuất địa điểm",
       } as Record<string, string>
     )[section] || "Page not found";
   useEffect(() => {
@@ -260,6 +265,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         {children}
       </main>
     );
+  if (ready && !session && publicPlace) {
+    return <main ref={mainRef} id="mainContent" tabIndex={-1} className="min-h-dvh bg-background px-4 py-8 md:py-12">{children}</main>;
+  }
   if (!ready || !session) return <main id="mainContent" className="empty-state" role="status">{ready ? "Opening sign in…" : "Restoring session…"}</main>;
   if (!self.id) return <main id="mainContent" className="empty-state" role="status">
     {error ? <><p role="alert">{error}</p><Button onClick={() => void runAction("retry", refreshData)} disabled={!!pending}>Thử tải lại</Button></> : <p>Đang tải hồ sơ từ backend…</p>}
