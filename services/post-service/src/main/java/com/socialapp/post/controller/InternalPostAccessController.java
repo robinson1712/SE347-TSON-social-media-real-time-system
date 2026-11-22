@@ -33,6 +33,6 @@ public class InternalPostAccessController {
                 .map(String::trim)
                 .filter(id -> !id.isEmpty())
                 .toList();
-        return ApiResponse.success(postService.getVisiblePostsByIds(idList, viewerId));
+        return ApiResponse.success(postService.getPublishedPostsByIds(idList, viewerId));
     }
 }

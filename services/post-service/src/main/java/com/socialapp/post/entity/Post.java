@@ -1,5 +1,7 @@
 package com.socialapp.post.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.socialapp.common.enums.Privacy;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
@@ -29,6 +31,7 @@ import java.util.UUID;
 @AllArgsConstructor
 @Builder
 public class Post {
+    public static final String PENDING_PLACE = "PENDING_PLACE";
 
     @Id
     @Builder.Default
@@ -96,6 +99,29 @@ public class Post {
     @Builder.Default
     @Column(nullable = false, columnDefinition = "integer default 0")
     private int shareCount = 0;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Column(columnDefinition = "varchar(255) references places(id)")
+    private String placeId;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Column(columnDefinition = "varchar(255) references place_proposals(id)")
+    private String placeProposalId;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String postType;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String publishStatus;
+
+    @JsonIgnore
+    @Column(columnDefinition = "TEXT")
+    private String placeReview;
+
+    @JsonIgnore
+    public boolean isPendingPlace() {
+        return PENDING_PLACE.equals(publishStatus);
+    }
 
     private Instant createdAt;
 

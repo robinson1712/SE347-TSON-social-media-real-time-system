@@ -137,6 +137,23 @@ public class PostService {
                 .toList();
     }
 
+    /** Feed hydration never returns drafts, including to their own author. */
+    public List<Post> getPublishedPostsByIds(List<String> ids, String viewerId) {
+        String viewer = blankToNull(viewerId);
+        return postRepository.findByIdIn(ids).stream()
+                .filter(this::isPublished)
+                .filter(post -> canView(post, viewer))
+                .toList();
+    }
+
+    public Page<Post> getPublishedPostsAtPlace(String placeId, String viewerId, Pageable pageable) {
+        return filterVisible(postRepository.findByPlaceIdAndPublishStatus(placeId, "PUBLISHED", pageable), viewerId);
+    }
+
+    private boolean isPublished(Post post) {
+        return post.getPublishStatus() == null || "PUBLISHED".equals(post.getPublishStatus());
+    }
+
     /** Private Feign endpoint used by comment-service to enforce current post privacy. */
     public ContentAccessResponse commentAccess(String id, String viewerId) {
         return postRepository.findById(id)
@@ -154,6 +171,7 @@ public class PostService {
         if (!post.getAuthorId().equals(currentUserId)) {
             throw new ForbiddenException("Only the author can update this post");
         }
+        if (post.isPendingPlace()) throw new BadRequestException("Pending reviews cannot be edited through the legacy API");
         if (request.content() != null) {
             rejectIfProfane(request.content());
             post.setContent(request.content());
@@ -194,7 +212,10 @@ public class PostService {
     }
 
     public Page<Post> getPostsByAuthor(String authorId, Pageable pageable) {
-        return filterVisible(postRepository.findByAuthorId(authorId, pageable), CurrentUserContext.getUserId());
+        String viewerId = CurrentUserContext.getUserId();
+        Page<Post> page = authorId.equals(viewerId)
+                ? postRepository.findByAuthorId(authorId, pageable) : postRepository.findPublishedByAuthorId(authorId, pageable);
+        return filterVisible(page, viewerId);
     }
 
     public Post pinPost(String id) {
@@ -250,7 +271,7 @@ public class PostService {
     public Post sharePost(String id, ShareRequest request) {
         Post original = getPost(id);
         String currentUserId = CurrentUserContext.getUserId();
-        if (!canView(original, currentUserId)) {
+        if (!isPublished(original) || !canView(original, currentUserId)) {
             throw new ForbiddenException("You do not have permission to share this post");
         }
         if (request.content() != null) {
@@ -352,6 +373,9 @@ public class PostService {
 
     /** Author always sees their own post regardless of privacy. */
     private boolean canView(Post post, String viewerId) {
+        if (!isPublished(post)) {
+            return post.isPendingPlace() && post.getAuthorId().equals(viewerId);
+        }
         boolean privacyAllows = viewerId != null && post.getAuthorId().equals(viewerId)
                 || switch (post.getPrivacy()) {
                     case PUBLIC -> true;
