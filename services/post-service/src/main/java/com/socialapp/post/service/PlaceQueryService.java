@@ -1,0 +1,75 @@
+package com.socialapp.post.service;
+
+import com.socialapp.common.exception.ResourceNotFoundException;
+import com.socialapp.common.exception.BadRequestException;
+import com.socialapp.common.exception.ForbiddenException;
+import com.socialapp.common.dto.PageResponse;
+import com.socialapp.common.security.CurrentUserContext;
+import com.socialapp.post.dto.PlaceResponse;
+import com.socialapp.post.dto.PlacePatchRequest;
+import com.socialapp.post.repository.PlaceReadRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Set;
+
+@Service
+@RequiredArgsConstructor
+public class PlaceQueryService {
+    private final PlaceReadRepository places;
+
+    public PlaceResponse getPlace(String id) {
+        return places.findVisibleById(id).orElseThrow(() -> new ResourceNotFoundException("Place not found"));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PageResponse<PlaceResponse> search(String query, String categoryId, int page, int size) {
+        if (page < 0 || size < 1 || size > 100 || (query != null && query.codePointCount(0, query.length()) > 200)) {
+            throw new BadRequestException("Invalid Place search parameters");
+        }
+        if (categoryId != null && (categoryId.isBlank() || categoryId.length() > 255)) {
+            throw new BadRequestException("Invalid category ID");
+        }
+        return PageResponse.from(places.searchVisible(query == null ? null : query.strip(), categoryId,
+                PageRequest.of(page, size)));
+    }
+
+    @Transactional
+    public PlaceResponse updatePlace(String id, PlacePatchRequest patch) {
+        List<String> roles = CurrentUserContext.getRoles();
+        if (roles == null || !roles.contains("ADMIN")) throw new ForbiddenException("Admin role required");
+        if (patch == null || (patch.name() == null && patch.primaryCategoryId() == null
+                && patch.secondaryCategoryIds() == null && patch.businessStatus() == null && patch.location() == null)) {
+            throw new BadRequestException("At least one Place field is required");
+        }
+        if (patch.name() != null && (patch.name().isBlank() || patch.name().strip().length() > 255)) {
+            throw new BadRequestException("Invalid Place name");
+        }
+        if (patch.primaryCategoryId() != null && (patch.primaryCategoryId().isBlank() || patch.primaryCategoryId().length() > 255)) {
+            throw new BadRequestException("Invalid primary category");
+        }
+        if (patch.secondaryCategoryIds() != null && (patch.secondaryCategoryIds().size() > 50
+                || patch.secondaryCategoryIds().stream().anyMatch(value -> value == null || value.isBlank() || value.length() > 255))) {
+            throw new BadRequestException("Invalid secondary categories");
+        }
+        if (patch.businessStatus() != null && !Set.of("ACTIVE", "TEMPORARILY_CLOSED", "PERMANENTLY_CLOSED").contains(patch.businessStatus())) {
+            throw new BadRequestException("Invalid business status");
+        }
+        if (patch.location() != null) {
+            var location = patch.location();
+            if (location.address() == null || location.address().isBlank() || location.address().strip().length() > 2000) {
+                throw new BadRequestException("Invalid address");
+            }
+            boolean validCoordinates = location.latitude() != null && location.longitude() != null
+                    && Double.isFinite(location.latitude()) && Double.isFinite(location.longitude())
+                    && location.latitude() >= -90 && location.latitude() <= 90
+                    && location.longitude() >= -180 && location.longitude() <= 180;
+            if (!validCoordinates) throw new BadRequestException("Invalid coordinates");
+        }
+        return places.update(id, patch);
+    }
+}

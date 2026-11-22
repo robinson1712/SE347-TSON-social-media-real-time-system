@@ -68,25 +68,42 @@ async def wait_http(url, process, timeout=45):
     raise RuntimeError(f'Server did not become ready: {url}')
 
 
+async def wait_chrome_page(profile, process, timeout=45):
+    """Wait for a usable DevTools page, including a cold browser start."""
+    port_file = Path(profile) / 'DevToolsActivePort'
+    deadline = time.monotonic() + timeout
+    last_error = 'DevToolsActivePort has not been written'
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f'Headless Chrome exited with code {process.returncode}: {last_error}')
+        try:
+            port = int(port_file.read_text(encoding='utf-8').splitlines()[0])
+            with urllib.request.urlopen(f'http://127.0.0.1:{port}/json', timeout=1) as response:
+                pages = json.load(response)
+            for page in pages:
+                if page.get('type') == 'page' and page.get('webSocketDebuggerUrl'):
+                    return page
+            last_error = 'DevTools has no debuggable page yet'
+        except (OSError, ValueError, IndexError, urllib.error.URLError) as error:
+            last_error = str(error)
+        # Poll the readiness signal; never restart Chrome or retry a failed tour.
+        await asyncio.sleep(.05)
+    raise RuntimeError(f'Headless Chrome was not ready within {timeout}s: {last_error}')
+
+
 @asynccontextmanager
 async def chrome():
     """Fresh headless profile, without legacy demo's post-login ready checks."""
     executable = os.environ.get('CHROME_PATH') or str(Path(os.environ.get('PROGRAMFILES', r'C:\Program Files')) / 'Google/Chrome/Application/chrome.exe')
-    with tempfile.TemporaryDirectory(prefix='social-connected-') as profile:
+    with tempfile.TemporaryDirectory(prefix='social-connected-') as profile, tempfile.TemporaryFile(mode='w+b') as chrome_log:
         process = subprocess.Popen([executable, '--headless', '--disable-gpu', '--force-device-scale-factor=1',
+                                    '--no-first-run', '--no-default-browser-check',
                                     '--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=0',
                                     f'--user-data-dir={profile}', '--window-size=1440,900', 'about:blank'],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=chrome_log,
                                    start_new_session=os.name != 'nt')
         try:
-            port_file = Path(profile) / 'DevToolsActivePort'
-            deadline = time.monotonic() + 15
-            while not port_file.exists():
-                if process.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError('Headless Chrome did not start')
-                await asyncio.sleep(.05)
-            with urllib.request.urlopen(f'http://127.0.0.1:{port_file.read_text().splitlines()[0]}/json', timeout=5) as response:
-                page = next(item for item in json.load(response) if item.get('type') == 'page')
+            page = await wait_chrome_page(profile, process)
             async with websockets.connect(page['webSocketDebuggerUrl'], max_size=16 * 1024 * 1024) as socket:
                 browser = ConnectedBrowser(socket)
                 await browser.send('Runtime.enable')
@@ -100,6 +117,11 @@ async def chrome():
                         await asyncio.wait_for(browser.send('Browser.close'), timeout=3)
                     except (websockets.ConnectionClosed, TimeoutError):
                         pass
+        except Exception:
+            chrome_log.seek(0, os.SEEK_END)
+            chrome_log.seek(max(0, chrome_log.tell() - 8000))
+            print('--- Chrome stderr (last 8000 bytes) ---\n' + chrome_log.read().decode('utf-8', errors='replace'), flush=True)
+            raise
         finally:
             stop(process)
 
@@ -156,8 +178,10 @@ async def main():
                 owned.append((name, process, logfile))
                 await wait_http(url, process)
             print(f'Connected fixture regressions: {BASE_URL}; fixture {FIXTURE_URL} (not live Java)', flush=True)
-            modules = sys.argv[1:] or ['test_connected_posts', 'test_connected_screens', 'test_connected_chat']
-            assert set(modules) <= {'test_connected_posts', 'test_connected_screens', 'test_connected_chat'}, 'Unknown connected test module'
+            supported_modules = ['test_connected_posts', 'test_connected_screens', 'test_connected_chat',
+                                 'test_connected_password_reset', 'test_connected_private_media']
+            modules = sys.argv[1:] or supported_modules
+            assert set(modules) <= set(supported_modules), 'Unknown connected test module'
             for name in modules:
                 control('/__test/reset', {})
                 start = time.monotonic()

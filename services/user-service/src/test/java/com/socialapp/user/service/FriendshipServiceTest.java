@@ -85,6 +85,23 @@ class FriendshipServiceTest {
     // ---- sendFriendRequest ----
 
     @Test
+    void relationshipAccessChecksBlockBeforeFriendship() {
+        when(blockRepository.existsEitherDirection("author", "viewer")).thenReturn(true);
+        assertThat(friendshipService.relationshipAccess("author", "viewer"))
+                .isEqualTo(new com.socialapp.user.dto.RelationshipAccessResponse(true, false));
+        verify(friendshipRepository, never()).findAcceptedBetween(anyString(), anyString());
+    }
+
+    @Test
+    void relationshipAccessDistinguishesAcceptedFriendFromStranger() {
+        when(friendshipRepository.findAcceptedBetween("author", "friend"))
+                .thenReturn(Optional.of(friendship("f", "author", "friend", FriendshipStatus.ACCEPTED)));
+        assertThat(friendshipService.relationshipAccess("author", "friend").friends()).isTrue();
+        assertThat(friendshipService.relationshipAccess("author", "stranger"))
+                .isEqualTo(new com.socialapp.user.dto.RelationshipAccessResponse(false, false));
+    }
+
+    @Test
     void sendFriendRequest_success_createsPendingRowAndPublishesEvent() {
         when(friendshipRepository.findAnyBetween("user-1", "user-2")).thenReturn(Optional.empty());
         when(blockRepository.existsEitherDirection("user-1", "user-2")).thenReturn(false);

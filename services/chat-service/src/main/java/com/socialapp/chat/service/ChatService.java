@@ -123,15 +123,4 @@ public class ChatService {
         message.setMediaUrl(null);
         return messageRepository.save(message);
     }
-
-    public void ensurePrivateConversation(String user1Id, String user2Id) {
-        if (conversationRepository.findPrivateConversation(user1Id, user2Id).isEmpty()) {
-            Conversation conversation = Conversation.builder()
-                    .type(ConversationType.PRIVATE)
-                    .participantIds(List.of(user1Id, user2Id))
-                    .createdAt(Instant.now())
-                    .build();
-            conversationRepository.save(conversation);
-        }
-    }
 }

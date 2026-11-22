@@ -48,7 +48,7 @@ public class SavedItemController {
 
     /** All of the current user's saved items across every target type,
      * newest first — the "Đã lưu" page renders each row by fetching the
-     * underlying post/reel by (targetType, targetId), same pattern PostCard
+     * underlying post by (targetType, targetId), same pattern PostCard
      * already uses to render a shared post's preview. */
     @GetMapping("/mine")
     public ResponseEntity<ApiResponse<PageResponse<SavedItem>>> listMine(

@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
   id-token: write
 
 concurrency:
@@ -17,38 +19,30 @@ concurrency:
 jobs:
   publish:
     if: >-
-      github.repository == 'robinson1712/SE214.R11_Social_Media_Real_Time_Multi_Platform' &&
       vars.AZURE_BACKEND_DEPLOY_ENABLED == 'true' &&
+      vars.STAGING_DEPLOY_ENABLED == 'true' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # TL must configure this environment and its Azure OIDC subject before enabling CD.
+    environment: staging
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
 
-      - name: Verify this is still the latest main commit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Require successful main CI and a merged approved PR for this exact SHA
         id: revision
         env:
           GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-        run: |
-          current=$(git rev-parse HEAD)
-          latest=$(gh api "repos/$REPOSITORY/commits/main" --jq .sha)
-          echo "sha=$current" >> "$GITHUB_OUTPUT"
-          if [ "$current" = "$latest" ]; then
-            echo "current=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "current=false" >> "$GITHUB_OUTPUT"
-            echo "A newer main commit exists; its CI run will publish the release."
-          fi
-
-      - uses: actions/setup-python@v5
-        if: steps.revision.outputs.current == 'true'
-        with:
-          python-version: '3.12'
+        run: python infra/azure/release_gate.py --output "$RUNNER_TEMP/release-gate.json"
 
       - uses: actions/setup-java@v4
         if: steps.revision.outputs.current == 'true'
@@ -92,29 +86,63 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
       - name: Publish private immutable package and latest pointer
+        id: publish
         if: steps.revision.outputs.current == 'true'
         env:
           AZURE_STORAGE_ACCOUNT: ${{ vars.AZURE_RELEASE_STORAGE_ACCOUNT }}
           REVISION: ${{ steps.revision.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
         run: |
-          az storage blob upload --account-name "$AZURE_STORAGE_ACCOUNT" --container-name releases \
-            --name "packages/$REVISION.tar.gz" --file "$RUNNER_TEMP/backend.tar.gz" \
-            --auth-mode login --overwrite true --only-show-errors --output none
-          latest=$(gh api "repos/$REPOSITORY/commits/main" --jq .sha)
-          if [ "$latest" != "$REVISION" ]; then
-            echo "A newer main commit arrived; leave the latest pointer unchanged."
-            exit 0
+          exists=$(az storage blob exists --account-name "$AZURE_STORAGE_ACCOUNT" --container-name releases \
+            --name "packages/$REVISION.tar.gz" --auth-mode login --only-show-errors --query exists -o tsv)
+          if [ "${exists,,}" = "true" ]; then
+            az storage blob download --account-name "$AZURE_STORAGE_ACCOUNT" --container-name releases \
+              --name "packages/$REVISION.tar.gz" --file "$RUNNER_TEMP/existing-backend.tar.gz" \
+              --auth-mode login --only-show-errors --output none
+            python infra/azure/release_package_check.py "$RUNNER_TEMP/backend.tar.gz" "$RUNNER_TEMP/existing-backend.tar.gz"
+          elif [ "${exists,,}" = "false" ]; then
+            az storage blob upload --account-name "$AZURE_STORAGE_ACCOUNT" --container-name releases \
+              --name "packages/$REVISION.tar.gz" --file "$RUNNER_TEMP/backend.tar.gz" \
+              --auth-mode login --overwrite false --only-show-errors --output none
+          else
+            echo "Cannot determine whether the immutable package exists."
+            exit 1
           fi
+          # Recheck latest main and review state immediately before updating the mutable pointer.
+          python infra/azure/release_gate.py --output "$RUNNER_TEMP/release-gate.json"
           checksum=$(sha256sum "$RUNNER_TEMP/backend.tar.gz" | cut -d ' ' -f 1)
           digest=$(cat "$RUNNER_TEMP/backend.tar.gz.digest")
           printf '{"revision":"%s","sha256":"%s","backend_digest":"%s"}\n' "$REVISION" "$checksum" "$digest" > "$RUNNER_TEMP/latest.json"
           az storage blob upload --account-name "$AZURE_STORAGE_ACCOUNT" --container-name releases \
             --name latest.json --file "$RUNNER_TEMP/latest.json" --auth-mode login \
             --overwrite true --only-show-errors --output none
-          echo "Published tested backend $REVISION. VM will apply it while running or on next boot."
+          echo "pointer_updated=true" >> "$GITHUB_OUTPUT"
+          echo "Published package $REVISION; actual VM deployment still requires verification."
+
+      - name: Record publication receipt with VM verification pending
+        if: steps.publish.outputs.pointer_updated == 'true'
+        env:
+          DEPLOYMENT_URL: https://${{ vars.AZURE_BACKEND_HOST }}
+          PUBLISHER_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python infra/azure/release_evidence.py --gate "$RUNNER_TEMP/release-gate.json" \
+            --deployment-url "$DEPLOYMENT_URL" --run-url "$PUBLISHER_RUN_URL" \
+            --output "$RUNNER_TEMP/release-evidence.json"
+          echo "### Backend publication: PENDING_VM_VERIFICATION" >> "$GITHUB_STEP_SUMMARY"
+          echo "Package and latest pointer published. Obtain private VM state and internal health before claiming deploy PASS." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain sanitized release evidence
+        if: always() && steps.publish.outputs.pointer_updated == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-release-evidence-${{ steps.revision.outputs.sha }}
+          path: |
+            ${{ runner.temp }}/release-gate.json
+            ${{ runner.temp }}/release-evidence.json
+            ${{ runner.temp }}/latest.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Remove runner's temporary credential files
         if: always()
-        run: rm -f "$RUNNER_TEMP/cloud-settings.json" "$RUNNER_TEMP/backend.tar.gz" "$GITHUB_WORKSPACE/.runtime/env.ps1"
+        run: rm -f "$RUNNER_TEMP/cloud-settings.json" "$RUNNER_TEMP/backend.tar.gz" "$RUNNER_TEMP/existing-backend.tar.gz" "$RUNNER_TEMP/backend.tar.gz.digest" "$GITHUB_WORKSPACE/.runtime/env.ps1"

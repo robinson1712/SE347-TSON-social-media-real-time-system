@@ -2,9 +2,7 @@ package com.socialapp.feed.service;
 
 import com.socialapp.common.event.PostCreatedEvent;
 import com.socialapp.feed.client.FanpageClient;
-import com.socialapp.feed.client.GroupClient;
 import com.socialapp.feed.client.UserClient;
-import com.socialapp.feed.dto.GroupMemberDto;
 import com.socialapp.feed.dto.PageFollowerDto;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -16,7 +14,7 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Each Feign client here (UserClient, GroupClient, FanpageClient) is wired
+ * Each Feign client here (UserClient, FanpageClient) is wired
  * with a Resilience4j circuit breaker + fallback (see application.yml and the
  * *FallbackFactory classes in the client package) — a downstream failure never
  * throws here, it just resolves to an empty audience, so this class doesn't
@@ -32,24 +30,19 @@ public class FeedFanoutService {
     private static final int MEMBER_PAGE_SIZE = 1000;
 
     private final StringRedisTemplate redisTemplate;
-    private final GroupClient groupClient;
     private final FanpageClient fanpageClient;
     private final UserClient userClient;
 
     public void fanout(PostCreatedEvent event) {
         if (event.groupId() != null) {
-            fanoutToGroup(event);
+            // Legacy group post (groups were removed from SE214 P0): there is no
+            // membership source any more, so only the author's own feed gets it,
+            // matching post-service's author-only read rule for these rows.
+            pushToFeed(event.authorId(), event.postId());
         } else if (event.pageId() != null) {
             fanoutToPage(event);
         } else {
             fanoutPersonal(event);
-        }
-    }
-
-    private void fanoutToGroup(PostCreatedEvent event) {
-        List<String> memberIds = fetchGroupMemberIds(event.groupId());
-        for (String memberId : memberIds) {
-            pushToFeed(memberId, event.postId());
         }
     }
 
@@ -80,14 +73,6 @@ public class FeedFanoutService {
         double score = Instant.now().toEpochMilli();
         redisTemplate.opsForZSet().add(key, postId, score);
         redisTemplate.opsForZSet().removeRange(key, 0, -(MAX_FEED_SIZE + 1));
-    }
-
-    private List<String> fetchGroupMemberIds(String groupId) {
-        var response = groupClient.getMembers(groupId, MEMBER_PAGE_SIZE);
-        if (response == null || response.data() == null || response.data().content() == null) {
-            return Collections.emptyList();
-        }
-        return response.data().content().stream().map(GroupMemberDto::userId).toList();
     }
 
     private List<String> fetchPageFollowerIds(String pageId) {

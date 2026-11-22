@@ -14,12 +14,14 @@ import com.socialapp.auth.repository.AccountRepository;
 import com.socialapp.auth.repository.RefreshTokenRepository;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.event.UserRegisteredEvent;
+import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.ConflictException;
 import com.socialapp.common.exception.ResourceNotFoundException;
 import com.socialapp.common.exception.UnauthorizedException;
 import com.socialapp.common.security.JwtTokenProvider;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -36,6 +38,8 @@ import java.util.List;
 @RequiredArgsConstructor
 @Slf4j
 public class AuthService {
+
+    private static final String ACTIVE_PHONE_UNIQUE_INDEX = "uk_accounts_active_phone";
 
     private final AccountRepository accountRepository;
     private final RefreshTokenRepository refreshTokenRepository;
@@ -70,22 +74,58 @@ public class AuthService {
         if (accountRepository.existsByEmail(request.email())) {
             throw new ConflictException("Email already in use");
         }
+        String phone = normalizePhone(request.phone());
+        if (accountRepository.existsByPhoneAndStatus(phone, AccountStatus.ACTIVE)) {
+            throw new ConflictException("Phone number already in use");
+        }
 
         Account account = Account.builder()
                 .email(request.email())
                 .passwordHash(passwordEncoder.encode(request.password()))
-                .phone(request.phone())
+                .phone(phone)
                 .fullName(request.fullName())
                 .status(AccountStatus.ACTIVE)
                 .roles(new ArrayList<>(roles))
                 .build();
-        account = accountRepository.save(account);
+        try {
+            // Flush now so a concurrent registration that passed the check above hits the
+            // partial unique index (ActivePhoneUniqueIndex) here and gets 409, not a 500 at commit.
+            account = accountRepository.saveAndFlush(account);
+        } catch (DataIntegrityViolationException duplicate) {
+            String detail = String.valueOf(duplicate.getMostSpecificCause().getMessage());
+            throw new ConflictException(detail.contains(ACTIVE_PHONE_UNIQUE_INDEX)
+                    ? "Phone number already in use" : "Email already in use");
+        }
 
         UserRegisteredEvent event = new UserRegisteredEvent(account.getId(), account.getEmail(), account.getFullName(),
                 request.gender(), request.dob(), Instant.now());
         afterCommit(() -> kafkaTemplate.send(KafkaTopics.USER_REGISTERED, event));
 
         return issueTokens(account);
+    }
+
+    /**
+     * Canonical E.164 form with Vietnam as the default country, so every way of writing one number
+     * maps to one stored value: "090 123-4567", "0901234567", "84901234567", "0084901234567" and
+     * "+84 90 123 4567" all become "+84901234567". A number without '+', "00", "0" or "84" in front is
+     * ambiguous and is rejected rather than guessed.
+     */
+    static String normalizePhone(String raw) {
+        String phone = raw == null ? "" : raw.trim().replaceAll("[\\s.()-]", "");
+        if (phone.startsWith("00")) {
+            phone = "+" + phone.substring(2);
+        } else if (phone.startsWith("0")) {
+            phone = "+84" + phone.substring(1);
+        } else if (phone.startsWith("84")) {
+            phone = "+" + phone;
+        }
+        boolean valid = phone.startsWith("+84")
+                ? phone.matches("\\+84[1-9][0-9]{8}")      // Vietnam: 9 digits after the country code
+                : phone.matches("\\+[1-9][0-9]{7,14}");    // other countries: E.164 length
+        if (!valid) {
+            throw new BadRequestException("Phone number is required and must be valid");
+        }
+        return phone;
     }
 
     // A failed SERIALIZABLE commit must not publish a user that never existed.
@@ -111,7 +151,7 @@ public class AuthService {
         if (!passwordEncoder.matches(request.password(), account.getPasswordHash())) {
             throw new UnauthorizedException("Invalid credentials");
         }
-        if (account.getStatus() == AccountStatus.BANNED) {
+        if (account.getStatus() != AccountStatus.ACTIVE) {
             throw new UnauthorizedException("Invalid credentials");
         }
 
@@ -123,14 +163,14 @@ public class AuthService {
         RefreshToken tokenRow = refreshTokenRepository.findByToken(request.refreshToken())
                 .orElseThrow(() -> new UnauthorizedException("Invalid refresh token"));
 
-        if (tokenRow.isRevoked() || tokenRow.getExpiresAt().isBefore(Instant.now())) {
+        if (tokenRow.isRevoked() || !tokenRow.getExpiresAt().isAfter(Instant.now())) {
             throw new UnauthorizedException("Refresh token expired or revoked");
         }
 
         Account account = accountRepository.findById(tokenRow.getAccountId())
                 .orElseThrow(() -> new UnauthorizedException("Account not found"));
-        if (account.getStatus() == AccountStatus.BANNED) {
-            throw new UnauthorizedException("Invalid refresh token");
+        if (account.getStatus() != AccountStatus.ACTIVE) {
+            throw new UnauthorizedException("Account is not active");
         }
 
         String accessToken = jwtTokenProvider.generateAccessToken(account.getId(), account.getRoles());

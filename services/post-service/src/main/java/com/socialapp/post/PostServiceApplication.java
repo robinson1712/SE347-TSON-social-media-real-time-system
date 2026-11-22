@@ -10,6 +10,7 @@ import org.springframework.kafka.annotation.EnableKafka;
 @EnableDiscoveryClient
 @EnableFeignClients
 @EnableKafka
+@org.springframework.scheduling.annotation.EnableScheduling
 public class PostServiceApplication {
 
     public static void main(String[] args) {

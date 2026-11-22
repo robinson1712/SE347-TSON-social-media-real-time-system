@@ -49,7 +49,29 @@ spring:
         - id: post-service
           uri: lb://POST-SERVICE
           predicates:
-            - Path=/api/posts/**,/api/place-proposals,/api/place-proposals/**,/api/places/**
+            - Path=/api/posts/**,/api/place-proposals/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: ${RATE_LIMIT_REPLENISH:20}
+                redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:40}
+                key-resolver: "#{@userOrIpKeyResolver}"
+        - id: place-read
+          uri: lb://POST-SERVICE
+          predicates:
+            - Path=/api/places,/api/places/{id}
+            - Method=GET
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: ${RATE_LIMIT_REPLENISH:20}
+                redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:40}
+                key-resolver: "#{@userOrIpKeyResolver}"
+        - id: place-update
+          uri: lb://POST-SERVICE
+          predicates:
+            - Path=/api/places/{id}
+            - Method=PATCH
           filters:
             - name: RequestRateLimiter
               args:
@@ -76,50 +98,10 @@ spring:
                 redis-rate-limiter.replenishRate: ${RATE_LIMIT_REPLENISH:20}
                 redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:40}
                 key-resolver: "#{@userOrIpKeyResolver}"
-        - id: story-service
-          uri: lb://STORY-SERVICE
-          predicates:
-            - Path=/api/stories/**
-          filters:
-            - name: RequestRateLimiter
-              args:
-                redis-rate-limiter.replenishRate: ${RATE_LIMIT_REPLENISH:20}
-                redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:40}
-                key-resolver: "#{@userOrIpKeyResolver}"
-        - id: reels-service
-          uri: lb://REELS-SERVICE
-          predicates:
-            - Path=/api/reels/**
-          filters:
-            - name: RequestRateLimiter
-              args:
-                redis-rate-limiter.replenishRate: ${RATE_LIMIT_REPLENISH:20}
-                redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:40}
-                key-resolver: "#{@userOrIpKeyResolver}"
-        - id: group-service
-          uri: lb://GROUP-SERVICE
-          predicates:
-            - Path=/api/groups/**
-          filters:
-            - name: RequestRateLimiter
-              args:
-                redis-rate-limiter.replenishRate: ${RATE_LIMIT_REPLENISH:20}
-                redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:40}
-                key-resolver: "#{@userOrIpKeyResolver}"
         - id: fanpage-service
           uri: lb://FANPAGE-SERVICE
           predicates:
             - Path=/api/pages/**
-          filters:
-            - name: RequestRateLimiter
-              args:
-                redis-rate-limiter.replenishRate: ${RATE_LIMIT_REPLENISH:20}
-                redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:40}
-                key-resolver: "#{@userOrIpKeyResolver}"
-        - id: dating-service
-          uri: lb://DATING-SERVICE
-          predicates:
-            - Path=/api/dating/**
           filters:
             - name: RequestRateLimiter
               args:
@@ -186,19 +168,9 @@ spring:
                 redis-rate-limiter.replenishRate: ${RATE_LIMIT_REPLENISH:20}
                 redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:40}
                 key-resolver: "#{@userOrIpKeyResolver}"
-        - id: search-service
-          uri: lb://SEARCH-SERVICE
-          predicates:
-            - Path=/api/search/**
-          filters:
-            - name: RequestRateLimiter
-              args:
-                redis-rate-limiter.replenishRate: ${RATE_LIMIT_REPLENISH:20}
-                redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:40}
-                key-resolver: "#{@userOrIpKeyResolver}"
 
         # ---------- Aggregated Swagger docs (one UI at /swagger-ui.html instead
-        # of 15 separate per-service ports) — each route proxies a single
+        # of separate per-service ports) — each route proxies a single
         # service's /v3/api-docs through the gateway; springdoc.swagger-ui.urls
         # below lists them for the UI's service dropdown. No rate limiting
         # (docs, not business traffic) and no auth (see PUBLIC_PATTERNS in
@@ -239,36 +211,12 @@ spring:
             - Path=/docs/reaction-service/v3/api-docs
           filters:
             - RewritePath=/docs/reaction-service/v3/api-docs, /v3/api-docs
-        - id: story-service-docs
-          uri: lb://STORY-SERVICE
-          predicates:
-            - Path=/docs/story-service/v3/api-docs
-          filters:
-            - RewritePath=/docs/story-service/v3/api-docs, /v3/api-docs
-        - id: reels-service-docs
-          uri: lb://REELS-SERVICE
-          predicates:
-            - Path=/docs/reels-service/v3/api-docs
-          filters:
-            - RewritePath=/docs/reels-service/v3/api-docs, /v3/api-docs
-        - id: group-service-docs
-          uri: lb://GROUP-SERVICE
-          predicates:
-            - Path=/docs/group-service/v3/api-docs
-          filters:
-            - RewritePath=/docs/group-service/v3/api-docs, /v3/api-docs
         - id: fanpage-service-docs
           uri: lb://FANPAGE-SERVICE
           predicates:
             - Path=/docs/fanpage-service/v3/api-docs
           filters:
             - RewritePath=/docs/fanpage-service/v3/api-docs, /v3/api-docs
-        - id: dating-service-docs
-          uri: lb://DATING-SERVICE
-          predicates:
-            - Path=/docs/dating-service/v3/api-docs
-          filters:
-            - RewritePath=/docs/dating-service/v3/api-docs, /v3/api-docs
         - id: chat-service-docs
           uri: lb://CHAT-SERVICE
           predicates:
@@ -293,12 +241,6 @@ spring:
             - Path=/docs/moderation-service/v3/api-docs
           filters:
             - RewritePath=/docs/moderation-service/v3/api-docs, /v3/api-docs
-        - id: search-service-docs
-          uri: lb://SEARCH-SERVICE
-          predicates:
-            - Path=/docs/search-service/v3/api-docs
-          filters:
-            - RewritePath=/docs/search-service/v3/api-docs, /v3/api-docs
 
 springdoc:
   swagger-ui:
@@ -316,16 +258,8 @@ springdoc:
         url: /docs/comment-service/v3/api-docs
       - name: reaction-service
         url: /docs/reaction-service/v3/api-docs
-      - name: story-service
-        url: /docs/story-service/v3/api-docs
-      - name: reels-service
-        url: /docs/reels-service/v3/api-docs
-      - name: group-service
-        url: /docs/group-service/v3/api-docs
       - name: fanpage-service
         url: /docs/fanpage-service/v3/api-docs
-      - name: dating-service
-        url: /docs/dating-service/v3/api-docs
       - name: chat-service
         url: /docs/chat-service/v3/api-docs
       - name: notification-service
@@ -334,8 +268,6 @@ springdoc:
         url: /docs/feed-service/v3/api-docs
       - name: moderation-service
         url: /docs/moderation-service/v3/api-docs
-      - name: search-service
-        url: /docs/search-service/v3/api-docs
 
 jwt:
   secret: ${JWT_SECRET:change-this-social-app-jwt-secret-key-must-be-at-least-256-bits}

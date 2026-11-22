@@ -4,14 +4,11 @@ Uses actual forms, HTTP fixture mutations, and the existing CDP transport.
 No React internals or browser session/storage seeding.
 """
 import asyncio
-import base64
 import json
 import os
-from pathlib import Path
-import tempfile
 import urllib.request
 
-from test_next import BASE_URL, check, click, escape, input_text, poll, submit
+from test_next import BASE_URL, check, click, input_text, poll, submit
 
 FIXTURE_URL = os.environ.get("FIXTURE_URL", "http://127.0.0.1:3399").rstrip("/")
 
@@ -92,54 +89,7 @@ async def run(browser):
     await click(browser, '[data-action="accept"][data-value="user-3"]')
     await server_check(lambda state: any(r["path"] == "/api/users/friend-requests/friendship-1/accept" and r["method"] == "PUT" and 200 <= r["status"] < 300 for r in state["requests"]), "accept request uses server friendship ID")
 
-    await navigate(browser, "/explore/group-1", ".category-hero")
-    await check(browser, "document.querySelector('.category-hero h2').textContent === 'Nhóm kiểm thử'", "group title comes from backend")
-    await poll(browser, "document.querySelector('[data-action=\"new-topic\"]')?.disabled === false", "group history finished loading before opening topic form")
-    await click(browser, '[data-action="new-topic"]')
-    await input_text(browser, '[data-form="topic"] [name="title"]', "Thảo luận kiểm thử")
-    await input_text(browser, '[data-form="topic"] [name="body"]', "Nội dung giữ lại khi lỗi")
-    control("/__test/fail-next", {"path": "/api/posts", "method": "POST", "message": "Discussion save failed"})
-    await submit(browser, '[data-form="topic"]')
-    await check(browser, "document.querySelector('[data-form=\"topic\"] [role=\"alert\"]')?.textContent.includes('Discussion save failed')", "discussion API failure stays in form")
-    await check(browser, "document.querySelector('[data-form=\"topic\"] [name=\"body\"]').value === 'Nội dung giữ lại khi lỗi'", "discussion body survives failure")
-    await submit(browser, '[data-form="topic"]')
-    await poll(browser, "location.pathname.startsWith('/topic/') && !document.querySelector('[data-form=\"topic\"]')", "discussion closes only after backend success")
-    await server_check(lambda state: any(r["path"] == "/api/posts" and r["method"] == "POST" and 200 <= r["status"] < 300 and r["body"].get("groupId") == "group-1" and "Thảo luận kiểm thử" in r["body"].get("content", "") for r in state["requests"]), "discussion maps to real group post")
-
-    await navigate(browser, "/topic/topic-1", '[data-form="reply"]')
-    await input_text(browser, '[name="reply"]', "Phản hồi giữ khi lỗi")
-    control("/__test/fail-next", {"path": "/api/comments", "method": "POST", "message": "Reply failed"})
-    await submit(browser, '[data-form="reply"]')
-    await check(browser, "document.querySelector('.discussion-detail [role=\"alert\"]')?.textContent.includes('Reply failed')", "reply error is visible")
-    await check(browser, "document.querySelector('[name=\"reply\"]').value === 'Phản hồi giữ khi lỗi'", "reply draft survives failure")
-    await submit(browser, '[data-form="reply"]')
-    await check(browser, "document.querySelector('[name=\"reply\"]').value === ''", "reply clears after backend success")
-    await server_check(lambda state: any(r["path"] == "/api/comments" and r["method"] == "POST" and 200 <= r["status"] < 300 and r["body"].get("targetId") == "topic-1" for r in state["requests"]), "topic reply uses post comment API")
-
     await navigate(browser, "/notifications", '[data-notification="notification-1"]')
     await click(browser, "[data-notifications-read-all]")
     await server_check(lambda state: any(r["method"] == "PUT" and r["path"] in ("/api/notifications/read-all", "/api/notifications/notification-1/read") and 200 <= r["status"] < 300 for r in state["requests"]), "notification read persists server ID")
 
-    await navigate(browser, "/stories", '[data-story="story-1"]')
-    await click(browser, '[data-story="story-1"]')
-    await input_text(browser, '[aria-label="Reply to story"]', "Trả lời story thật")
-    await server_check(lambda state: any(r["path"] == "/api/stories/story-1/view" and r["method"] == "POST" for r in state["requests"]), "story view calls backend")
-    await click(browser, '[aria-label="Like Story"]')
-    await server_check(lambda state: any(r["path"] == "/api/reactions" and r["method"] == "PUT" and r["body"].get("targetType") == "STORY" and r["body"].get("targetId") == "story-1" for r in state["requests"]), "story reaction uses server story ID")
-    await click(browser, '[aria-label="Send story reply"]')
-    await server_check(lambda state: any(r["method"] == "STOMP" and r["path"] == "/app/chat.send" and r["body"].get("storyReplyId") == "story-1" for r in state["requests"]), "story reply sends STOMP metadata")
-    await check(browser, "document.querySelector('[aria-label=\"Reply to story\"]').value === ''", "story reply clears after sender echo")
-    await escape(browser)
-
-    # Native file input: upload a tiny real PNG, then assert media URL reaches story API.
-    with tempfile.TemporaryDirectory(prefix="connected-story-") as folder:
-        image = Path(folder) / "story.png"
-        image.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aNioAAAAASUVORK5CYII="))
-        document = await browser.send("DOM.getDocument")
-        selected = await browser.send("DOM.querySelector", {"nodeId": document["root"]["nodeId"], "selector": 'input[aria-label="Story image or video"]'})
-        control("/__test/fail-next", {"path": "/api/stories", "method": "POST", "message": "Story save failed"})
-        await browser.send("DOM.setFileInputFiles", {"nodeId": selected["nodeId"], "files": [str(image)]})
-        await check(browser, "[...document.querySelectorAll('[role=alert]')].some(el => el.textContent.includes('Story save failed'))", "story upload error is visible")
-        await check(browser, "document.querySelector('input[aria-label=\"Story image or video\"]').files.length === 1", "story file survives failed publish")
-        await click(browser, '[data-action="retry-story"]')
-        await server_check(lambda state: any(r["method"] == "POST" and r["path"] == "/api/stories" and 200 <= r["status"] < 300 and r["body"].get("mediaType") == "IMAGE" and not r["body"].get("mediaUrl", "").startswith("blob:") for r in state["requests"]), "story creation uses uploaded media URL")

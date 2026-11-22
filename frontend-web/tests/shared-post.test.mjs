@@ -57,3 +57,18 @@ test('ordinary posts do not render an original-post link', () => {
   const html = renderToStaticMarkup(React.createElement(PostCard, { post }));
   assert.doesNotMatch(html, /Xem bài viết gốc/);
 });
+
+test('protected post media is never emitted as a direct anonymous image or video URL', () => {
+  const post = toPost({ id: 'protected', authorId: 'friend', content: 'Private media', mediaUrls: ['/api/media/media-1/content/photo.png', '/api/media/media-2/content/movie.mp4'] }, [], 'viewer');
+  const html = renderToStaticMarkup(React.createElement(PostCard, { post }));
+  assert.doesNotMatch(html, /src="\/api\/media\//);
+  assert.match(html, /alt="photo.png"/);
+  assert.match(html, /aria-label="movie.mp4"/);
+});
+
+test('external and legacy post media keeps its original image URL', () => {
+  const post = toPost({ id: 'legacy', authorId: 'friend', content: '', mediaUrls: ['https://cdn.example/photo.png', '/assets/photo.png'] }, [], 'viewer');
+  const html = renderToStaticMarkup(React.createElement(PostCard, { post }));
+  assert.match(html, /src="https:\/\/cdn.example\/photo.png"/);
+  assert.match(html, /src="\/assets\/photo.png"/);
+});

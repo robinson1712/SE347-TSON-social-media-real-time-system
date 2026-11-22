@@ -13,12 +13,15 @@ const config: NextConfig = {
     ];
   },
   async redirects() {
+    // Stories and group discussions (Explore/Topic) were removed from the SE214 P0
+    // scope; keep old links working. A legacy discussion is a group post, which
+    // post detail still serves to its author.
     return [
-      {
-        source: "/forums/:path*",
-        destination: "/explore/:path*",
-        permanent: false,
-      },
+      { source: "/forums/:path*", destination: "/", permanent: false },
+      { source: "/explore/:path*", destination: "/", permanent: false },
+      { source: "/stories", destination: "/", permanent: false },
+      { source: "/topic/:id", destination: "/post/:id", permanent: false },
+      { source: "/topic", destination: "/", permanent: false },
     ];
   },
 };

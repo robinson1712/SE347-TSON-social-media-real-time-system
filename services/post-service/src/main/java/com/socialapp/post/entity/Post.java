@@ -1,7 +1,5 @@
 package com.socialapp.post.entity;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.fasterxml.jackson.annotation.JsonInclude;
 import com.socialapp.common.enums.Privacy;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
@@ -31,7 +29,11 @@ import java.util.UUID;
 @AllArgsConstructor
 @Builder
 public class Post {
-    public static final String PENDING_PLACE = "PENDING_PLACE";
+
+    // Typed writes own publication state. Legacy JPA updates must not overwrite it.
+    @org.hibernate.annotations.Formula("publish_status")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String publishStatus;
 
     @Id
     @Builder.Default
@@ -45,7 +47,7 @@ public class Post {
 
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "post_media_urls", joinColumns = @jakarta.persistence.JoinColumn(name = "post_id"))
-    @Column(name = "media_url")
+    @Column(name = "media_url", length = 1024)
     @Builder.Default
     private List<String> mediaUrls = new ArrayList<>();
 
@@ -67,6 +69,8 @@ public class Post {
     @Builder.Default
     private List<String> taggedUserIds = new ArrayList<>();
 
+    // Legacy column kept for existing rows only: groups were removed from the
+    // SE214 P0 scope. New posts never set it; see PostService.canView.
     private String groupId;
 
     private String pageId;
@@ -75,9 +79,9 @@ public class Post {
     // is fetched separately (GET /api/posts/{sharedPostId}) rather than embedded.
     private String sharedPostId;
 
-    // Non-null when this post is a share/repost of a reel instead — mutually
-    // exclusive with sharedPostId. Fetched separately from reels-service
-    // (GET /api/reels/{sharedReelId}), same reasoning as sharedPostId above.
+    // Legacy column kept for existing rows only: non-null on old shares of a
+    // reel. Reels were removed from the SE214 P0 scope, so the reel itself can
+    // no longer be fetched; the sharing post's own content stays readable.
     private String sharedReelId;
 
     @Builder.Default
@@ -99,29 +103,6 @@ public class Post {
     @Builder.Default
     @Column(nullable = false, columnDefinition = "integer default 0")
     private int shareCount = 0;
-
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    @Column(columnDefinition = "varchar(255) references places(id)")
-    private String placeId;
-
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    @Column(columnDefinition = "varchar(255) references place_proposals(id)")
-    private String placeProposalId;
-
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    private String postType;
-
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    private String publishStatus;
-
-    @JsonIgnore
-    @Column(columnDefinition = "TEXT")
-    private String placeReview;
-
-    @JsonIgnore
-    public boolean isPendingPlace() {
-        return PENDING_PLACE.equals(publishStatus);
-    }
 
     private Instant createdAt;
 

@@ -3,8 +3,6 @@ package com.socialapp.notification.event;
 import com.socialapp.common.event.CommentCreatedEvent;
 import com.socialapp.common.event.FollowEvent;
 import com.socialapp.common.event.FriendRequestEvent;
-import com.socialapp.common.event.GroupEvent;
-import com.socialapp.common.event.MatchEvent;
 import com.socialapp.common.event.MessageEvent;
 import com.socialapp.common.event.PostTaggedEvent;
 import com.socialapp.common.event.ReactionEvent;
@@ -156,54 +154,6 @@ class NotificationEventListenerTest {
         listener.onReaction(event);
 
         verify(notificationRepository, never()).save(any());
-    }
-
-    // ---- GroupEvent ----
-
-    @Test
-    void onGroupEvent_hasTargetUser_notifiesThatUser() {
-        stubSaveEcho();
-        GroupEvent event = new GroupEvent("group-1", "alice", "bob", "MEMBER_ADDED", Instant.now());
-
-        listener.onGroupEvent(event);
-
-        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
-        verify(notificationRepository).save(captor.capture());
-        assertThat(captor.getValue().getRecipientId()).isEqualTo("bob");
-        assertThat(captor.getValue().getActorId()).isEqualTo("alice");
-        assertThat(captor.getValue().getType()).isEqualTo(NotificationType.GROUP);
-        assertThat(captor.getValue().getTargetType()).isEqualTo("GROUP");
-        assertThat(captor.getValue().getTargetId()).isEqualTo("group-1");
-        assertThat(captor.getValue().getMessage()).isEqualTo("Group update: MEMBER_ADDED");
-    }
-
-    @Test
-    void onGroupEvent_nullTargetUser_skipped() {
-        GroupEvent event = new GroupEvent("group-1", "alice", null, "MEMBER_ADDED", Instant.now());
-
-        listener.onGroupEvent(event);
-
-        verify(notificationRepository, never()).save(any());
-    }
-
-    // ---- MatchEvent ----
-
-    @Test
-    void onMatch_createsOneNotificationPerMatchedUser() {
-        stubSaveEcho();
-        MatchEvent event = new MatchEvent("match-1", "alice", "bob", Instant.now());
-
-        listener.onMatch(event);
-
-        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
-        verify(notificationRepository, times(2)).save(captor.capture());
-
-        assertThat(captor.getAllValues()).hasSize(2);
-        assertThat(captor.getAllValues().get(0).getRecipientId()).isEqualTo("alice");
-        assertThat(captor.getAllValues().get(0).getActorId()).isEqualTo("bob");
-        assertThat(captor.getAllValues().get(1).getRecipientId()).isEqualTo("bob");
-        assertThat(captor.getAllValues().get(1).getActorId()).isEqualTo("alice");
-        assertThat(captor.getAllValues()).allMatch(n -> n.getType() == NotificationType.MATCH);
     }
 
     // ---- MessageEvent ----

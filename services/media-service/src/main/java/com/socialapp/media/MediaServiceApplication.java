@@ -5,6 +5,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.cloud.client.discovery.EnableDiscoveryClient;
 
 @SpringBootApplication(scanBasePackages = {"com.socialapp.media", "com.socialapp.common"})
+@org.springframework.cloud.openfeign.EnableFeignClients
 @EnableDiscoveryClient
 public class MediaServiceApplication {
 

@@ -11,11 +11,17 @@ spring:
     password: ${DB_PASSWORD:sma}
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
     open-in-view: false
     properties:
       hibernate:
         format_sql: true
+  flyway:
+    enabled: true
+    baseline-on-migrate: ${AUTH_FLYWAY_BASELINE_ON_MIGRATE:true}
+    baseline-version: 1
+    default-schema: public
+    clean-disabled: true
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     template:
@@ -59,3 +65,22 @@ management:
     distribution:
       percentiles-histogram:
         http.server.requests: true
+
+# OTP policy follows the SRS baseline confirmed by PM on 21/11/2026; deployment can override.
+security.password-reset:
+  otp-ttl: ${PASSWORD_RESET_OTP_TTL:10m}
+  max-attempts: ${PASSWORD_RESET_MAX_ATTEMPTS:5}
+  from: ${PASSWORD_RESET_FROM:}
+spring.mail:
+  host: ${SMTP_HOST:}
+  port: ${SMTP_PORT:587}
+  username: ${SMTP_USERNAME:}
+  password: ${SMTP_PASSWORD:}
+  properties:
+    mail.smtp.auth: ${SMTP_AUTH:true}
+    mail.smtp.starttls.enable: ${SMTP_STARTTLS:true}
+    mail.smtp.starttls.required: ${SMTP_STARTTLS:true}
+    mail.smtp.connectiontimeout: 5000
+    mail.smtp.timeout: 5000
+    mail.smtp.writetimeout: 5000
+    mail.debug: false

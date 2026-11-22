@@ -67,9 +67,21 @@ class DiscoveryTests(unittest.TestCase):
                 'STORAGE_PUBLIC_ENDPOINT','STORAGE_ACCESS_KEY','STORAGE_SECRET_KEY','STORAGE_REGION','STORAGE_BUCKET']
         cloud = dict.fromkeys(keys, 'test-value')
         cloud['SUPABASE_JDBC_BASE'] = 'jdbc:postgresql://example.invalid:5432/postgres?sslmode=require'
-        for name in ('STORY','REELS','CHAT','NOTIFICATION'):
+        for name in ('CHAT','NOTIFICATION'):
             cloud['MONGODB_'+name+'_URI'] = 'mongodb://example.invalid/'+name.lower()+'_db'
         return cloud
+
+    def test_password_reset_settings_are_forwarded_only_to_auth(self):
+        cloud=self.cloud()
+        settings={'SMTP_HOST':'smtp.example.test','SMTP_PASSWORD':'fixture-secret',
+                  'PASSWORD_RESET_OTP_TTL':'10m','PASSWORD_RESET_MAX_ATTEMPTS':'5',
+                  'PASSWORD_RESET_FROM':'reset@example.test'}
+        cloud.update(settings)
+        services=package.discover(REPO,cloud,'https://example.pages.dev')
+        auth=next(s for s in services if s['name']=='auth-service')
+        for key,value in settings.items():self.assertEqual(auth['env'].get(key),value)
+        for service in services:
+            if service['name']!='auth-service':self.assertNotIn('SMTP_PASSWORD',service['env'])
 
     def test_current_repo_discovers_all_runnable_modules(self):
         services = package.discover(REPO, self.cloud(), 'https://example.pages.dev')
@@ -80,6 +92,8 @@ class DiscoveryTests(unittest.TestCase):
             if any(node.text=='spring-boot-maven-plugin' for node in child.findall('m:build/m:plugins/m:plugin/m:artifactId',package.NS)):
                 expected.add(module.text)
         self.assertEqual(expected,{service['module'] for service in services})
+        # SE214 P0: 3 infra apps (Eureka, Config Server, Gateway) + 11 business services.
+        self.assertEqual(14,len(services))
         self.assertEqual(len(services),len({service['port'] for service in services}))
 
     def test_new_module_is_discovered_and_duplicate_port_is_rejected(self):

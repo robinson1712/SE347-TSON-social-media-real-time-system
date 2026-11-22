@@ -12,27 +12,32 @@ import java.util.List;
 
 public interface PostRepository extends JpaRepository<Post, String> {
 
+    @org.springframework.data.jpa.repository.Query("select distinct p from Post p join p.mediaUrls url where url=:url and p.authorId=:ownerId")
+    List<Post> findOwnedMediaPosts(@org.springframework.data.repository.query.Param("url") String url,
+            @org.springframework.data.repository.query.Param("ownerId") String ownerId);
+
+    @Query(value = "select exists(select 1 from {h-schema}posts where id = :id and post_type is not null)", nativeQuery = true)
+    boolean isPlaceLinked(@Param("id") String id);
+
+    @Query(value = "select exists(select 1 from {h-schema}posts where id = :id and post_type is not null and publish_status <> 'PUBLISHED')", nativeQuery = true)
+    boolean isUnpublished(@Param("id") String id);
+
+    @Query(value = "select exists(select 1 from {h-schema}posts p join {h-schema}places l on l.id=p.place_id "
+            + "where p.id = :id and (l.business_status in ('PERMANENTLY_CLOSED','RELOCATED') or l.record_status <> 'ACTIVE'))", nativeQuery = true)
+    boolean isInteractionClosed(@Param("id") String id);
+
     // Sort is supplied by the caller (pinned-first for author feeds) rather than
     // baked into the method name via OrderBy.
-    Page<Post> findByAuthorId(String authorId, Pageable pageable);
-
     @Query("select p from Post p where p.authorId = :authorId and (p.publishStatus is null or p.publishStatus = 'PUBLISHED')")
-    Page<Post> findPublishedByAuthorId(@Param("authorId") String authorId, Pageable pageable);
+    Page<Post> findByAuthorId(@Param("authorId") String authorId, Pageable pageable);
 
-    Page<Post> findByPlaceIdAndPublishStatus(String placeId, String publishStatus, Pageable pageable);
-
-    Page<Post> findByGroupIdOrderByCreatedAtDesc(String groupId, Pageable pageable);
-
-    Page<Post> findByPageIdOrderByCreatedAtDesc(String pageId, Pageable pageable);
+    @Query("select p from Post p where p.pageId = :pageId and (p.publishStatus is null or p.publishStatus = 'PUBLISHED') order by p.createdAt desc")
+    Page<Post> findByPageIdOrderByCreatedAtDesc(@Param("pageId") String pageId, Pageable pageable);
 
     List<Post> findByIdIn(List<String> ids);
 
     // Global search only ever searches PUBLIC posts — see PostService.searchPublicPosts.
-    @Query("""
-            select p from Post p where p.privacy = :privacy
-                and (p.publishStatus is null or p.publishStatus = 'PUBLISHED')
-                and locate(lower(:content), lower(p.content)) > 0
-            """)
-    Page<Post> findByContentContainingIgnoreCaseAndPrivacy(@Param("content") String content,
-                                                          @Param("privacy") Privacy privacy, Pageable pageable);
+    @Query("select p from Post p where lower(p.content) like lower(concat('%', :content, '%')) and p.privacy = :privacy "
+            + "and (p.publishStatus is null or p.publishStatus = 'PUBLISHED')")
+    Page<Post> findByContentContainingIgnoreCaseAndPrivacy(@Param("content") String content, @Param("privacy") Privacy privacy, Pageable pageable);
 }

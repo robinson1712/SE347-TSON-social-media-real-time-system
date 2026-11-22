@@ -1,0 +1,132 @@
+package com.socialapp.post.repository;
+
+import com.socialapp.post.dto.PlaceResponse;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import com.socialapp.post.dto.PlacePatchRequest;
+import com.socialapp.common.exception.BadRequestException;
+import com.socialapp.common.exception.ResourceNotFoundException;
+import org.springframework.stereotype.Repository;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+
+@Repository
+public class PlaceReadRepository {
+    private final JdbcTemplate jdbc;
+    private final String byId;
+    private final String projection;
+    private final String visiblePlaces;
+    private final String secondaryCategories;
+    private final String categoriesTable;
+    private final String placesTable;
+    private final NamedParameterJdbcTemplate namedJdbc;
+
+    public PlaceReadRepository(JdbcTemplate jdbc, @Value("${spring.flyway.default-schema}") String schema) {
+        this.jdbc = jdbc;
+        this.namedJdbc = new NamedParameterJdbcTemplate(jdbc);
+        String quotedSchema = "\"" + schema.replace("\"", "\"\"") + "\"";
+        categoriesTable = quotedSchema + ".categories";
+        placesTable = quotedSchema + ".places";
+        secondaryCategories = quotedSchema + ".place_secondary_categories";
+        projection = """
+                select p.id, p.name, p.primary_category_id, p.business_status, p.record_status,
+                       p.address, p.latitude, p.longitude,
+                       array(select category_id from %s
+                             where place_id = p.id order by category_id) as secondary_ids
+                """.formatted(secondaryCategories);
+        visiblePlaces = " from " + placesTable + " p where p.record_status = 'ACTIVE'";
+        byId = projection + visiblePlaces + " and p.id = ?";
+    }
+
+    public Optional<PlaceResponse> findVisibleById(String id) {
+        return jdbc.query(byId, PLACE_MAPPER, id).stream().findFirst();
+    }
+
+    public Page<PlaceResponse> searchVisible(String query, String categoryId, PageRequest page) {
+        var parameters = new MapSqlParameterSource().addValue("limit", page.getPageSize())
+                .addValue("offset", page.getOffset());
+        var where = new StringBuilder(visiblePlaces);
+        if (query != null && !query.isEmpty()) {
+            // strpos treats %, _ and backslashes literally, unlike LIKE.
+            where.append(" and (strpos(lower(p.name), lower(:q)) > 0 or strpos(lower(p.address), lower(:q)) > 0)");
+            parameters.addValue("q", query);
+        }
+        if (categoryId != null) {
+            where.append(" and (p.primary_category_id = :categoryId or exists (select 1 from ")
+                    .append(secondaryCategories)
+                    .append(" pc where pc.place_id = p.id and pc.category_id = :categoryId))");
+            parameters.addValue("categoryId", categoryId);
+        }
+        long total = namedJdbc.queryForObject("select count(*)" + where, parameters, Long.class);
+        var content = namedJdbc.query(projection + where + " order by lower(p.name), p.id limit :limit offset :offset",
+                parameters, PLACE_MAPPER);
+        return new PageImpl<>(content, page, total);
+    }
+
+    public PlaceResponse update(String id, PlacePatchRequest patch) {
+        // The service transaction holds this lock across primary and secondary category changes.
+        String currentPrimary = jdbc.query("select p.primary_category_id" + visiblePlaces + " and p.id = ? for update",
+                (rs, row) -> rs.getString(1), id).stream().findFirst()
+                .orElseThrow(() -> new ResourceNotFoundException("Place not found"));
+        var categories = patch.secondaryCategoryIds();
+        var categoryIds = new java.util.LinkedHashSet<String>();
+        if (patch.primaryCategoryId() != null) categoryIds.add(patch.primaryCategoryId());
+        String effectivePrimary = patch.primaryCategoryId() == null ? currentPrimary : patch.primaryCategoryId();
+        var effectiveSecondary = categories;
+        if (effectiveSecondary == null) {
+            effectiveSecondary = jdbc.query("select category_id from " + secondaryCategories + " where place_id = ?",
+                    (rs, row) -> rs.getString(1), id);
+        }
+        if (new java.util.HashSet<>(effectiveSecondary).size() != effectiveSecondary.size()
+                || effectiveSecondary.contains(effectivePrimary)) {
+            throw new BadRequestException("Secondary category IDs must be unique and must differ from the primary category");
+        }
+        categoryIds.addAll(effectiveSecondary);
+        if (!categoryIds.isEmpty()) {
+            Integer found = namedJdbc.queryForObject("select count(*) from " + categoriesTable + " where id in (:ids)",
+                    new MapSqlParameterSource("ids", categoryIds), Integer.class);
+            if (found == null || found != categoryIds.size()) throw new BadRequestException("Unknown category ID");
+        }
+        var changes = new java.util.ArrayList<String>();
+        var values = new java.util.ArrayList<Object>();
+        if (patch.name() != null) { changes.add("name = ?"); values.add(patch.name().strip()); }
+        if (patch.primaryCategoryId() != null) { changes.add("primary_category_id = ?"); values.add(patch.primaryCategoryId()); }
+        if (patch.businessStatus() != null) { changes.add("business_status = ?"); values.add(patch.businessStatus()); }
+        if (patch.location() != null) {
+            changes.add("address = ?"); values.add(patch.location().address().strip());
+            changes.add("latitude = ?"); values.add(patch.location().latitude());
+            changes.add("longitude = ?"); values.add(patch.location().longitude());
+        }
+        changes.add("updated_at = current_timestamp");
+        values.add(id);
+        jdbc.update("update " + placesTable + " set " + String.join(", ", changes) + " where id = ?", values.toArray());
+        if (categories != null) {
+            jdbc.update("delete from " + secondaryCategories + " where place_id = ?", id);
+            for (String category : categories) jdbc.update("insert into " + secondaryCategories + "(place_id, category_id) values (?, ?)", id, category);
+        }
+        return findVisibleById(id).orElseThrow(() -> new ResourceNotFoundException("Place not found"));
+    }
+
+    private static final RowMapper<PlaceResponse> PLACE_MAPPER = (rs, row) -> {
+            var categories = rs.getArray("secondary_ids");
+            try {
+                var latitude = rs.getObject("latitude", Double.class);
+                var longitude = rs.getObject("longitude", Double.class);
+                boolean hasPin = latitude != null && longitude != null;
+                return new PlaceResponse(rs.getString("id"), rs.getString("name"),
+                        rs.getString("primary_category_id"), List.copyOf(Arrays.asList((String[]) categories.getArray())),
+                        rs.getString("business_status"), rs.getString("record_status"),
+                        new PlaceResponse.Location(rs.getString("address"), hasPin ? latitude : null, hasPin ? longitude : null));
+            } finally {
+                categories.free();
+            }
+    };
+}

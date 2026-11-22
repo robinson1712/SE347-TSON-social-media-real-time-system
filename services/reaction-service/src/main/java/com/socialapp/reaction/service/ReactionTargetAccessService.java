@@ -6,8 +6,6 @@ import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.exception.ResourceNotFoundException;
 import com.socialapp.reaction.client.CommentAccessClient;
 import com.socialapp.reaction.client.PostAccessClient;
-import com.socialapp.reaction.client.ReelAccessClient;
-import com.socialapp.reaction.client.StoryAccessClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -16,8 +14,6 @@ import org.springframework.stereotype.Service;
 public class ReactionTargetAccessService {
 
     private final PostAccessClient postAccessClient;
-    private final ReelAccessClient reelAccessClient;
-    private final StoryAccessClient storyAccessClient;
     private final CommentAccessClient commentAccessClient;
 
     public ContentAccessResponse requireReadable(TargetType type, String targetId, String viewerId) {
@@ -35,8 +31,9 @@ public class ReactionTargetAccessService {
         String normalizedViewer = viewerId == null ? "" : viewerId;
         return switch (type) {
             case POST -> postAccessClient.check(targetId, normalizedViewer);
-            case REEL -> reelAccessClient.check(targetId, normalizedViewer);
-            case STORY -> storyAccessClient.check(targetId, normalizedViewer);
+            // Reels and Stories were removed from the SE214 P0 scope; their enum
+            // values remain only so legacy rows still load. Treat them as gone.
+            case REEL, STORY -> new ContentAccessResponse(false, false, null);
             case COMMENT -> commentAccessClient.check(targetId, normalizedViewer);
         };
     }

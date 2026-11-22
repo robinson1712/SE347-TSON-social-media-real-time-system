@@ -1,0 +1,78 @@
+package com.socialapp.media.service;
+import com.socialapp.media.storage.*;
+import com.socialapp.media.repository.MediaFileRepository;
+import com.socialapp.media.entity.*;
+import com.socialapp.media.privatecontent.PostMediaAccessClient;
+import com.socialapp.media.controller.MediaController;
+import com.socialapp.common.security.CurrentUserContext;
+import org.junit.jupiter.api.*;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.util.ReflectionTestUtils;
+import java.io.ByteArrayInputStream;
+import java.util.*;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+class PrivateMediaTest {
+    ObjectStorageClient storage;MediaFileRepository repository;PostMediaAccessClient access;MediaService service;
+    @BeforeEach void setup(){
+        storage=mock(ObjectStorageClient.class);repository=mock(MediaFileRepository.class);access=mock(PostMediaAccessClient.class);
+        service=new MediaService(storage,repository,access);
+        ReflectionTestUtils.setField(service,"bucket","public-bucket");
+        ReflectionTestUtils.setField(service,"privateBucket","post-private");
+        ReflectionTestUtils.setField(service,"publicEndpoint","http://storage.test");
+    }
+    @AfterEach void cleanup(){CurrentUserContext.clearForTests();}
+    MediaFile file(){return MediaFile.builder().id("media-1").ownerId("alice").purpose(MediaPurpose.POST)
+        .url("/api/media/media-1/content/image.png").storageBucket("post-private").objectKey("POST/key").contentType("image/png").sizeBytes(3).build();}
+    @Test void postUploadUsesPrivateBucketAndDoesNotExposeStorageUrl() throws Exception {
+        when(repository.save(any())).thenAnswer(i->i.getArgument(0));
+        var response=service.upload("alice",new MockMultipartFile("file","image.png","image/png",new byte[]{1}),"POST");
+        assertThat(response.url()).startsWith("/api/media/").endsWith("/content/image.png").doesNotContain("storage.test","alice");
+        var captured=org.mockito.ArgumentCaptor.forClass(MediaFile.class);verify(repository).save(captured.capture());
+        assertThat(captured.getValue().getStorageBucket()).isEqualTo("post-private");
+    }
+    @Test void rejectsUnconfiguredPrivateBucketInsteadOfFallingBackToPublic() {
+        ReflectionTestUtils.setField(service,"privateBucket","");
+        assertThatThrownBy(()->service.upload("alice",new MockMultipartFile("file","x.png","image/png",new byte[]{1}),"POST"))
+            .isInstanceOf(com.socialapp.common.exception.ApiException.class);
+        verifyNoInteractions(storage,repository);
+    }
+    @Test void deniesStrangerAnonymousAndReusedUrlWithoutReadingBytes() throws Exception {
+        when(repository.findById("media-1")).thenReturn(Optional.of(file()));
+        assertThatThrownBy(()->service.content("media-1","bob")).isInstanceOf(com.socialapp.common.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(()->service.content("media-1",null)).isInstanceOf(com.socialapp.common.exception.ResourceNotFoundException.class);
+        verifyNoInteractions(storage);
+    }
+    @Test void authorizedFriendReadsButSameUrlStopsWorkingWhenPostAccessChanges() throws Exception {
+        var file=file();when(repository.findById(file.getId())).thenReturn(Optional.of(file));
+        when(access.canRead(file.getUrl(),"alice","friend")).thenReturn(true,false);
+        when(storage.getObject("post-private","POST/key")).thenReturn(new ByteArrayInputStream(new byte[]{1,2,3}));
+        assertThat(service.content(file.getId(),"friend").stream().readAllBytes()).containsExactly(1,2,3);
+        assertThatThrownBy(()->service.content(file.getId(),"friend")).isInstanceOf(com.socialapp.common.exception.ResourceNotFoundException.class);
+    }
+    @Test void ownerCanPreviewBeforePostAndResponsesAreNeverCacheable() throws Exception {
+        when(repository.findById("media-1")).thenReturn(Optional.of(file()));
+        when(storage.getObject("post-private","POST/key")).thenAnswer(i->new ByteArrayInputStream(new byte[]{1,2,3}));
+        CurrentUserContext.setForTests("alice",List.of("USER"));
+        var response=new MediaController(service).content("media-1");
+        assertThat(response.getHeaders().getCacheControl()).contains("no-store","private");
+        assertThat(response.getHeaders().getFirst("Vary")).isEqualTo("Authorization");
+        assertThat(response.getBody().getInputStream().readAllBytes()).containsExactly(1,2,3);
+        verifyNoInteractions(access);
+    }
+    @Test void failsClosedWhenPostServiceCannotVerifyCurrentRights() {
+        when(repository.findById("media-1")).thenReturn(Optional.of(file()));
+        when(access.canRead(anyString(),anyString(),anyString())).thenThrow(new IllegalStateException("down"));
+        assertThatThrownBy(()->service.content("media-1","friend")).isInstanceOf(com.socialapp.common.exception.ApiException.class);
+        verifyNoInteractions(storage);
+    }
+    @Test void internalMetadataRemainsUsableWithoutGrantingByteAccess() {
+        when(repository.findById("media-1")).thenReturn(Optional.of(file()));
+        assertThat(service.get("media-1").url()).startsWith("/api/media/");
+        assertThatThrownBy(()->service.content("media-1",null)).isInstanceOf(com.socialapp.common.exception.ResourceNotFoundException.class);
+        CurrentUserContext.setForTests("stranger",List.of("USER"));
+        assertThatThrownBy(()->service.get("media-1")).isInstanceOf(com.socialapp.common.exception.ResourceNotFoundException.class);
+        verifyNoInteractions(storage);
+    }
+
+}

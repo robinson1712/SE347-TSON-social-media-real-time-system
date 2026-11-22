@@ -18,7 +18,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * A user's bookmark of some target entity (post or reel today) — the
+ * A user's bookmark of some target entity (post today; REEL rows are legacy only) — the
  * "Đã lưu" (Saved) feature. Structurally identical to Reaction (same
  * target_type/target_id/target_owner_id/user_id shape, same reasoning for
  * why targetOwnerId is supplied by the caller rather than resolved via a

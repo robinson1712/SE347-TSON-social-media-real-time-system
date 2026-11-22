@@ -9,8 +9,6 @@ import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.exception.ResourceNotFoundException;
 import com.socialapp.common.security.CurrentUserContext;
 import com.socialapp.post.client.FanpageAuthorizationClient;
-import com.socialapp.post.client.GroupAuthorizationClient;
-import com.socialapp.post.client.ReelClient;
 import com.socialapp.post.client.UserServiceClient;
 import com.socialapp.post.dto.CreatePostRequest;
 import com.socialapp.post.dto.ShareRequest;
@@ -56,10 +54,6 @@ class PostServiceTest {
     @Mock
     private UserServiceClient userServiceClient;
     @Mock
-    private ReelClient reelClient;
-    @Mock
-    private GroupAuthorizationClient groupAuthorizationClient;
-    @Mock
     private FanpageAuthorizationClient fanpageAuthorizationClient;
 
     private KafkaTemplate<String, Object> kafkaTemplate;
@@ -68,13 +62,36 @@ class PostServiceTest {
     @BeforeEach
     void setUp() {
         kafkaTemplate = mock(KafkaTemplate.class);
-        postService = new PostService(postRepository, kafkaTemplate, userServiceClient, reelClient,
-                groupAuthorizationClient, fanpageAuthorizationClient);
+        postService = new PostService(postRepository, kafkaTemplate, userServiceClient,
+                fanpageAuthorizationClient);
     }
 
     @AfterEach
     void clearUser() {
         CurrentUserContext.clearForTests();
+    }
+
+    @Test
+    void typedPublicBatchHidesAuthorFromBlockedViewer() {
+        var post = existingPost("typed", "author");
+        when(postRepository.findByIdIn(List.of("typed"))).thenReturn(List.of(post));
+        when(postRepository.isPlaceLinked("typed")).thenReturn(true);
+        var relationships = mock(com.socialapp.post.client.PostRelationshipClient.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(postService, "typedRelationships", relationships);
+        when(relationships.get("author", "blocked"))
+                .thenReturn(new com.socialapp.post.client.PostRelationshipClient.Relationship(true, false));
+        assertThat(postService.getVisiblePostsByIds(List.of("typed"), "blocked")).isEmpty();
+        when(relationships.get("author", "friend"))
+                .thenReturn(new com.socialapp.post.client.PostRelationshipClient.Relationship(false, true));
+        assertThat(postService.getVisiblePostsByIds(List.of("typed"), "friend")).containsExactly(post);
+    }
+
+    @Test
+    void closedTypedPlaceDeniesCommentAndReactionAccessEvenForAuthor() {
+        var post = existingPost("typed", "author");
+        when(postRepository.findById("typed")).thenReturn(Optional.of(post));
+        when(postRepository.isInteractionClosed("typed")).thenReturn(true);
+        assertThat(postService.commentAccess("typed", "author").accessible()).isFalse();
     }
 
     private Post existingPost(String id, String authorId) {
@@ -186,29 +203,37 @@ class PostServiceTest {
     }
 
     @Test
-    void createPost_approvedGroupMember_isAuthorizedAndEmitsPostEvent() {
+    void createPost_groupTarget_isRejectedBecauseGroupsAreNotInP0() {
         CurrentUserContext.setForTests("member-1", List.of("USER"));
-        when(groupAuthorizationClient.isApprovedMember("group-1", "member-1")).thenReturn(true);
-        when(postRepository.save(any(Post.class))).thenAnswer(inv -> inv.getArgument(0));
-
-        Post saved = postService.createPost(new CreatePostRequest("group post", null, Privacy.PUBLIC,
-                "group-1", null, null, null));
-
-        assertThat(saved.getGroupId()).isEqualTo("group-1");
-        verify(postRepository).save(any(Post.class));
-        verify(kafkaTemplate).send(eq(KafkaTopics.POST_CREATED), eq(saved.getId()), any(PostCreatedEvent.class));
-    }
-
-    @Test
-    void createPost_nonMemberGroupAuthor_isRejectedBeforePostOrEvent() {
-        CurrentUserContext.setForTests("outsider", List.of("USER"));
-        when(groupAuthorizationClient.isApprovedMember("group-1", "outsider")).thenReturn(false);
 
         assertThatThrownBy(() -> postService.createPost(new CreatePostRequest("group post", null, Privacy.PUBLIC,
-                "group-1", null, null, null))).isInstanceOf(ForbiddenException.class);
+                "group-1", null, null, null))).isInstanceOf(BadRequestException.class);
 
         verify(postRepository, never()).save(any());
         verify(kafkaTemplate, never()).send(any(), any(), any());
+    }
+
+    @Test
+    void getVisiblePost_legacyGroupPost_onlyAuthorCanStillRead() {
+        Post legacy = existingPost("legacy-group", "author-1");
+        legacy.setGroupId("group-1");
+        when(postRepository.findById("legacy-group")).thenReturn(Optional.of(legacy));
+
+        assertThat(postService.getVisiblePost("legacy-group", "author-1")).isSameAs(legacy);
+        assertThatThrownBy(() -> postService.getVisiblePost("legacy-group", "member-1"))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> postService.getVisiblePost("legacy-group", null))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThat(postService.commentAccess("legacy-group", "member-1").accessible()).isFalse();
+    }
+
+    @Test
+    void getVisiblePost_legacyReelShare_remainsReadableUnderNormalPrivacy() {
+        Post legacy = existingPost("legacy-reel-share", "author-1");
+        legacy.setSharedReelId("reel-1");
+        when(postRepository.findById("legacy-reel-share")).thenReturn(Optional.of(legacy));
+
+        assertThat(postService.getVisiblePost("legacy-reel-share", "viewer-1")).isSameAs(legacy);
     }
 
     @Test
@@ -243,7 +268,6 @@ class PostServiceTest {
         assertThatThrownBy(() -> postService.createPost(new CreatePostRequest("invalid", null, Privacy.PUBLIC,
                 "group-1", "page-1", null, null))).isInstanceOf(BadRequestException.class);
 
-        verify(groupAuthorizationClient, never()).isApprovedMember(any(), any());
         verify(fanpageAuthorizationClient, never()).canManagePosts(any(), any());
         verify(postRepository, never()).save(any());
         verify(kafkaTemplate, never()).send(any(), any(), any());
@@ -378,6 +402,20 @@ class PostServiceTest {
     }
 
     @Test
+    void updatePost_ownerMustUseTypedPatchWhenStoredPostHasType() {
+        CurrentUserContext.setForTests("author-1", List.of("USER"));
+        Post post = existingPost("post-1", "author-1");
+        String originalContent = post.getContent();
+        when(postRepository.findById("post-1")).thenReturn(Optional.of(post));
+        when(postRepository.isPlaceLinked("post-1")).thenReturn(true);
+
+        assertThatThrownBy(() -> postService.updatePost("post-1", new UpdatePostRequest("edited", null, null, null, null)))
+                .isInstanceOf(PostPayloadFailure.class);
+        assertThat(post.getContent()).isEqualTo(originalContent);
+        verify(postRepository, never()).save(any());
+    }
+
+    @Test
     void deletePost_byAuthor_deletes() {
         CurrentUserContext.setForTests("author-1", List.of("USER"));
         Post post = existingPost("post-1", "author-1");
@@ -508,7 +546,7 @@ class PostServiceTest {
         Pageable pageable = PageRequest.of(0, 20);
         Post post = existingPost("post-1", "author-1");
         Page<Post> page = new PageImpl<>(List.of(post));
-        when(postRepository.findPublishedByAuthorId("author-1", pageable)).thenReturn(page);
+        when(postRepository.findByAuthorId("author-1", pageable)).thenReturn(page);
 
         Page<Post> result = postService.getPostsByAuthor("author-1", pageable);
 
@@ -523,7 +561,7 @@ class PostServiceTest {
         Pageable pageable = PageRequest.of(0, 20);
         Post privatePost = existingPost("post-1", "author-1");
         privatePost.setPrivacy(Privacy.PRIVATE);
-        when(postRepository.findPublishedByAuthorId("author-1", pageable)).thenReturn(new PageImpl<>(List.of(privatePost)));
+        when(postRepository.findByAuthorId("author-1", pageable)).thenReturn(new PageImpl<>(List.of(privatePost)));
 
         Page<Post> result = postService.getPostsByAuthor("author-1", pageable);
 
@@ -549,7 +587,7 @@ class PostServiceTest {
         Pageable pageable = PageRequest.of(0, 20);
         Post friendsPost = existingPost("post-1", "author-1");
         friendsPost.setPrivacy(Privacy.FRIENDS);
-        when(postRepository.findPublishedByAuthorId("author-1", pageable)).thenReturn(new PageImpl<>(List.of(friendsPost)));
+        when(postRepository.findByAuthorId("author-1", pageable)).thenReturn(new PageImpl<>(List.of(friendsPost)));
         when(userServiceClient.getFriendIds("author-1")).thenReturn(List.of("friend-1", "friend-2"));
 
         Page<Post> result = postService.getPostsByAuthor("author-1", pageable);
@@ -563,7 +601,7 @@ class PostServiceTest {
         Pageable pageable = PageRequest.of(0, 20);
         Post friendsPost = existingPost("post-1", "author-1");
         friendsPost.setPrivacy(Privacy.FRIENDS);
-        when(postRepository.findPublishedByAuthorId("author-1", pageable)).thenReturn(new PageImpl<>(List.of(friendsPost)));
+        when(postRepository.findByAuthorId("author-1", pageable)).thenReturn(new PageImpl<>(List.of(friendsPost)));
         when(userServiceClient.getFriendIds("author-1")).thenReturn(List.of("friend-1"));
 
         Page<Post> result = postService.getPostsByAuthor("author-1", pageable);
@@ -577,7 +615,7 @@ class PostServiceTest {
         Post customPost = existingPost("post-1", "author-1");
         customPost.setPrivacy(Privacy.CUSTOM);
         customPost.setCustomAudienceUserIds(List.of("invited-1"));
-        when(postRepository.findPublishedByAuthorId("author-1", pageable)).thenReturn(new PageImpl<>(List.of(customPost)));
+        when(postRepository.findByAuthorId("author-1", pageable)).thenReturn(new PageImpl<>(List.of(customPost)));
 
         CurrentUserContext.setForTests("invited-1", List.of("USER"));
         assertThat(postService.getPostsByAuthor("author-1", pageable).getContent()).containsExactly(customPost);
@@ -590,7 +628,7 @@ class PostServiceTest {
     void getPostsByAuthor_publicPost_visibleToUnauthenticatedViewer() {
         Pageable pageable = PageRequest.of(0, 20);
         Post publicPost = existingPost("post-1", "author-1");
-        when(postRepository.findPublishedByAuthorId("author-1", pageable)).thenReturn(new PageImpl<>(List.of(publicPost)));
+        when(postRepository.findByAuthorId("author-1", pageable)).thenReturn(new PageImpl<>(List.of(publicPost)));
 
         Page<Post> result = postService.getPostsByAuthor("author-1", pageable);
 
@@ -662,7 +700,6 @@ class PostServiceTest {
         privateGroupPost.setGroupId("private-group");
         when(postRepository.findByContentContainingIgnoreCaseAndPrivacy("hello", Privacy.PUBLIC, pageable))
                 .thenReturn(new PageImpl<>(List.of(publicPost, privateGroupPost)));
-        when(groupAuthorizationClient.canViewContent("private-group", "")).thenReturn(false);
 
         assertThat(postService.searchPublicPosts("hello", pageable).getContent()).containsExactly(publicPost);
     }
@@ -698,53 +735,20 @@ class PostServiceTest {
         assertThat(shared.getPrivacy()).isEqualTo(Privacy.PUBLIC);
     }
 
-    // ---------- shareReel ----------
-
     @Test
-    void shareReel_savesShareBumpsReelShareCountAndPublishesEvent() {
-        CurrentUserContext.setForTests("sharer-1", List.of("USER"));
-        when(postRepository.save(any(Post.class))).thenAnswer(inv -> inv.getArgument(0));
-
-        Post shared = postService.shareReel("reel-1", new ShareRequest("check this reel out", Privacy.PUBLIC));
-
-        assertThat(shared.getAuthorId()).isEqualTo("sharer-1");
-        assertThat(shared.getSharedReelId()).isEqualTo("reel-1");
-        assertThat(shared.getContent()).isEqualTo("check this reel out");
-        verify(reelClient).incrementShareCount("reel-1");
-
-        ArgumentCaptor<PostCreatedEvent> captor = ArgumentCaptor.forClass(PostCreatedEvent.class);
-        verify(kafkaTemplate).send(eq(KafkaTopics.POST_CREATED), eq(shared.getId()), captor.capture());
-        assertThat(captor.getValue().authorId()).isEqualTo("sharer-1");
+    void mediaAccessFollowsCurrentPostPrivacyAndOwnerBinding() {
+        var post=Post.builder().authorId("alice").privacy(Privacy.FRIENDS).build();
+        when(postRepository.findOwnedMediaPosts("/api/media/x/content/x.png","alice")).thenReturn(List.of(post));
+        when(userServiceClient.getFriendIds("alice")).thenReturn(List.of("friend"));
+        assertThat(authenticatedMediaRead("friend")).isTrue();
+        assertThat(authenticatedMediaRead("stranger")).isFalse();
+        post.setPrivacy(Privacy.PRIVATE);
+        assertThat(authenticatedMediaRead("friend")).isFalse();
+        assertThat(authenticatedMediaRead("alice")).isTrue();
+        assertThat(postService.canReadMedia("/api/media/x/content/x.png","mallory","stranger")).isFalse();
+    }
+    private boolean authenticatedMediaRead(String viewer) {
+        return postService.canReadMedia("/api/media/x/content/x.png","alice",viewer);
     }
 
-    @Test
-    void shareReel_noPrivacySpecified_defaultsToPublic() {
-        CurrentUserContext.setForTests("sharer-1", List.of("USER"));
-        when(postRepository.save(any(Post.class))).thenAnswer(inv -> inv.getArgument(0));
-
-        Post shared = postService.shareReel("reel-1", new ShareRequest(null, null));
-
-        assertThat(shared.getPrivacy()).isEqualTo(Privacy.PUBLIC);
-    }
-
-    @Test
-    void shareReel_profaneComment_throwsBadRequestAndNeverSaves() {
-        CurrentUserContext.setForTests("sharer-1", List.of("USER"));
-
-        assertThatThrownBy(() -> postService.shareReel("reel-1", new ShareRequest("you bitch", Privacy.PUBLIC)))
-                .isInstanceOf(BadRequestException.class);
-
-        verify(postRepository, never()).save(any());
-        verify(reelClient, never()).incrementShareCount(any());
-    }
-
-    @Test
-    void shareReel_blankReelId_throwsBadRequest() {
-        CurrentUserContext.setForTests("sharer-1", List.of("USER"));
-
-        assertThatThrownBy(() -> postService.shareReel("  ", new ShareRequest(null, Privacy.PUBLIC)))
-                .isInstanceOf(BadRequestException.class);
-
-        verify(postRepository, never()).save(any());
-    }
 }

@@ -6,7 +6,6 @@ import { motion, useAnimationControls } from "motion/react";
 import {
   Compass,
   Mail,
-  MessageSquare,
   Users,
   Bell,
   Settings,
@@ -19,7 +18,7 @@ import {
 import { Button } from "./ui/button";
 import { useSocial } from "./social-provider";
 import { Composer } from "./composer";
-import { StoryTiles, Viewers } from "./viewers";
+import { Viewers } from "./viewers";
 import { decodeRoute } from "@/lib/route";
 import { assetUrl } from "@/lib/adapters";
 function internalPath(path: string | null | undefined) {
@@ -31,7 +30,6 @@ function detailRoute(path: string) {
   const [, section, segment] = path.split("/");
   return (
     section === "post" ||
-    section === "topic" ||
     section === "profile" ||
     (section === "messages" && !!segment)
   );
@@ -39,7 +37,6 @@ function detailRoute(path: string) {
 const destinations = [
   ["", "News Feed", Compass],
   ["messages", "Messages", Mail],
-  ["explore", "Explore", MessageSquare],
   ["friends", "Friends", Users],
   ["notifications", "Notifications", Bell],
   ["settings", "Settings", Settings],
@@ -120,8 +117,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     theme,
     setTheme,
     toast,
-    topics,
-    categories,
     shareFlight,
     clearShareFlight,
     storageError,
@@ -147,25 +142,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [ready, session, pathname, router]);
   const returnSource = internalPath(returnPaths[pathname]);
   const section = pathname.split("/")[1];
-  const topic =
-    section === "topic"
-      ? topics.find((item) => item.id === decodeRoute(pathname.split("/")[2] || ""))
-      : undefined;
-  const category =
-    section === "explore" && pathname.split("/").length === 3
-      ? categories.find(
-          (item) => item.name === decodeRoute(pathname.split("/")[2]),
-        )
-      : undefined;
   const isSelf =
     section === "profile" &&
     (!pathname.split("/")[2] ||
       decodeRoute(pathname.split("/")[2]) === self.id);
   const composerVisible = pathname === "/" || isSelf;
   const backHref = (() => {
-    if (section === "topic")
-      return topic ? `/explore/${encodeURIComponent(topic.category)}` : "/explore";
-    if (category) return "/explore";
     if (section === "post")
       return returnSource && !returnSource.startsWith("/post/")
         ? returnSource
@@ -181,25 +163,20 @@ export function AppShell({ children }: { children: ReactNode }) {
   })();
   const active = isSelf
     ? null
-    : section === "topic"
-      ? "explore"
-      : section === "post"
-        ? ""
-        : section === "profile"
-          ? "friends"
-          : section;
+    : section === "post"
+      ? ""
+      : section === "profile"
+        ? "friends"
+        : section;
   const title =
     (
       {
         messages: "Messages",
-        explore: "Explore",
         friends: "Friends",
         notifications: "Notifications",
-        stories: "Stories",
         settings: "Settings",
         profile: "Profile",
         post: "Post",
-        topic: "Discussion",
       } as Record<string, string>
     )[section] || "Page not found";
   useEffect(() => {
@@ -245,7 +222,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       if (!hash || hash === "mainContent") return;
       const [page, ...parts] = hash.split("/");
       router.replace(
-        `/${page === "feed" ? "" : page === "forums" ? "explore" : page}${parts.length ? "/" + parts.join("/") : ""}`,
+        page === "forums" ? "/" : `/${page === "feed" ? "" : page}${parts.length ? "/" + parts.join("/") : ""}`,
       );
     }
     function keyboard(event: KeyboardEvent) {
@@ -366,7 +343,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               <nav className="quick-nav" aria-label="Quick links">
                 <Button variant="ghost" className="sign-in-link" aria-label="Sign out" disabled={!!pending} onClick={() => void runAction("logout", logout)}><LogOut size={16} aria-hidden="true" /><span>{pending === "logout" ? "Signing out…" : "Sign out"}</span></Button>
                 <Link href="/profile">My profile</Link>
-                <Link href="/stories">Stories</Link>
                 <Button
                   variant="ghost"
                   className="theme-toggle"
@@ -416,10 +392,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Composer visible={composerVisible} />
             </main>
             <aside className="sidebar-right">
-              <section className="sidebar-section stories-section">
-                <h3 className="sidebar-section-title">Stories</h3>
-                <StoryTiles />
-              </section>
               <section className="sidebar-section suggestions-section">
                 <h3 className="sidebar-section-title">Suggestions</h3>
                 <div className="suggestions-list">
@@ -462,24 +434,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Link className="see-all-link" href="/friends/suggestions">
                   See all
                 </Link>
-              </section>
-              <section className="sidebar-section recommendations-section">
-                <h3 className="sidebar-section-title">Recommendations</h3>
-                <div className="recommendations-matrix">
-                  {categories.map((category) => (
-                    <Link
-                      className="rec-card-tile"
-                      key={category.name}
-                      href={`/explore/${encodeURIComponent(category.name)}`}
-                      aria-label={`Explore ${category.name}`}
-                    >
-                      <img
-                        src={assetUrl(category.image)}
-                        alt={`${category.title} Category`}
-                      />
-                    </Link>
-                  ))}
-                </div>
               </section>
             </aside>
           </div>

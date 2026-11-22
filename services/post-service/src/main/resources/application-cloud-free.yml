@@ -13,8 +13,6 @@ spring:
     url: ${CLOUD_POSTGRES_JDBC_URL}
     username: ${CLOUD_POSTGRES_USERNAME}
     password: ${CLOUD_POSTGRES_PASSWORD}
-    hikari:
-      schema: sma_post
   flyway:
     default-schema: sma_post
   jpa:

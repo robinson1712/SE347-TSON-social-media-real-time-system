@@ -6,13 +6,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.dto.PageResponse;
 import com.socialapp.common.exception.BadRequestException;
+import com.socialapp.common.exception.UnauthorizedException;
 import com.socialapp.common.security.CurrentUserContext;
 import com.socialapp.post.dto.CreatePostRequest;
+import com.socialapp.post.dto.PlaceLinkedPostPayload;
 import com.socialapp.post.dto.ShareRequest;
 import com.socialapp.post.dto.UpdatePostRequest;
 import com.socialapp.post.entity.Post;
-import com.socialapp.post.place.PlaceProposalService;
 import com.socialapp.post.service.PostService;
+import com.socialapp.post.service.PlaceLinkedPostService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -31,6 +33,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Arrays;
+import java.time.Instant;
 import java.util.List;
 
 @RestController
@@ -39,27 +42,36 @@ import java.util.List;
 public class PostController {
 
     private final PostService postService;
-    private final PlaceProposalService proposals;
-    private final ObjectMapper mapper;
+    private final ObjectMapper objectMapper;
+    private final PlaceLinkedPostService placeLinkedPosts;
 
     @PostMapping
-    public ResponseEntity<ApiResponse<?>> createPost(@RequestBody JsonNode body,
-            @RequestHeader(value = "Idempotency-Key", required = false) String key) {
-        if (!body.isObject()) throw new BadRequestException("Expected a post object");
-        if (body.has("postType") || body.has("placeProposalId") || body.has("placeId")
-                || body.has("review") || body.has("visibility") || body.has("mediaIds")) {
-            return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(proposals.createPendingReview(body, key)));
+    public ResponseEntity<?> createPost(@RequestBody JsonNode body,
+                                       @RequestHeader(name = "Idempotency-Key", required = false) String key) {
+        if (PlaceLinkedPostPayload.isTyped(body)) {
+            if (!CurrentUserContext.isAuthenticated()) throw new UnauthorizedException("Authentication required");
+            var error = PlaceLinkedPostPayload.validationError(body);
+            if (error.isPresent()) {
+                return ResponseEntity.unprocessableEntity()
+                        .body(new PostPayloadError(false, "Invalid place-linked Post payload", error.get(), Instant.now()));
+            }
+            if (key == null || key.isBlank() || key.length() > 128) {
+                throw new BadRequestException("Idempotency-Key is required for place-linked Posts");
+            }
+            return ResponseEntity.status(HttpStatus.CREATED)
+                    .body(ApiResponse.success(placeLinkedPosts.create(body, key)));
         }
-        try {
-            Post post = postService.createPost(mapper.treeToValue(body, CreatePostRequest.class));
-            return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success("Post created", post));
-        } catch (JsonProcessingException error) {
-            throw new BadRequestException("Invalid legacy post payload");
-        }
+        rejectActorFields(body);
+        Post post = postService.createPost(bindLegacy(body, CreatePostRequest.class));
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success("Post created", post));
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<ApiResponse<Post>> getPost(@PathVariable String id) {
+    public ResponseEntity<?> getPost(@PathVariable String id) {
+        var typed = placeLinkedPosts.read(id, CurrentUserContext.getUserId());
+        if (typed.isPresent()) return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(ApiResponse.success(typed.get()));
+        if (!CurrentUserContext.isAuthenticated()) throw new UnauthorizedException("Authentication required for legacy Posts");
         return ResponseEntity.ok(ApiResponse.success(postService.getVisiblePost(id, CurrentUserContext.getUserId())));
     }
 
@@ -73,9 +85,26 @@ public class PostController {
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<ApiResponse<Post>> updatePost(@PathVariable String id, @RequestBody UpdatePostRequest request) {
-        return ResponseEntity.ok(ApiResponse.success("Post updated", postService.updatePost(id, request)));
+    public ResponseEntity<ApiResponse<Post>> updatePost(@PathVariable String id, @RequestBody JsonNode body) {
+        rejectActorFields(body);
+        if (PlaceLinkedPostPayload.isTyped(body)) throw new BadRequestException("Legacy PUT cannot change place-linked Post fields");
+        return ResponseEntity.ok(ApiResponse.success("Post updated", postService.updatePost(id, bindLegacy(body, UpdatePostRequest.class))));
     }
+
+    private static void rejectActorFields(JsonNode body) {
+        if (body.has("authorId") || body.has("raterId")) throw new BadRequestException("Actor fields are server-controlled");
+    }
+
+    private <T> T bindLegacy(JsonNode body, Class<T> type) {
+        if (!body.isObject()) throw new BadRequestException("Expected a Post object");
+        try {
+            return objectMapper.treeToValue(body, type);
+        } catch (JsonProcessingException ex) {
+            throw new BadRequestException("Invalid legacy Post payload");
+        }
+    }
+
+    private record PostPayloadError(boolean success, String message, String code, Instant timestamp) {}
 
     @DeleteMapping("/{id}")
     public ResponseEntity<ApiResponse<Void>> deletePost(@PathVariable String id) {
@@ -107,21 +136,6 @@ public class PostController {
     public ResponseEntity<ApiResponse<Post>> sharePost(@PathVariable String id, @RequestBody ShareRequest request) {
         Post shared = postService.sharePost(id, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success("Post shared", shared));
-    }
-
-    @PostMapping("/share-reel/{reelId}")
-    public ResponseEntity<ApiResponse<Post>> shareReel(@PathVariable String reelId, @RequestBody ShareRequest request) {
-        Post shared = postService.shareReel(reelId, request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success("Reel shared", shared));
-    }
-
-    @GetMapping("/group/{groupId}")
-    public ResponseEntity<ApiResponse<PageResponse<Post>>> getByGroup(
-            @PathVariable String groupId,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
-        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
-        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(postService.getPostsByGroup(groupId, pageable))));
     }
 
     @GetMapping("/page/{pageId}")

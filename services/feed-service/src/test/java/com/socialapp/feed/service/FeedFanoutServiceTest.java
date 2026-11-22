@@ -4,9 +4,7 @@ import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.dto.PageResponse;
 import com.socialapp.common.event.PostCreatedEvent;
 import com.socialapp.feed.client.FanpageClient;
-import com.socialapp.feed.client.GroupClient;
 import com.socialapp.feed.client.UserClient;
-import com.socialapp.feed.dto.GroupMemberDto;
 import com.socialapp.feed.dto.PageFollowerDto;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,8 +43,6 @@ class FeedFanoutServiceTest {
     @Mock
     private ZSetOperations<String, String> zSetOperations;
     @Mock
-    private GroupClient groupClient;
-    @Mock
     private FanpageClient fanpageClient;
     @Mock
     private UserClient userClient;
@@ -56,7 +52,7 @@ class FeedFanoutServiceTest {
     @BeforeEach
     void setUp() {
         lenient().when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
-        feedFanoutService = new FeedFanoutService(redisTemplate, groupClient, fanpageClient, userClient);
+        feedFanoutService = new FeedFanoutService(redisTemplate, fanpageClient, userClient);
     }
 
     private static PostCreatedEvent groupEvent(String postId, String authorId, String groupId) {
@@ -71,67 +67,23 @@ class FeedFanoutServiceTest {
         return new PostCreatedEvent(postId, authorId, null, null, privacy, Instant.now());
     }
 
-    private static ApiResponse<PageResponse<GroupMemberDto>> membersResponse(List<String> userIds) {
-        List<GroupMemberDto> members = userIds.stream().map(GroupMemberDto::new).toList();
-        PageResponse<GroupMemberDto> page = new PageResponse<>(members, 0, members.size(), members.size(), 1, true);
-        return ApiResponse.success(page);
-    }
-
     private static ApiResponse<PageResponse<PageFollowerDto>> followersResponse(List<String> userIds) {
         List<PageFollowerDto> followers = userIds.stream().map(PageFollowerDto::new).toList();
         PageResponse<PageFollowerDto> page = new PageResponse<>(followers, 0, followers.size(), followers.size(), 1, true);
         return ApiResponse.success(page);
     }
 
-    // ---------- group posts ----------
+    // ---------- legacy group posts (groups removed from P0) ----------
 
     @Test
-    void fanout_groupPost_pushesToEveryReturnedMember() {
+    void fanout_legacyGroupPost_pushesOnlyToAuthor() {
         PostCreatedEvent event = groupEvent("post1", "author1", "group1");
-        when(groupClient.getMembers(eq("group1"), anyInt()))
-                .thenReturn(membersResponse(List.of("member1", "member2", "member3")));
-
-        feedFanoutService.fanout(event);
-
-        verify(zSetOperations).add(eq("feed:member1"), eq("post1"), anyDouble());
-        verify(zSetOperations).add(eq("feed:member2"), eq("post1"), anyDouble());
-        verify(zSetOperations).add(eq("feed:member3"), eq("post1"), anyDouble());
-        verifyNoInteractions(fanpageClient, userClient);
-    }
-
-    @Test
-    void fanout_groupPost_authorIncludedAsMember_isNotSpecialCased() {
-        // author1 is one of the returned members — should receive exactly the
-        // same single add() as everyone else, not double-pushed.
-        PostCreatedEvent event = groupEvent("post1", "author1", "group1");
-        when(groupClient.getMembers(eq("group1"), anyInt()))
-                .thenReturn(membersResponse(List.of("author1", "member2")));
 
         feedFanoutService.fanout(event);
 
         verify(zSetOperations).add(eq("feed:author1"), eq("post1"), anyDouble());
-        verify(zSetOperations).add(eq("feed:member2"), eq("post1"), anyDouble());
-    }
-
-    @Test
-    void fanout_groupPost_emptyMemberList_fansOutToNobodyAndDoesNotThrow() {
-        PostCreatedEvent event = groupEvent("post1", "author1", "group1");
-        when(groupClient.getMembers(eq("group1"), anyInt())).thenReturn(membersResponse(Collections.emptyList()));
-
-        feedFanoutService.fanout(event);
-
-        verify(zSetOperations, never()).add(anyString(), anyString(), anyDouble());
-    }
-
-    @Test
-    void fanout_groupPost_nullApiResponse_treatedAsEmptyAudience() {
-        // Simulates the fallback factory returning a bare null / degraded response.
-        PostCreatedEvent event = groupEvent("post1", "author1", "group1");
-        when(groupClient.getMembers(eq("group1"), anyInt())).thenReturn(null);
-
-        feedFanoutService.fanout(event);
-
-        verify(zSetOperations, never()).add(anyString(), anyString(), anyDouble());
+        verify(zSetOperations).add(anyString(), anyString(), anyDouble());
+        verifyNoInteractions(fanpageClient, userClient);
     }
 
     // ---------- page posts ----------
@@ -147,7 +99,7 @@ class FeedFanoutServiceTest {
         verify(zSetOperations).add(eq("feed:follower1"), eq("post1"), anyDouble());
         verify(zSetOperations).add(eq("feed:follower2"), eq("post1"), anyDouble());
         verify(zSetOperations).add(eq("feed:author1"), eq("post1"), anyDouble());
-        verifyNoInteractions(groupClient, userClient);
+        verifyNoInteractions(userClient);
     }
 
     @Test
@@ -185,7 +137,7 @@ class FeedFanoutServiceTest {
         verify(zSetOperations).add(eq("feed:author1"), eq("post1"), anyDouble());
         verify(zSetOperations).add(eq("feed:friend1"), eq("post1"), anyDouble());
         verify(zSetOperations).add(eq("feed:friend2"), eq("post1"), anyDouble());
-        verifyNoInteractions(groupClient, fanpageClient);
+        verifyNoInteractions(fanpageClient);
     }
 
     @Test
@@ -208,7 +160,7 @@ class FeedFanoutServiceTest {
         verify(zSetOperations).add(eq("feed:author1"), eq("post1"), anyDouble());
         verify(zSetOperations, never()).add(eq("feed:friend1"), any(), anyDouble());
         verify(userClient, never()).getFriendIds(any());
-        verifyNoInteractions(groupClient, fanpageClient);
+        verifyNoInteractions(fanpageClient);
         // exactly one add() call total — nobody else's feed touched.
         verify(zSetOperations).add(anyString(), anyString(), anyDouble());
     }

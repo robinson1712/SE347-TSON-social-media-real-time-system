@@ -54,9 +54,10 @@ class MediaServiceTest {
 
     @BeforeEach
     void setUp() {
-        mediaService = new MediaService(objectStorageClient, mediaFileRepository);
+        mediaService = new MediaService(objectStorageClient, mediaFileRepository, org.mockito.Mockito.mock(com.socialapp.media.privatecontent.PostMediaAccessClient.class));
         ReflectionTestUtils.setField(mediaService, "publicEndpoint", PUBLIC_ENDPOINT);
         ReflectionTestUtils.setField(mediaService, "bucket", BUCKET);
+        ReflectionTestUtils.setField(mediaService, "privateBucket", "post-private");
     }
 
     private MediaFile mediaFile(String id, String ownerId, String objectKey) {
@@ -117,7 +118,7 @@ class MediaServiceTest {
         mediaService.upload("user-1", file, "post");
 
         ArgumentCaptor<String> objectKeyCaptor = ArgumentCaptor.forClass(String.class);
-        verify(objectStorageClient).putObject(eq(BUCKET), objectKeyCaptor.capture(), any(InputStream.class),
+        verify(objectStorageClient).putObject(eq("post-private"), objectKeyCaptor.capture(), any(InputStream.class),
                 eq(file.getSize()), eq(file.getContentType()));
         assertThat(objectKeyCaptor.getValue()).doesNotContain(" ", "!", "@", "#");
         assertThat(objectKeyCaptor.getValue()).endsWith("-my_photo___.png");
@@ -183,10 +184,20 @@ class MediaServiceTest {
         MultipartFile file = new MockMultipartFile("file", "clip.mp4", "video/mp4", "hello".getBytes());
         when(mediaFileRepository.save(any(MediaFile.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        mediaService.upload("user-1", file, "reel");
+        mediaService.upload("user-1", file, "chat");
 
         verify(objectStorageClient).putObject(eq(BUCKET), any(), any(InputStream.class),
                 eq(file.getSize()), eq(file.getContentType()));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"story", "reel", "group"})
+    void upload_retiredPurpose_isRejectedBeforeStorage(String purpose) {
+        MultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", "hello".getBytes());
+
+        assertThatThrownBy(() -> mediaService.upload("user-1", file, purpose))
+                .isInstanceOf(BadRequestException.class);
+        org.mockito.Mockito.verifyNoInteractions(objectStorageClient);
     }
 
     @Test

@@ -33,7 +33,8 @@ public class Message {
 
     private String mediaUrl;
 
-    /** Set when this message is a reply to a story — see {@link com.socialapp.chat.dto.ChatSendRequest}. */
+    /** Legacy only: set on old replies to a Story. Stories were removed from SE214 P0,
+     * so new messages never set it; kept so existing messages still render. */
     private String storyReplyId;
 
     private String storyReplyPreviewUrl;

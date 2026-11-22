@@ -37,6 +37,9 @@ public class MediaFile {
     @Column(nullable = false, length = 1024)
     private String url;
 
+    // Null only for legacy/public objects; Post cutover requires migration first.
+    private String storageBucket;
+
     private String contentType;
 
     @Enumerated(EnumType.STRING)
