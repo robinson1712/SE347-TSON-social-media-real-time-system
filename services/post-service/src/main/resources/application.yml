@@ -15,6 +15,9 @@ spring:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/post_db
     username: ${DB_USER:sma}
     password: ${DB_PASSWORD:sma}
+  flyway:
+    baseline-on-migrate: true
+    baseline-version: 0
   jpa:
     hibernate:
       ddl-auto: update
