@@ -1,5 +1,6 @@
 """PB-13 browser tests with a deterministic Maps SDK and application HTTP fixture."""
 import base64
+import json
 from pathlib import Path
 import tempfile
 
@@ -70,8 +71,21 @@ MAPS_DOUBLE = r"""
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aNioAAAAASUVORK5CYII="
 
 
+async def navigate(browser, route, selector):
+    previous_document = await browser.evaluate("performance.timeOrigin")
+    await browser.send("Page.navigate", {"url": BASE_URL + route})
+    await poll(
+        browser,
+        f"performance.timeOrigin !== {json.dumps(previous_document)}"
+        f" && location.pathname === {json.dumps(route)}"
+        f" && document.querySelector({json.dumps(selector)}) !== null",
+        "open " + route,
+        timeout=30,
+    )
+
+
 async def fill(browser, name, image, address=""):
-    await poll(browser, "document.querySelector('#proposal-name')", "proposal form")
+    await poll(browser, "document.querySelector('#proposal-name')", "proposal form", 20)
     await input_text(browser, "#proposal-name", name)
     await browser.evaluate("document.querySelector('#proposal-category').value = 'cafe'")
     if address:
@@ -94,27 +108,29 @@ async def check_place(browser):
 
 async def run(browser):
     await browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": MAPS_DOUBLE})
-    await browser.send("Page.navigate", {"url": BASE_URL + "/places/place-test"})
+    await navigate(browser, "/places/place-test", "#place-name")
     await check_place(browser)
     reads = [r for r in control("/__test/state")["requests"] if r["path"].startswith("/api/places/")]
     assert len(reads) == 3 and all(r["viewer"] == "guest" for r in reads)
     print("PASS guest reads Place and app ratings without loading Maps or requesting GPS", flush=True)
 
-    await browser.send("Page.navigate", {"url": BASE_URL + "/login"})
-    await poll(browser, "document.querySelector('#login-email')", "login form")
+    await navigate(browser, "/login", "#login-email")
+    await click(browser, '[aria-label="Hiện mật khẩu"]')
+    await poll(browser, 'document.querySelector("#login-password").type === "text"', "login controls hydrated", 20)
     await input_text(browser, "#login-email", "son@example.test")
     await input_text(browser, "#login-password", "Passw0rd!test")
     await click(browser, ".login-submit")
-    await poll(browser, "document.querySelector('.profile-name')", "authenticated shell", 30)
-    await browser.send("Page.navigate", {"url": BASE_URL + "/explore"})
-    await poll(browser, "document.querySelector('a[href=\"/place-proposals/new\"]')", "proposal entry point from Explore")
+    await poll(browser, "location.pathname === '/' && document.querySelector('.profile-name')", "authenticated shell", 30)
+    await navigate(browser, "/explore", 'a[href="/place-proposals/new"]')
+    await poll(browser, "!document.querySelector('#mainContent > [role=\"status\"]')", "explore data settled before clicking proposal link", 20)
     await click(browser, 'a[href="/place-proposals/new"]')
+    await poll(browser, "location.pathname === '/place-proposals/new' && document.querySelector('#proposal-name')", "proposal form opened from Explore", 20)
 
     with tempfile.TemporaryDirectory(prefix="pb13-photo-") as folder:
         image = Path(folder) / "place.png"
         image.write_bytes(base64.b64decode(PNG))
         await fill(browser, "Café đã kéo ghim", image)
-        await poll(browser, "document.querySelector('#pb13-test-map') && document.querySelector('[aria-label=\"Bản đồ chọn vị trí\"]').getAttribute('aria-busy') === 'false'", "Maps script and draggable marker loaded")
+        await poll(browser, "document.querySelector('#pb13-test-map') && document.querySelector('[aria-label=\"Bản đồ chọn vị trí\"]').getAttribute('aria-busy') === 'false'", "Maps script and draggable marker loaded", 20)
         await click(browser, "#pb13-test-map")
         await poll(browser, "document.querySelector('#proposal-selected-pin')?.textContent.includes('10.710000')", "click selects initial pin")
         await click(browser, "#pb13-test-drag")
@@ -132,10 +148,10 @@ async def run(browser):
         print("PASS final drag coordinates, uploaded image ID and identical retry key", flush=True)
 
         await browser.evaluate("sessionStorage.setItem('pb13-maps-mode', 'invalid')")
-        await browser.send("Page.navigate", {"url": BASE_URL + "/places/place-test"})
+        await navigate(browser, "/places/place-test", "#place-name")
         await check_place(browser)
-        await browser.send("Page.navigate", {"url": BASE_URL + "/place-proposals/new"})
-        await poll(browser, "document.querySelector('#proposal-map-fallback') && window.pb13MapsLoads === 1", "an invalid Maps key shows the address fallback")
+        await navigate(browser, "/place-proposals/new", "#proposal-map-fallback")
+        await poll(browser, "document.querySelector('#proposal-map-fallback') && window.pb13MapsLoads === 1", "an invalid Maps key shows the address fallback", 20)
         await fill(browser, "Café chỉ có địa chỉ", image, address="123 Nguyễn Huệ")
         await click(browser, '#place-proposal-form button[type=submit]')
         await poll(browser, "document.querySelector('#proposal-saved')", "address-only proposal is accepted", 20)
