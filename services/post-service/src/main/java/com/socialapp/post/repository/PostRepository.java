@@ -21,6 +21,9 @@ public interface PostRepository extends JpaRepository<Post, String> {
 
     Page<Post> findByPlaceIdAndPublishStatus(String placeId, String publishStatus, Pageable pageable);
 
+    Page<Post> findByPlaceIdAndPublishStatusAndPostType(
+            String placeId, String publishStatus, String postType, Pageable pageable);
+
     Page<Post> findByGroupIdOrderByCreatedAtDesc(String groupId, Pageable pageable);
 
     Page<Post> findByPageIdOrderByCreatedAtDesc(String pageId, Pageable pageable);

@@ -16,18 +16,6 @@ export function PlacePinMap({ pin, onChange, disabled }: {
   onChange: (pin: PlacePin | null) => void;
   disabled: boolean;
 }) {
-  const [attempt, setAttempt] = useState(0);
-  // A retry creates a fresh map; the form keeps any address or selected pin.
-  return <MapAttempt key={attempt} pin={pin} onChange={onChange} disabled={disabled}
-    retry={() => setAttempt(value => value + 1)} />;
-}
-
-function MapAttempt({ pin, onChange, disabled, retry }: {
-  pin: PlacePin | null;
-  onChange: (pin: PlacePin | null) => void;
-  disabled: boolean;
-  retry: () => void;
-}) {
   const [phase, setPhase] = useState<Phase>(apiKey && mapId ? "loading" : "unavailable");
   const canvas = useRef<HTMLDivElement>(null);
   const map = useRef<GoogleMap | null>(null);
@@ -39,13 +27,15 @@ function MapAttempt({ pin, onChange, disabled, retry }: {
     if (!element || !apiKey || !mapId) return;
     let active = true;
     let teardown: (() => void) | undefined;
-    let timer: number | undefined;
     function fail() {
       if (!active) return;
+      active = false;
       window.clearTimeout(timer);
       teardown?.();
+      teardown = undefined;
       setPhase("unavailable");
     }
+    const timer = window.setTimeout(fail, 12_000);
     const unsubscribe = onMapsAuthFailure(fail);
     void loadGoogleMaps(apiKey).then(maps => {
       if (!active) return;
@@ -73,7 +63,6 @@ function MapAttempt({ pin, onChange, disabled, retry }: {
       });
       const onDragEnd = () => choose(toMapPoint(pointMarker.position));
       pointMarker.addEventListener("gmp-dragend", onDragEnd);
-      timer = window.setTimeout(fail, 12_000);
       teardown = () => {
         clickListener.remove();
         readyListener.remove();
@@ -110,10 +99,9 @@ function MapAttempt({ pin, onChange, disabled, retry }: {
     <section aria-labelledby="proposal-map-title" className="grid gap-3">
       <h2 id="proposal-map-title" className="text-lg font-semibold">Vị trí trên bản đồ</h2>
       {phase === "unavailable" && (
-        <div className="grid gap-2 rounded-md border border-border bg-muted/40 p-3">
-          <p role="status" id="proposal-map-fallback">Không tải được Google Maps. Bạn vẫn có thể gửi địa chỉ để quản trị viên bổ sung ghim trước khi duyệt.</p>
-          {apiKey && mapId && <Button className="w-fit" type="button" variant="outline" disabled={disabled} onClick={retry}>Thử tải lại bản đồ</Button>}
-        </div>
+        <p role="status" id="proposal-map-fallback" className="rounded-md border border-border bg-muted/40 p-3">
+          Không tải được Google Maps. Bạn vẫn có thể gửi địa chỉ để quản trị viên bổ sung ghim trước khi duyệt.
+        </p>
       )}
       {phase === "loading" && <p role="status" className="text-muted-foreground">Đang tải bản đồ…</p>}
       {phase === "ready" && <p className="text-muted-foreground">Nhấp vào bản đồ để đặt ghim. Kéo ghim để chỉnh vị trí.</p>}

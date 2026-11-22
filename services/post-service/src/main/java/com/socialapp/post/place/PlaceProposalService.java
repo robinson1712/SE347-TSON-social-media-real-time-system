@@ -173,6 +173,38 @@ public class PlaceProposalService {
                 .orElseThrow(() -> new ResourceNotFoundException("Place not found"));
     }
 
+    public PlaceRating rating(String placeId) {
+        // PB-21 adds community votes, publication timestamps and versioned summaries.
+        // Current REVIEW data has only the author's score (P = A, w = 1).
+        return jdbc.query("""
+                SELECT author_id, place_review FROM posts
+                WHERE place_id = ? AND post_type = 'REVIEW' AND publish_status = 'PUBLISHED'
+                    AND privacy IN ('PUBLIC', 'FRIENDS') AND place_review IS NOT NULL
+                ORDER BY created_at DESC NULLS LAST, id DESC
+                """, rs -> {
+            Set<String> authors = new HashSet<>();
+            long total = 0;
+            while (rs.next()) {
+                String author = rs.getString("author_id");
+                if (authors.contains(author)) continue;
+                try {
+                    JsonNode score = mapper.readTree(rs.getString("place_review")).path("authorScore");
+                    if (validScore(score)) {
+                        authors.add(author);
+                        total += score.intValue();
+                    }
+                } catch (JsonProcessingException ignored) {
+                    // A malformed stored score cannot contribute to R.
+                }
+            }
+            int count = authors.size();
+            return new PlaceRating(placeId, count == 0 ? null : (double) total / count, count, 1);
+        }, placeId);
+    }
+
+    public record PlaceRating(String placeId, @JsonInclude(JsonInclude.Include.ALWAYS) Double rating,
+                              int nReview, int summaryVersion) {}
+
     @Transactional
     public Place updatePlace(String id, JsonNode body) {
         requireAdmin();
@@ -199,11 +231,15 @@ public class PlaceProposalService {
 
     static String requireAdmin() {
         String actor = requireUser();
-        List<String> roles = CurrentUserContext.getRoles();
-        if (roles == null || !roles.contains("ADMIN")) {
+        if (!isAdmin()) {
             throw new ForbiddenException("Only an administrator may manage places");
         }
         return actor;
+    }
+
+    static boolean isAdmin() {
+        List<String> roles = CurrentUserContext.getRoles();
+        return CurrentUserContext.isAuthenticated() && roles != null && roles.contains("ADMIN");
     }
 
     private static String requireUser() {

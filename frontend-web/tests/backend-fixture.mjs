@@ -250,7 +250,12 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         const detail = { id: 'place-test', name: 'Café từ SE347', location: { address: '268 Lý Thường Kiệt' } };
         const review = { postId: 'review-test', postType: 'REVIEW', content: 'Đánh giá từ dữ liệu ứng dụng' };
         const placeRead = publicPlace[2];
-        reply(200, placeRead === 'posts' ? page([review], url.searchParams)
+        const shares = Array.from({ length: 20 }, (_, i) => ({ postId: String(i), postType: 'SHARE' }));
+        const reviews = [review, ...Array.from({ length: 20 }, (_, i) => ({
+          postId: 'older-review-' + i, postType: 'REVIEW', content: 'Đánh giá cũ ' + (i + 1),
+        }))];
+        const items = url.searchParams.get('postType') === 'REVIEW' ? reviews : [...shares, ...reviews];
+        reply(200, placeRead === 'posts' ? page(items, url.searchParams)
           : placeRead === 'rating' ? { placeId: 'place-test', rating: 4.25, nReview: 1, summaryVersion: 1 } : detail);
         return;
       }

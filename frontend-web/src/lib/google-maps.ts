@@ -64,9 +64,9 @@ export function loadGoogleMaps(key: string): Promise<Maps> {
 
   pending = new Promise<Maps>((resolve, reject) => {
     const script = document.createElement("script");
-    const timeout = window.setTimeout(fail, 12_000);
+    // A view can time out while this script is still downloading. Keep sharing
+    // the same promise until the browser or SDK reports success or failure.
     function fail() {
-      window.clearTimeout(timeout);
       script.remove();
       reject(new Error("Google Maps did not load"));
     }
@@ -76,7 +76,6 @@ export function loadGoogleMaps(key: string): Promise<Maps> {
       fail();
     };
     host.vibeSocialMapsReady = () => {
-      window.clearTimeout(timeout);
       const maps = host.google?.maps;
       if (!authFailed && maps?.Map && maps.marker?.AdvancedMarkerElement) resolve(maps);
       else fail();

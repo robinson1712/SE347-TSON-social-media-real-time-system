@@ -56,10 +56,17 @@ public class PlaceProposalController {
     @GetMapping("/api/places/{id}/posts")
     public ApiResponse<PageResponse<Post>> placePosts(@PathVariable String id,
                                                        @RequestParam(defaultValue = "0") int page,
-                                                       @RequestParam(defaultValue = "20") int size) {
+                                                       @RequestParam(defaultValue = "20") int size,
+                                                       @RequestParam(required = false) String postType) {
         visiblePlace(id);
         return ApiResponse.success(PageResponse.from(posts.getPublishedPostsAtPlace(id, CurrentUserContext.getUserId(),
-                PageRequest.of(page, size, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))))));
+                postType, PageRequest.of(page, size, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))))));
+    }
+
+    @GetMapping("/api/places/{id}/rating")
+    public ApiResponse<PlaceProposalService.PlaceRating> placeRating(@PathVariable String id) {
+        visiblePlace(id);
+        return ApiResponse.success(proposals.rating(id));
     }
 
     @PatchMapping("/api/places/{id}")
@@ -76,7 +83,9 @@ public class PlaceProposalController {
 
     private PlaceProposalService.Place visiblePlace(String id) {
         var place = proposals.byId(id);
-        if (!"ACTIVE".equals(place.recordStatus())) throw new ResourceNotFoundException("Place not found");
+        if (!"ACTIVE".equals(place.recordStatus()) && !PlaceProposalService.isAdmin()) {
+            throw new ResourceNotFoundException("Place not found");
+        }
         return place;
     }
 

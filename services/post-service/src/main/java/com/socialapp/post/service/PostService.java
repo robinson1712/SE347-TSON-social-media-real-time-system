@@ -146,8 +146,11 @@ public class PostService {
                 .toList();
     }
 
-    public Page<Post> getPublishedPostsAtPlace(String placeId, String viewerId, Pageable pageable) {
-        return filterVisible(postRepository.findByPlaceIdAndPublishStatus(placeId, "PUBLISHED", pageable), viewerId);
+    public Page<Post> getPublishedPostsAtPlace(String placeId, String viewerId, String postType, Pageable pageable) {
+        Page<Post> page = postType == null
+                ? postRepository.findByPlaceIdAndPublishStatus(placeId, "PUBLISHED", pageable)
+                : postRepository.findByPlaceIdAndPublishStatusAndPostType(placeId, "PUBLISHED", postType, pageable);
+        return filterVisible(page, viewerId);
     }
 
     private boolean isPublished(Post post) {

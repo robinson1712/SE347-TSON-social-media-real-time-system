@@ -9,7 +9,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 
 export function PlaceProposalForm() {
-  const { uploadMedia } = useSocial();
+  const { uploadMedia, reportSessionInterruption } = useSocial();
   const [files, setFiles] = useState<File[]>([]);
   const [pin, setPin] = useState<PlacePin | null>(null);
   const latestPin = useRef<PlacePin | null>(null);
@@ -73,7 +73,9 @@ export function PlaceProposalForm() {
       });
       setSaved(true);
     } catch (failure) {
-      if (!(failure instanceof SessionChangedError)) {
+      if (failure instanceof SessionChangedError) {
+        reportSessionInterruption();
+      } else {
         setError(failure instanceof ApiError && failure.status === 422
           ? "Đề xuất chưa hợp lệ. Kiểm tra ảnh, danh mục và vị trí rồi thử lại."
           : failure instanceof Error ? failure.message : "Không gửi được đề xuất. Hãy thử lại.");

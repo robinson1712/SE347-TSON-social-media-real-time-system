@@ -226,6 +226,62 @@ class PlaceProposalIntegrationTest {
         jdbc.update("update places set record_status = 'ARCHIVED' where id = ?", id);
         mvc.perform(get("/api/places/" + id)).andExpect(status().isNotFound());
         mvc.perform(get("/api/places/" + id + "/posts")).andExpect(status().isNotFound());
+        mvc.perform(get("/api/places/" + id).header("X-User-Id", author).header("X-User-Roles", "USER"))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/places/" + id).header("X-User-Id", "admin").header("X-User-Roles", "ADMIN"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.recordStatus").value("ARCHIVED"));
+    }
+
+    @Test
+    void filtersReviewsBeforePagingAndPreservesTheUnfilteredPlaceFeed() throws Exception {
+        String place = approvedPlace();
+        String older = placePost(place, author, "REVIEW", "PUBLISHED", "{\"authorScore\":5}", -4);
+        String newer = placePost(place, author, "REVIEW", "PUBLISHED", "{\"authorScore\":3}", -3);
+        placePost(place, author, "REVIEW", "PENDING_PLACE", "{\"authorScore\":1}", -2);
+        String share = placePost(place, author, "SHARE", "PUBLISHED", null, -1);
+        String path = "/api/places/" + place + "/posts";
+        mvc.perform(get(path).param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.content[0].id").value(share));
+        mvc.perform(get(path).param("postType", "REVIEW").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.content[0].id").value(newer))
+                .andExpect(jsonPath("$.data.last").value(false));
+        mvc.perform(get(path).param("postType", "REVIEW").param("size", "1").param("page", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.content[0].id").value(older))
+                .andExpect(jsonPath("$.data.last").value(true));
+    }
+
+    @Test
+    void guestReadsRatingFromLatestEligiblePublishedReviewPerAuthor() throws Exception {
+        String place = approvedPlace();
+        String path = "/api/places/" + place + "/rating";
+        mvc.perform(get(path)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.rating").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.nReview").value(0));
+        placePost(place, author, "REVIEW", "PUBLISHED", "{\"authorScore\":5}", -5);
+        placePost(place, author, "REVIEW", "PUBLISHED", "{\"authorScore\":3}", -4);
+        placePost(place, author, "REVIEW", "PENDING_PLACE", "{\"authorScore\":1}", -3);
+        placePost(place, author, "REVIEW", "PUBLISHED", "{\"authorScore\":9}", -2);
+        placePost(place, author, "SHARE", "PUBLISHED", "{\"authorScore\":5}", -1);
+        placePost(place, "second-author", "REVIEW", "PUBLISHED", "{\"authorScore\":4}", -1);
+        mvc.perform(get(path)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.placeId").value(place))
+                .andExpect(jsonPath("$.data.rating").value(3.5))
+                .andExpect(jsonPath("$.data.nReview").value(2));
+        jdbc.update("update places set record_status = 'ARCHIVED' where id = ?", place);
+        mvc.perform(get(path)).andExpect(status().isNotFound());
+    }
+
+    private String approvedPlace() throws Exception {
+        String proposal = created(author, "review-place", WITH_PIN).path("id").asText();
+        return data(send(PROPOSALS + "/" + proposal + "/decision", "admin", "ADMIN", "approve",
+                "{\"decision\":\"APPROVE\"}").andExpect(status().isOk())).path("placeId").asText();
+    }
+
+    private String placePost(String place, String writer, String type, String status, String review, int age) {
+        Post saved = posts.save(Post.builder().placeId(place).authorId(writer).postType(type)
+                .publishStatus(status).placeReview(review).content(type).build());
+        jdbc.update("update posts set created_at = now() + (? * interval '1 day') where id = ?", age, saved.getId());
+        return saved.getId();
     }
 
     private int countProposals() {

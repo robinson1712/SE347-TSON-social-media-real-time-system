@@ -16,6 +16,10 @@ MAPS_DOUBLE = r"""
     configurable: true,
     get() { window.pb13GpsReads++; throw new Error('Place did not need GPS'); },
   });
+  const timeout = window.setTimeout;
+  window.setTimeout = (callback, delay, ...args) => timeout(
+    callback, delay === 12000 && sessionStorage.getItem('pb13-maps-mode') === 'slow' ? 100 : delay, ...args,
+  );
   const append = HTMLHeadElement.prototype.appendChild;
   const point = (lat, lng) => ({lat: () => lat, lng: () => lng});
   HTMLHeadElement.prototype.appendChild = function(node) {
@@ -24,7 +28,7 @@ MAPS_DOUBLE = r"""
     }
     window.pb13MapsLoads++;
     const callback = new URL(node.src).searchParams.get('callback');
-    queueMicrotask(() => {
+    const finish = () => {
       if (sessionStorage.getItem('pb13-maps-mode') === 'invalid') {
         window.gm_authFailure();
         return;
@@ -62,7 +66,10 @@ MAPS_DOUBLE = r"""
       }
       window.google = { maps: { Map: MapDouble, marker: { AdvancedMarkerElement: MarkerDouble } } };
       window[callback]();
-    });
+      window.pb13MapsReady = true;
+    };
+    if (sessionStorage.getItem('pb13-maps-mode') === 'slow') window.pb13FinishMaps = finish;
+    else queueMicrotask(finish);
     return node;
   };
 })();
@@ -112,7 +119,10 @@ async def run(browser):
     await check_place(browser)
     reads = [r for r in control("/__test/state")["requests"] if r["path"].startswith("/api/places/")]
     assert len(reads) == 3 and all(r["viewer"] == "guest" for r in reads)
-    print("PASS guest reads Place and app ratings without loading Maps or requesting GPS", flush=True)
+    await click(browser, "#place-load-more-reviews")
+    await poll(browser, "document.querySelector('#place-reviews')?.textContent.includes('Đánh giá cũ 20')",
+               "load the next page of reviews")
+    print("PASS guest reads Place and paginates app reviews without loading Maps or requesting GPS", flush=True)
 
     await navigate(browser, "/login", "#login-email")
     await click(browser, '[aria-label="Hiện mật khẩu"]')
@@ -147,14 +157,52 @@ async def run(browser):
         assert writes[1]["body"]["latitude"] == 10.77351234 and writes[1]["body"]["longitude"] == 106.65987654
         print("PASS final drag coordinates, uploaded image ID and identical retry key", flush=True)
 
+        await browser.evaluate("sessionStorage.setItem('pb13-maps-mode', 'slow')")
+        await navigate(browser, "/place-proposals/new", "#proposal-map-fallback")
+        await click(browser, '#navMenu a[href="/explore"]')
+        await poll(browser, "location.pathname === '/explore' && document.querySelector('a[href=\"/place-proposals/new\"]')",
+                   "return to Explore in the same document", 20)
+        await click(browser, 'a[href="/place-proposals/new"]')
+        await poll(browser, "location.pathname === '/place-proposals/new' && document.querySelector('#proposal-map-fallback')",
+                   "reopen the form while the first script is still pending", 20)
+        await browser.evaluate("window.pb13FinishMaps()")
+        await poll(browser, "window.pb13MapsReady && window.pb13MapsLoads === 1 && !document.querySelector('#pb13-test-map')",
+                   "SDK loads once and the form retains the address fallback")
+        print("PASS a slow SDK is shared across form visits in the same document", flush=True)
+
         await browser.evaluate("sessionStorage.setItem('pb13-maps-mode', 'invalid')")
         await navigate(browser, "/places/place-test", "#place-name")
         await check_place(browser)
         await navigate(browser, "/place-proposals/new", "#proposal-map-fallback")
         await poll(browser, "document.querySelector('#proposal-map-fallback') && window.pb13MapsLoads === 1", "an invalid Maps key shows the address fallback", 20)
+        assert await browser.evaluate(
+            "!Array.from(document.querySelectorAll('button')).some(button => button.textContent.includes('Thử tải lại bản đồ'))"
+        ), "an invalid key has no misleading retry action"
         await fill(browser, "Café chỉ có địa chỉ", image, address="123 Nguyễn Huệ")
         await click(browser, '#place-proposal-form button[type=submit]')
         await poll(browser, "document.querySelector('#proposal-saved')", "address-only proposal is accepted", 20)
         body = control("/__test/state")["proposals"][-1]["body"]
         assert body["address"] == "123 Nguyễn Huệ" and "latitude" not in body and "longitude" not in body
         print("PASS Maps authentication failure preserves Place content and address-only submission", flush=True)
+
+        await navigate(browser, "/place-proposals/new", "#proposal-name")
+        await fill(browser, "Đề xuất khi đổi phiên", image, address="123 Nguyễn Huệ")
+        await browser.evaluate("""
+            (() => {
+                const fetchBefore = window.fetch;
+                window.fetch = (url, options) => {
+                    if (String(url).includes('/api/place-proposals') && options?.method === 'POST') {
+                        const key = 'vibesocial.signed-out.user-1';
+                        const marker = crypto.randomUUID();
+                        localStorage.setItem(key, marker);
+                        window.dispatchEvent(new StorageEvent('storage', {key, newValue: marker}));
+                        return Promise.resolve(new Response('{}'));
+                    }
+                    return fetchBefore(url, options);
+                };
+            })()
+        """)
+        await click(browser, '#place-proposal-form button[type=submit]')
+        await poll(browser, "location.pathname === '/login' && document.querySelector('.toast')?.textContent.includes('Phiên đăng nhập đã thay đổi')",
+                   "session-change notice remains visible after returning to login", 20)
+        print("PASS proposal interruption is reported after cross-tab sign-out", flush=True)
