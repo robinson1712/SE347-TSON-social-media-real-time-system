@@ -5,8 +5,8 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * First line of defense for user-generated text (post/comment/reel captions,
- * story captions, group/page descriptions...): a local, dependency-free
+ * First line of defense for user-generated text (posts, comments,
+ * page descriptions...): a local, dependency-free
  * word-list filter. It runs synchronously at creation time in the owning
  * service (see post-service/comment-service) and rejects the request outright
  * — no external moderation API, no network call, so it can't add latency or

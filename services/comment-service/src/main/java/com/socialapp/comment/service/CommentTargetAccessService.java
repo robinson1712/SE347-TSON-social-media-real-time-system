@@ -1,8 +1,6 @@
 package com.socialapp.comment.service;
 
 import com.socialapp.comment.client.PostAccessClient;
-import com.socialapp.comment.client.ReelAccessClient;
-import com.socialapp.comment.client.StoryAccessClient;
 import com.socialapp.common.dto.ContentAccessResponse;
 import com.socialapp.common.enums.TargetType;
 import com.socialapp.common.exception.BadRequestException;
@@ -16,8 +14,6 @@ import org.springframework.stereotype.Service;
 public class CommentTargetAccessService {
 
     private final PostAccessClient postAccessClient;
-    private final ReelAccessClient reelAccessClient;
-    private final StoryAccessClient storyAccessClient;
 
     public ContentAccessResponse requireReadable(TargetType type, String targetId, String viewerId) {
         ContentAccessResponse result = check(type, targetId, viewerId);
@@ -33,8 +29,9 @@ public class CommentTargetAccessService {
     public ContentAccessResponse check(TargetType type, String targetId, String viewerId) {
         ContentAccessResponse result = switch (type) {
             case POST -> postAccessClient.check(targetId, normalizedViewer(viewerId));
-            case REEL -> reelAccessClient.check(targetId, normalizedViewer(viewerId));
-            case STORY -> storyAccessClient.check(targetId, normalizedViewer(viewerId));
+            // Reels and Stories were removed from the SE214 P0 scope; their enum
+            // values remain only so legacy rows still load. Treat them as gone.
+            case REEL, STORY -> new ContentAccessResponse(false, false, null);
             case COMMENT -> throw new BadRequestException("Comments cannot be used as content targets");
         };
         return result;

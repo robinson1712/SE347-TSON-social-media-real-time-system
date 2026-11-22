@@ -27,18 +27,12 @@ $CloudEnvironment = @{
     SUPABASE_COMMENT_PASSWORD = ""
     SUPABASE_REACTION_USER = ""
     SUPABASE_REACTION_PASSWORD = ""
-    SUPABASE_GROUP_USER = ""
-    SUPABASE_GROUP_PASSWORD = ""
     SUPABASE_FANPAGE_USER = ""
     SUPABASE_FANPAGE_PASSWORD = ""
-    SUPABASE_DATING_USER = ""
-    SUPABASE_DATING_PASSWORD = ""
     SUPABASE_MODERATION_USER = ""
     SUPABASE_MODERATION_PASSWORD = ""
 
-    # One Atlas free cluster can host all four logical databases.
-    MONGODB_STORY_URI = "mongodb+srv://<user>:<password>@<cluster>/story_db?retryWrites=true&w=majority"
-    MONGODB_REELS_URI = "mongodb+srv://<user>:<password>@<cluster>/reels_db?retryWrites=true&w=majority"
+    # One Atlas free cluster can host both logical databases.
     MONGODB_CHAT_URI = "mongodb+srv://<user>:<password>@<cluster>/chat_db?retryWrites=true&w=majority"
     MONGODB_NOTIFICATION_URI = "mongodb+srv://<user>:<password>@<cluster>/notification_db?retryWrites=true&w=majority"
 
@@ -56,6 +50,8 @@ $CloudEnvironment = @{
     STORAGE_SECRET_KEY = "<supabase-s3-secret-key>"
     STORAGE_REGION = "<supabase-project-region>"
     STORAGE_BUCKET = "social-media"
+    # Dedicated PRIVATE bucket; enable only after legacy Post media migration.
+    STORAGE_PRIVATE_BUCKET = ""
 
     JWT_SECRET = "__GENERATED_JWT_SECRET__"
     # Exact browser origin(s), comma separated. Set to the public HTTPS origin for deployment.
@@ -63,6 +59,17 @@ $CloudEnvironment = @{
     # Leave empty for normal use. For first-admin setup only, supply at least
     # 32 random bytes and remove the value after bootstrapping over SSH/loopback.
     ADMIN_BOOTSTRAP_TOKEN = ""
+
+    # SE214-20: baseline OTP confirmed by PM; credentials stay outside Git.
+    PASSWORD_RESET_OTP_TTL = "10m"
+    PASSWORD_RESET_MAX_ATTEMPTS = "5"
+    PASSWORD_RESET_FROM = ""
+    SMTP_HOST = ""
+    SMTP_PORT = "587"
+    SMTP_USERNAME = ""
+    SMTP_PASSWORD = ""
+    SMTP_AUTH = "true"
+    SMTP_STARTTLS = "true"
     RATE_LIMIT_REPLENISH = "50"
     RATE_LIMIT_BURST = "100"
     RATE_LIMIT_AUTH_REPLENISH = "1"

@@ -14,6 +14,7 @@ import com.socialapp.auth.repository.AccountRepository;
 import com.socialapp.auth.repository.RefreshTokenRepository;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.event.UserRegisteredEvent;
+import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.ConflictException;
 import com.socialapp.common.exception.ResourceNotFoundException;
 import com.socialapp.common.exception.UnauthorizedException;
@@ -88,11 +89,11 @@ class AuthServiceTest {
 
     @Test
     void register_createsAccountIssuesTokensAndPublishesEvent() {
-        RegisterRequest request = new RegisterRequest("new@social.app", "P@ssw0rd", "New User", null, null, null);
+        RegisterRequest request = new RegisterRequest("new@social.app", "P@ssw0rd", "New User", "0901234567", null, null);
         when(accountRepository.existsByEmail("new@social.app")).thenReturn(false);
         when(passwordEncoder.encode("P@ssw0rd")).thenReturn("hashed");
         // Account.id is only assigned by @PrePersist on a real save — simulate that here.
-        when(accountRepository.save(any(Account.class))).thenAnswer(inv -> {
+        when(accountRepository.saveAndFlush(any(Account.class))).thenAnswer(inv -> {
             Account saved = inv.getArgument(0);
             if (saved.getId() == null) {
                 saved.setId("acc-generated-1");
@@ -119,10 +120,10 @@ class AuthServiceTest {
 
     @Test
     void register_emailThatUsedToBeAllowlisted_getsUserRoleOnly() {
-        RegisterRequest request = new RegisterRequest("admin@social.app", "P@ssw0rd", "Site Admin", null, null, null);
+        RegisterRequest request = new RegisterRequest("admin@social.app", "P@ssw0rd", "Site Admin", "0901234567", null, null);
         when(accountRepository.existsByEmail("admin@social.app")).thenReturn(false);
         when(passwordEncoder.encode("P@ssw0rd")).thenReturn("hashed");
-        when(accountRepository.save(any(Account.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(accountRepository.saveAndFlush(any(Account.class))).thenAnswer(inv -> inv.getArgument(0));
         when(jwtTokenProvider.generateAccessToken(any(), anyList())).thenReturn("access-token");
         when(jwtTokenProvider.generateRefreshToken(any())).thenReturn("refresh-token");
         when(jwtTokenProvider.getRefreshTokenExpirationMs()).thenReturn(604_800_000L);
@@ -130,19 +131,87 @@ class AuthServiceTest {
         authService.register(request);
 
         ArgumentCaptor<Account> captor = ArgumentCaptor.forClass(Account.class);
-        verify(accountRepository).save(captor.capture());
+        verify(accountRepository).saveAndFlush(captor.capture());
         assertThat(captor.getValue().getRoles()).containsExactly("USER");
     }
 
     @Test
     void register_duplicateEmail_throwsConflictAndNeverSaves() {
-        RegisterRequest request = new RegisterRequest("taken@social.app", "P@ssw0rd", "Someone", null, null, null);
+        RegisterRequest request = new RegisterRequest("taken@social.app", "P@ssw0rd", "Someone", "0901234567", null, null);
         when(accountRepository.existsByEmail("taken@social.app")).thenReturn(true);
 
         assertThatThrownBy(() -> authService.register(request))
                 .isInstanceOf(ConflictException.class);
 
-        verify(accountRepository, never()).save(any());
+        verify(accountRepository, never()).saveAndFlush(any());
+        verify(kafkaTemplate, never()).send(anyString(), any());
+    }
+
+    @Test
+    void register_phoneOfActiveAccount_throwsConflictAndNeverSaves() {
+        RegisterRequest request = new RegisterRequest("new@social.app", "P@ssw0rd", "New User", "090 123-4567", null, null);
+        when(accountRepository.existsByEmail("new@social.app")).thenReturn(false);
+        when(accountRepository.existsByPhoneAndStatus("+84901234567", AccountStatus.ACTIVE)).thenReturn(true);
+
+        assertThatThrownBy(() -> authService.register(request))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("Phone");
+
+        verify(accountRepository, never()).saveAndFlush(any());
+        verify(kafkaTemplate, never()).send(anyString(), any());
+    }
+
+    @Test
+    void register_missingOrInvalidPhone_throwsBadRequestAndNeverSaves() {
+        for (String phone : new String[]{null, "", "   ", "abc", "123", "901234567", "+8490123", "+840901234567"}) {
+            RegisterRequest request = new RegisterRequest("new@social.app", "P@ssw0rd", "New User", phone, null, null);
+            when(accountRepository.existsByEmail("new@social.app")).thenReturn(false);
+
+            assertThatThrownBy(() -> authService.register(request))
+                    .as("phone=%s", phone)
+                    .isInstanceOf(BadRequestException.class);
+        }
+        verify(accountRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void register_phoneOfBannedAccountOnly_isAllowedAndStoredNormalized() {
+        RegisterRequest request = new RegisterRequest("new@social.app", "P@ssw0rd", "New User", "+84 90-123 4567", null, null);
+        when(accountRepository.existsByEmail("new@social.app")).thenReturn(false);
+        when(accountRepository.existsByPhoneAndStatus("+84901234567", AccountStatus.ACTIVE)).thenReturn(false);
+        when(passwordEncoder.encode("P@ssw0rd")).thenReturn("hashed");
+        when(accountRepository.saveAndFlush(any(Account.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(jwtTokenProvider.generateAccessToken(any(), anyList())).thenReturn("access-token");
+        when(jwtTokenProvider.generateRefreshToken(any())).thenReturn("refresh-token");
+        when(jwtTokenProvider.getRefreshTokenExpirationMs()).thenReturn(604_800_000L);
+
+        authService.register(request);
+
+        ArgumentCaptor<Account> captor = ArgumentCaptor.forClass(Account.class);
+        verify(accountRepository).saveAndFlush(captor.capture());
+        assertThat(captor.getValue().getPhone()).isEqualTo("+84901234567");
+    }
+
+    @Test
+    void normalizePhone_mapsEveryVietnameseNotationToOneCanonicalNumber() {
+        for (String phone : new String[]{"0901234567", "090 123-4567", "+84901234567", "+84 90 123 4567",
+                "84901234567", "0084901234567", "(090) 123.4567"}) {
+            assertThat(AuthService.normalizePhone(phone)).as(phone).isEqualTo("+84901234567");
+        }
+        assertThat(AuthService.normalizePhone("+1 415 555 2671")).isEqualTo("+14155552671");
+    }
+
+    @Test
+    void register_concurrentDuplicateCaughtByUniqueIndex_throwsConflictNotServerError() {
+        RegisterRequest request = new RegisterRequest("new@social.app", "P@ssw0rd", "New User", "0901234567", null, null);
+        when(accountRepository.existsByEmail("new@social.app")).thenReturn(false);
+        when(passwordEncoder.encode("P@ssw0rd")).thenReturn("hashed");
+        when(accountRepository.saveAndFlush(any(Account.class))).thenThrow(new org.springframework.dao.DataIntegrityViolationException(
+                "duplicate", new RuntimeException("duplicate key value violates unique constraint \"uk_accounts_active_phone\"")));
+
+        assertThatThrownBy(() -> authService.register(request))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Phone number already in use");
         verify(kafkaTemplate, never()).send(anyString(), any());
     }
 
@@ -240,6 +309,21 @@ class AuthServiceTest {
 
         assertThatThrownBy(() -> authService.refresh(new RefreshRequest("revoked-token")))
                 .isInstanceOf(UnauthorizedException.class);
+    }
+
+    @Test
+    void refresh_bannedAccount_throwsUnauthorizedWithoutIssuingAccessToken() {
+        RefreshToken tokenRow = RefreshToken.builder()
+                .id("rt-1").accountId("acc-1").token("refresh-token")
+                .expiresAt(Instant.now().plusSeconds(3600)).revoked(false).build();
+        Account account = activeAccount("acc-1", "banned@social.app", "hashed");
+        account.setStatus(AccountStatus.BANNED);
+        when(refreshTokenRepository.findByToken("refresh-token")).thenReturn(Optional.of(tokenRow));
+        when(accountRepository.findById("acc-1")).thenReturn(Optional.of(account));
+
+        assertThatThrownBy(() -> authService.refresh(new RefreshRequest("refresh-token")))
+                .isInstanceOf(UnauthorizedException.class);
+        verify(jwtTokenProvider, never()).generateAccessToken(anyString(), anyList());
     }
 
     @Test

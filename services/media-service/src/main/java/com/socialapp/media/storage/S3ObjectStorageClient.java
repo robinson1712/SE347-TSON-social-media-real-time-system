@@ -34,6 +34,16 @@ public class S3ObjectStorageClient implements ObjectStorageClient {
     }
 
     @Override
+    public InputStream getObject(String bucket, String objectKey) {
+        return s3Client.getObject(software.amazon.awssdk.services.s3.model.GetObjectRequest.builder().bucket(bucket).key(objectKey).build());
+    }
+
+    @Override
+    public void initializePrivateBucket(String bucket) {
+        s3Client.headBucket(HeadBucketRequest.builder().bucket(bucket).build());
+    }
+
+    @Override
     public void initializePublicBucket(String bucket) {
         // Managed buckets and public-read policy are created in the provider UI.
         s3Client.headBucket(HeadBucketRequest.builder().bucket(bucket).build());

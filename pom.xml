@@ -36,16 +36,11 @@
         <module>services/post-service</module>
         <module>services/comment-service</module>
         <module>services/reaction-service</module>
-        <module>services/story-service</module>
-        <module>services/reels-service</module>
-        <module>services/group-service</module>
         <module>services/fanpage-service</module>
-        <module>services/dating-service</module>
         <module>services/chat-service</module>
         <module>services/notification-service</module>
         <module>services/feed-service</module>
         <module>services/moderation-service</module>
-        <module>services/search-service</module>
     </modules>
 
     <dependencyManagement>

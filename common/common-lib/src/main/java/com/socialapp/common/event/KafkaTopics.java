@@ -10,11 +10,7 @@ public final class KafkaTopics {
     public static final String POST_CREATED = "post-created-events";
     public static final String COMMENT_CREATED = "comment-created-events";
     public static final String REACTION = "reaction-events";
-    public static final String STORY_CREATED = "story-created-events";
-    public static final String REEL_CREATED = "reel-created-events";
-    public static final String GROUP = "group-events";
     public static final String PAGE = "page-events";
-    public static final String MATCH = "match-events";
     public static final String MESSAGE = "message-events";
     public static final String CONTENT_REMOVED = "content-removed-events";
     public static final String POST_TAGGED = "post-tagged-events";

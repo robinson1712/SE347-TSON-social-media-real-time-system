@@ -2,6 +2,7 @@ package com.socialapp.moderation.service;
 
 import com.socialapp.common.event.ContentRemovedEvent;
 import com.socialapp.common.event.KafkaTopics;
+import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.ConflictException;
 import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.exception.ResourceNotFoundException;
@@ -20,18 +21,26 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.EnumSet;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
 public class ModerationService {
 
     private static final String ADMIN_ROLE = "ADMIN";
+    /** Features removed from SE214 P0; existing reports stay readable/resolvable. */
+    private static final Set<ReportTargetType> RETIRED_TARGETS =
+            EnumSet.of(ReportTargetType.REEL, ReportTargetType.STORY, ReportTargetType.GROUP);
 
     private final ReportRepository reportRepository;
     private final KafkaTemplate<String, Object> kafkaTemplate;
 
     public Report createReport(CreateReportRequest request) {
         String reporterId = requireUserId();
+        if (request.targetType() != null && RETIRED_TARGETS.contains(request.targetType())) {
+            throw new BadRequestException("Reports on " + request.targetType() + " are no longer accepted");
+        }
 
         Report report = Report.builder()
                 .reporterId(reporterId)
@@ -75,6 +84,14 @@ public class ModerationService {
 
         if (report.getStatus() != ReportStatus.PENDING) {
             throw new ConflictException("Report has already been resolved");
+        }
+
+        if (request.action() == ResolveReportRequest.ModerationAction.REMOVE_CONTENT
+                && RETIRED_TARGETS.contains(report.getTargetType())) {
+            // No service consumes ContentRemovedEvent for retired types any more, so
+            // ACTION_TAKEN would record a removal that never happens. Dismiss instead.
+            throw new BadRequestException("Cannot remove " + report.getTargetType()
+                    + " content: this feature was removed; dismiss the report instead");
         }
 
         report.setReviewedBy(adminId);

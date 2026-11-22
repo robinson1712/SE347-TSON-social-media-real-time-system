@@ -9,5 +9,9 @@ public interface ObjectStorageClient {
 
     void removeObject(String bucket, String objectKey) throws Exception;
 
+    InputStream getObject(String bucket, String objectKey) throws Exception;
+
+    void initializePrivateBucket(String bucket) throws Exception;
+
     void initializePublicBucket(String bucket) throws Exception;
 }

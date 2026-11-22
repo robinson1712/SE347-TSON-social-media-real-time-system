@@ -59,6 +59,22 @@ async def run(browser):
     await poll(browser, "document.querySelector('#shareTextInput').value === '' && [...document.querySelectorAll('[data-post-text]')].some(el => el.textContent.trim() === 'Fixture post draft')", "retry publishes draft")
     print("PASS create-post HTTP failure preserves draft, successful retry clears it", flush=True)
 
+    control("/__test/fail-next", {"path": "/api/feed/me", "method": "GET", "status": 401, "message": "expired access token"})
+    control("/__test/fail-next", {"path": "/api/auth/refresh", "method": "POST", "status": 503, "message": "temporary auth outage"})
+    await browser.send("Page.reload")
+    await poll(browser, "document.readyState === 'complete'", "reload completes")
+    await poll(browser, "Boolean(sessionStorage.getItem('vibesocial.session.v1'))", "temporary refresh outage preserves persisted session")
+    for _ in range(100):
+        state = control("/__test/state")
+        if any(item["path"] == "/api/auth/refresh" and item["status"] == 503 for item in state["requests"]):
+            break
+        await asyncio.sleep(.05)
+    assert any(item["path"] == "/api/auth/refresh" and item["status"] == 503 for item in state["requests"]), "refresh outage must be exercised after reload"
+    await browser.send("Page.reload")
+    await poll(browser, "document.readyState === 'complete' && [...document.querySelectorAll('[data-post-text]')].some(el => el.textContent.trim() === 'Fixture post draft')", "persisted session reloads feed and previously created post")
+    assert await browser.evaluate("Boolean(sessionStorage.getItem('vibesocial.session.v1'))")
+    print("PASS login, create post, reload through temporary refresh outage, then reload successfully", flush=True)
+
     await click(browser, '#postpost-1 [data-testid="post-comment-trigger"]')
     await poll(browser, "document.querySelector('.comment-input') && !document.querySelector('.comment-input').disabled", "comments load")
     await input_text(browser, ".comment-input", "Fixture comment draft")

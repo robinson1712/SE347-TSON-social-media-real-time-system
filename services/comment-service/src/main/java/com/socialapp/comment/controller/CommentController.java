@@ -36,7 +36,7 @@ public class CommentController {
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success("Comment created", comment));
     }
 
-    // Was /post/{postId} — reels need comments too now, so the target is a
+    // Was /post/{postId}; the target is a
     // (targetType, targetId) pair instead of an implicit "always a post" path.
     @GetMapping
     public ResponseEntity<ApiResponse<PageResponse<Comment>>> getTopLevelComments(

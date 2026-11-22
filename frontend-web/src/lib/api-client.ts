@@ -91,6 +91,61 @@ export class ApiClient {
       }
     } catch { this.setSession(null); }
   }
+  async requestBlob(path: string, options: { signal?: AbortSignal } = {}): Promise<Blob> {
+    if (!/^\/api\/media\/[a-zA-Z0-9-]+\/content\/[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(path)) throw new ApiError("Đường dẫn media không hợp lệ.", 0);
+    const epoch = this.epoch;
+    if (!this.session) throw new ApiError("Vui lòng đăng nhập để xem media.", 401);
+    const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000);
+    try {
+      const fetchMedia = () => fetch(`${this.baseUrl}${path}`, {
+        headers: { Authorization: `Bearer ${this.session!.accessToken}`, Accept: "image/*, video/*" },
+        signal, cache: "no-store", redirect: "error",
+      });
+      const accessToken = this.session.accessToken;
+      let response = await fetchMedia();
+      if (epoch !== this.epoch) { await response.body?.cancel(); throw new SessionChangedError(); }
+      if (response.status === 401) {
+        await response.body?.cancel();
+        if (accessToken === this.session?.accessToken) await this.refresh();
+        if (epoch !== this.epoch) throw new SessionChangedError();
+        signal.throwIfAborted();
+        response = await fetchMedia();
+      }
+      if (epoch !== this.epoch) { await response.body?.cancel(); throw new SessionChangedError(); }
+      // A media ACL denial does not invalidate the login session.
+      if (!response.ok) { await response.body?.cancel(); throw new ApiError(`Không tải được media (HTTP ${response.status}).`, response.status); }
+      const type = response.headers.get("Content-Type")?.split(";")[0].trim() || "";
+      const limit = 50 * 1024 * 1024;
+      if (!/^(image|video)\//.test(type) || Number(response.headers.get("Content-Length")) > limit) {
+        await response.body?.cancel();
+        throw new ApiError("Media không đúng định dạng hoặc vượt quá 50 MB.", response.status);
+      }
+      // ponytail: buffer files up to the existing 50 MB upload ceiling; use an authenticated streaming proxy for larger video.
+      const reader = response.body?.getReader();
+      const chunks: Uint8Array<ArrayBuffer>[] = [];
+      let size = 0;
+      if (reader) {
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (epoch !== this.epoch) throw new SessionChangedError();
+            if (done) break;
+            size += value.byteLength;
+            if (size > limit) throw new ApiError("Media vượt quá 50 MB.", response.status);
+            chunks.push(value);
+          }
+        } catch (error) { await reader.cancel().catch(() => {}); throw error; }
+        finally { reader.releaseLock(); }
+      }
+      if (epoch !== this.epoch) throw new SessionChangedError();
+      return new Blob(chunks, { type });
+    } catch (error) {
+      if (epoch !== this.epoch) throw new SessionChangedError();
+      if (signal.aborted) throw signal.reason;
+      if (error instanceof ApiError || error instanceof SessionChangedError) throw error;
+      throw new ApiError("Không kết nối được backend để tải media.", 0);
+    }
+  }
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
     if (!path.startsWith("/api/")) throw new ApiError("Đường dẫn API không hợp lệ.", 0);
     const { body, anonymous = false, retryAuth = true, retryRateLimit = false, ...init } = options;
@@ -171,12 +226,18 @@ export class ApiClient {
     }
     return this.refreshPromise;
   }
+  async requestPasswordReset(email: string) {
+    return this.request<void>("/api/auth/password-reset/request", { method: "POST", anonymous: true, body: { email } });
+  }
+  async confirmPasswordReset(email: string, otp: string, newPassword: string) {
+    return this.request<void>("/api/auth/password-reset/confirm", { method: "POST", anonymous: true, body: { email, otp, newPassword } });
+  }
   async login(email: string, password: string) {
     const session = await this.request<Session>("/api/auth/login", { method: "POST", body: { email, password }, anonymous: true });
     this.setSession(session);
     return session;
   }
-  async register(input: { email: string; password: string; fullName: string }) {
+  async register(input: { email: string; password: string; fullName: string; phone: string }) {
     const session = await this.request<Session>("/api/auth/register", { method: "POST", body: input, anonymous: true });
     this.setSession(session);
     return session;

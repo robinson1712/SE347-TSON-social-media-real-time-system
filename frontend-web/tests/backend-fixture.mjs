@@ -15,6 +15,7 @@ const valid = (condition, message, status = 400) => { if (!condition) throw Obje
 export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399), host = '127.0.0.1' } = {}) {
   const origin = `http://${host}:${port}`;
   let state, failures = [], sequence = 10;
+  let fixturePasswords, resetRequests;
   const sockets = new Set();
   const id = prefix => `${prefix}-${++sequence}`;
   const find = (collection, key) => {
@@ -25,19 +26,17 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
   function reset() {
     for (const socket of sockets) socket.close();
     sequence = 10; failures = [];
+    fixturePasswords = new Map([["son@example.test", "Passw0rd!test"], ["friend@example.test", "Passw0rd!test"]]);
+    resetRequests = new Map();
     const now = stamp();
     const profile = (uid, name) => ({ id: uid, fullName: name, avatarUrl: `${origin}/media/avatar.png`, coverUrl: `${origin}/media/cover.png`, bio: 'Hồ sơ từ backend', location: 'TP. Hồ Chí Minh', workplace: 'UIT', dob: '2000-01-01', gender: 'OTHER', readReceiptsEnabled: true, createdAt: now, updatedAt: now });
     const post = (pid, authorId, content, extra = {}) => ({ id: pid, authorId, content, mediaUrls: [], privacy: 'PUBLIC', customAudienceUserIds: [], taggedUserIds: [], groupId: null, pageId: null, sharedPostId: null, sharedReelId: null, pinned: false, commentCount: 0, reactionCount: 0, shareCount: 0, createdAt: now, updatedAt: now, ...extra });
     state = {
       requests: [], wsEvents: [], profiles: [profile(own, 'Thiên Sơn'), profile('user-2', 'Bạn Kiểm Thử'), profile('user-3', 'Người gửi lời mời')],
-      posts: [post('post-1', 'user-2', 'Bài viết từ backend'), post('post-2', own, 'Bài viết của Thiên Sơn'), post('topic-1', 'user-2', 'Thảo luận từ backend\n\nNội dung thảo luận', { groupId: 'group-1' })],
+      posts: [post('post-1', 'user-2', 'Bài viết từ backend'), post('post-2', own, 'Bài viết của Thiên Sơn')],
       comments: [], reactions: [], saved: [], reports: [], uploads: [],
       friendships: [{ id: 'friendship-1', requesterId: 'user-3', addresseeId: own, status: 'PENDING', createdAt: now, respondedAt: null }, { id: 'friendship-2', requesterId: 'user-2', addresseeId: own, status: 'ACCEPTED', createdAt: now, respondedAt: now }],
       follows: [{ followerId: own, followeeId: 'user-2' }, { followerId: 'user-2', followeeId: own }], blocks: [], dismissed: [],
-      groups: [{ id: 'group-1', name: 'Nhóm kiểm thử', description: 'Nhóm từ backend', privacy: 'PUBLIC', ownerId: own, avatarUrl: `${origin}/media/group.png`, coverUrl: `${origin}/media/group.png`, memberCount: 1, createdAt: now }],
-      members: [{ id: 'member-1', groupId: 'group-1', userId: own, role: 'ADMIN', status: 'APPROVED', joinedAt: now }],
-      stories: [{ id: 'story-1', authorId: 'user-2', mediaUrl: `${origin}/media/story.png`, mediaType: 'IMAGE', caption: 'Story từ backend', viewerIds: [], textOverlays: [], createdAt: now, expiresAt: new Date(Date.now() + 86400000).toISOString() }],
-      reels: [{ id: 'reel-1', authorId: 'user-2', videoUrl: `${origin}/media/reel.mp4`, thumbnailUrl: `${origin}/media/story.png`, caption: 'Reel từ backend', viewCount: 0, reactionCount: 0, commentCount: 0, shareCount: 0, createdAt: now }],
       conversations: [{ id: 'conversation-1', type: 'PRIVATE', participantIds: [own, 'user-2'], lastMessagePreview: 'Tin nhắn từ backend', lastMessageAt: now, createdAt: now }],
       messages: [{ id: 'message-1', conversationId: 'conversation-1', senderId: 'user-2', content: 'Tin nhắn từ backend', mediaUrl: null, storyReplyId: null, storyReplyPreviewUrl: null, sentAt: now, readBy: ['user-2'], deleted: false }],
       notifications: [{ id: 'notification-1', recipientId: own, actorId: 'user-2', type: 'COMMENT', targetType: 'POST', targetId: 'post-1', message: 'đã bình luận bài viết', read: false, createdAt: now }],
@@ -51,7 +50,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
   const friendship = (actor, target) => state.friendships.find(f => [f.requesterId, f.addresseeId].includes(actor) && [f.requesterId, f.addresseeId].includes(target));
   const friends = actor => state.friendships.filter(f => f.status === 'ACCEPTED' && [f.requesterId, f.addresseeId].includes(actor)).map(f => f.requesterId === actor ? f.addresseeId : f.requesterId);
   function target(type, key) {
-    return find(({ POST: 'posts', COMMENT: 'comments', STORY: 'stories', REEL: 'reels' })[type] || '', key);
+    return find(({ POST: 'posts', COMMENT: 'comments' })[type] || '', key);
   }
   function counts(type, key) {
     const item = target(type, key);
@@ -99,16 +98,15 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
     if (path === '/api/feed/seen' && method === 'POST') return null;
     if (path === '/api/posts/batch' && method === 'GET') return state.posts.filter(p => (query.get('ids') || '').split(',').includes(p.id));
     if (path === '/api/posts/search' && method === 'GET') return page(state.posts.filter(p => p.privacy === 'PUBLIC' && p.content.toLowerCase().includes((query.get('q') || '').toLowerCase())), query);
-    if ((match = path.match(/^\/api\/posts\/(author|group|page)\/([^/]+)$/)) && method === 'GET') return page(state.posts.filter(p => p[`${match[1]}Id`] === match[2]), query);
-    if ((path === '/api/posts' || /^\/api\/posts\/[^/]+\/share$/.test(path) || /^\/api\/posts\/share-reel\/[^/]+$/.test(path)) && method === 'POST') {
-      const sharedPostId = path.match(/^\/api\/posts\/([^/]+)\/share$/)?.[1], sharedReelId = path.match(/^\/api\/posts\/share-reel\/([^/]+)$/)?.[1];
-      valid(body.content?.trim() || body.mediaUrls?.length || sharedPostId || sharedReelId, 'A post requires at least content or media');
+    if ((match = path.match(/^\/api\/posts\/(author|page)\/([^/]+)$/)) && method === 'GET') return page(state.posts.filter(p => p[`${match[1]}Id`] === match[2]), query);
+    if ((path === '/api/posts' || /^\/api\/posts\/[^/]+\/share$/.test(path)) && method === 'POST') {
+      const sharedPostId = path.match(/^\/api\/posts\/([^/]+)\/share$/)?.[1];
+      valid(body.content?.trim() || body.mediaUrls?.length || sharedPostId, 'A post requires at least content or media');
       valid(!body.privacy || ['PUBLIC', 'FRIENDS', 'PRIVATE', 'CUSTOM'].includes(body.privacy), 'Invalid privacy');
       valid(body.privacy !== 'CUSTOM' || body.customAudienceUserIds?.length, 'CUSTOM requires audience');
-      if (body.groupId) valid(state.members.some(m => m.groupId === body.groupId && m.userId === actor && m.status === 'APPROVED'), 'Group membership required', 403);
-      const post = { id: id('post'), authorId: actor, content: body.content || '', mediaUrls: body.mediaUrls || [], privacy: body.privacy || 'PUBLIC', customAudienceUserIds: body.customAudienceUserIds || [], taggedUserIds: body.taggedUserIds || [], groupId: body.groupId || null, pageId: body.pageId || null, sharedPostId: sharedPostId || null, sharedReelId: sharedReelId || null, pinned: false, commentCount: 0, reactionCount: 0, shareCount: 0, createdAt: stamp(), updatedAt: stamp() };
+      valid(body.groupId == null, 'Group posts are no longer supported');
+      const post = { id: id('post'), authorId: actor, content: body.content || '', mediaUrls: body.mediaUrls || [], privacy: body.privacy || 'PUBLIC', customAudienceUserIds: body.customAudienceUserIds || [], taggedUserIds: body.taggedUserIds || [], groupId: null, pageId: body.pageId || null, sharedPostId: sharedPostId || null, sharedReelId: null, pinned: false, commentCount: 0, reactionCount: 0, shareCount: 0, createdAt: stamp(), updatedAt: stamp() };
       if (sharedPostId) find('posts', sharedPostId).shareCount++;
-      if (sharedReelId) find('reels', sharedReelId).shareCount++;
       state.posts.unshift(post); return post;
     }
     if ((match = path.match(/^\/api\/posts\/([^/]+)(\/pin)?$/))) {
@@ -124,7 +122,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       const parent = target(body.targetType, body.targetId);
       if (body.parentCommentId) { const c = find('comments', body.parentCommentId); valid(!c.deleted, 'Comment not found', 404); valid(c.targetId === body.targetId && c.targetType === body.targetType, 'Reply parent mismatch'); }
       const comment = { id: id('comment'), ...body, targetOwnerId: parent.authorId, parentCommentId: body.parentCommentId || null, authorId: actor, createdAt: stamp(), updatedAt: stamp(), deleted: false };
-      state.comments.unshift(comment); if (['POST', 'REEL'].includes(body.targetType)) parent.commentCount++; return comment;
+      state.comments.unshift(comment); if (body.targetType === 'POST') parent.commentCount++; return comment;
     }
     if ((match = path.match(/^\/api\/comments\/([^/]+)\/replies$/)) && method === 'GET') { valid(!find('comments', match[1]).deleted, 'Comment not found', 404); return page(state.comments.filter(c => !c.deleted && c.parentCommentId === match[1]).reverse(), query); }
     if ((match = path.match(/^\/api\/comments\/([^/]+)$/))) {
@@ -171,34 +169,16 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       if (match[2] && method === 'PUT') { n.read = true; return n; }
       if (!match[2] && method === 'DELETE') { state.notifications = state.notifications.filter(item => item !== n); return null; }
     }
-    if (path === '/api/groups' && method === 'GET') return page(state.groups.filter(g => (!query.get('name') || g.name.toLowerCase().includes(query.get('name').toLowerCase())) && (g.privacy === 'PUBLIC' || state.members.some(m => m.groupId === g.id && m.userId === actor && m.status === 'APPROVED'))), query);
-    if (path === '/api/groups/me' && method === 'GET') return page(state.groups.filter(g => state.members.some(m => m.groupId === g.id && m.userId === actor && m.status === 'APPROVED')), query);
-    if (path === '/api/groups' && method === 'POST') { valid(body.name && ['PUBLIC', 'PRIVATE'].includes(body.privacy), 'name and privacy required'); const g = { id: id('group'), ...body, ownerId: actor, avatarUrl: null, coverUrl: null, memberCount: 1, createdAt: stamp() }; state.groups.push(g); state.members.push({ id: id('member'), groupId: g.id, userId: actor, role: 'ADMIN', status: 'APPROVED', joinedAt: stamp() }); return g; }
-    if ((match = path.match(/^\/api\/groups\/([^/]+)(?:\/(join|leave|members))?$/))) {
-      const g = find('groups', match[1]), action = match[2];
-      if (!action && method === 'GET') return g;
-      if (action === 'members' && method === 'GET') return page(state.members.filter(m => m.groupId === g.id && m.status === 'APPROVED'), query);
-      if (action === 'join' && method === 'POST') { valid(!state.members.some(m => m.groupId === g.id && m.userId === actor), 'Already a member', 409); const m = { id: id('member'), groupId: g.id, userId: actor, role: 'MEMBER', status: g.privacy === 'PUBLIC' ? 'APPROVED' : 'PENDING', joinedAt: g.privacy === 'PUBLIC' ? stamp() : null }; state.members.push(m); if (m.status === 'APPROVED') g.memberCount++; return m; }
-      if (action === 'leave' && method === 'DELETE') { const m = state.members.find(m => m.groupId === g.id && m.userId === actor); valid(m, 'Not a member', 404); state.members = state.members.filter(item => item !== m); if (m.status === 'APPROVED') g.memberCount--; return null; }
-    }
-    if (path === '/api/stories/feed' && method === 'GET') return state.stories.filter(s => [actor, ...friends(actor)].includes(s.authorId));
-    if ((match = path.match(/^\/api\/stories\/author\/([^/]+)$/)) && method === 'GET') return state.stories.filter(s => s.authorId === match[1]);
-    if (path === '/api/stories' && method === 'POST') { valid(body.mediaUrl && ['IMAGE', 'VIDEO'].includes(body.mediaType), 'mediaUrl and mediaType required'); const s = { id: id('story'), ...body, authorId: actor, viewerIds: [], textOverlays: body.textOverlays || [], createdAt: stamp(), expiresAt: new Date(Date.now() + 86400000).toISOString() }; state.stories.unshift(s); return s; }
-    if ((match = path.match(/^\/api\/stories\/([^/]+)(\/view)?$/))) { const s = find('stories', match[1]); if (match[2] && method === 'POST') { if (!s.viewerIds.includes(actor)) s.viewerIds.push(actor); return s; } if (!match[2] && method === 'DELETE') { valid(s.authorId === actor, 'Only author may delete story', 403); state.stories = state.stories.filter(item => item !== s); return null; } }
-    if (path === '/api/reels/feed' && method === 'GET') return page(state.reels, query);
-    if ((match = path.match(/^\/api\/reels\/author\/([^/]+)$/)) && method === 'GET') return page(state.reels.filter(r => r.authorId === match[1]), query);
-    if (path === '/api/reels' && method === 'POST') { valid(body.videoUrl, 'videoUrl required'); const r = { id: id('reel'), ...body, authorId: actor, viewCount: 0, commentCount: 0, reactionCount: 0, shareCount: 0, createdAt: stamp() }; state.reels.unshift(r); return r; }
-    if ((match = path.match(/^\/api\/reels\/([^/]+)(?:\/(view|share-count))?$/))) { const r = find('reels', match[1]); if (method === 'GET' && !match[2]) return r; if (method === 'POST' && match[2]) { r[match[2] === 'view' ? 'viewCount' : 'shareCount']++; return r; } if (method === 'DELETE' && !match[2]) { valid(r.authorId === actor, 'Only author can delete reel', 403); state.reels = state.reels.filter(item => item !== r); return null; } }
-    if (path === '/api/search' && method === 'GET') { const q = (query.get('q') || '').toLowerCase(), limit = Number(query.get('limit') || 5); valid(q.trim(), 'Search query must not be blank'); return { users: state.profiles.filter(p => p.fullName.toLowerCase().includes(q)).slice(0, limit), groups: state.groups.filter(g => g.name.toLowerCase().includes(q)).slice(0, limit), posts: state.posts.filter(p => p.content.toLowerCase().includes(q)).slice(0, limit), pages: [] }; }
     if (path === '/api/media/upload' && method === 'POST') {
       const purpose = String(body.purpose || '').trim().toUpperCase();
       valid(body.multipart, 'multipart/form-data required', 415);
-      valid(body.file && body.sizeBytes > 0 && ['AVATAR', 'COVER', 'POST', 'STORY', 'REEL', 'CHAT', 'PAGE', 'GROUP'].includes(purpose), 'file and purpose required');
+      valid(body.file && body.sizeBytes > 0 && ['AVATAR', 'COVER', 'POST', 'CHAT', 'PAGE'].includes(purpose), 'file and purpose required');
       valid(body.sizeBytes <= 50 * 1024 * 1024 && body.requestSize <= 50 * 1024 * 1024, 'Internal error: Maximum upload size exceeded', 500);
       valid(images.includes(body.contentType) || videos.includes(body.contentType) || purpose === 'CHAT' && chatFiles.includes(body.contentType), `Unsupported file type: ${body.contentType}`);
-      if (['AVATAR', 'COVER', 'PAGE', 'GROUP'].includes(purpose)) { valid(images.includes(body.contentType), `${purpose} must be an image, not a video`); valid(body.sizeBytes <= 10 * 1024 * 1024, `${purpose} image must be 10MB or smaller`); }
+      if (['AVATAR', 'COVER', 'PAGE'].includes(purpose)) { valid(images.includes(body.contentType), `${purpose} must be an image, not a video`); valid(body.sizeBytes <= 10 * 1024 * 1024, `${purpose} image must be 10MB or smaller`); }
       const filename = body.file.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const upload = { id: id('media'), url: `${origin}/media/${purpose}/${actor}/${id('upload')}-${filename}`, purpose, ownerId: actor, contentType: body.contentType, sizeBytes: body.sizeBytes, createdAt: stamp() };
+      const mediaId = id('media');
+      const upload = { id: mediaId, url: purpose === 'POST' ? `/api/media/${mediaId}/content/${filename}` : `${origin}/media/${purpose}/${actor}/${id('upload')}-${filename}`, purpose, ownerId: actor, contentType: body.contentType, sizeBytes: body.sizeBytes, createdAt: stamp() };
       state.uploads.push(upload); return { id: upload.id, url: upload.url };
     }
     if ((match = path.match(/^\/api\/media\/([^/]+)$/))) { const upload = find('uploads', match[1]); if (method === 'GET') return upload; if (method === 'DELETE') { valid(upload.ownerId === actor, 'Owner required', 403); state.uploads = state.uploads.filter(u => u !== upload); return null; } }
@@ -232,15 +212,35 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       entry = { method, path, query: Object.fromEntries(url.searchParams), body, status: 0 }; state.requests.push(entry);
       const failIndex = failures.findIndex(f => f.method === method && f.path === path);
       if (failIndex !== -1) { const failure = failures.splice(failIndex, 1)[0]; throw Object.assign(new Error(failure.message || 'Lỗi backend kiểm thử'), { status: failure.status || 500 }); }
+      if (path === '/api/auth/password-reset/request' && method === 'POST') {
+        if (fixturePasswords.has(body.email) && !resetRequests.has(body.email)) resetRequests.set(body.email, { attempts: 0, used: false });
+        entry.status = 202; reply(202, null); return;
+      }
+      if (path === '/api/auth/password-reset/confirm' && method === 'POST') {
+        const otp = resetRequests.get(body.email);
+        valid(otp && !otp.used, 'OTP không hợp lệ');
+        valid(otp.attempts < 5, 'OTP không hợp lệ', 429);
+        if (body.otp !== '246810') { otp.attempts++; valid(false, 'OTP không hợp lệ', otp.attempts >= 5 ? 429 : 400); }
+        fixturePasswords.set(body.email, body.newPassword); otp.used = true;
+        entry.status = 200; reply(200, null); return;
+      }
       if (path === '/api/auth/login' && method === 'POST') {
-        valid(body.password === 'Passw0rd!test' && ['son@example.test', 'friend@example.test'].includes(body.email), 'Email hoặc mật khẩu không đúng', 401);
+        valid(fixturePasswords.has(body.email) && body.password === fixturePasswords.get(body.email), 'Email hoặc mật khẩu không đúng', 401);
         const accountId = body.email === 'son@example.test' ? own : 'user-2'; entry.status = 200; reply(200, { accountId, email: body.email, accessToken: `access-${accountId}`, refreshToken: `refresh-${accountId}` }); return;
       }
       if (path === '/api/auth/refresh' && method === 'POST') { valid(['refresh-user-1', 'refresh-user-2'].includes(body.refreshToken), 'Invalid refresh token', 401); entry.status = 200; reply(200, { accessToken: body.refreshToken.replace('refresh-', 'access-') }); return; }
       if (path === '/api/auth/logout' && method === 'POST') { entry.status = 200; reply(200, null); return; }
       const token = req.headers.authorization?.replace(/^Bearer /, ''); valid(['access-user-1', 'access-user-2'].includes(token), 'Missing or invalid access token', 401);
-      const data = dispatch(method, path, url.searchParams, body, token.replace('access-', ''));
-      entry.status = method === 'POST' && ['/api/posts', '/api/comments', '/api/stories', '/api/reels', '/api/groups', '/api/chat/conversations', '/api/moderation/reports'].includes(path) ? 201 : 200;
+      const actor = token.replace('access-', '');
+      if (/^\/api\/media\/[^/]+\/content\/[^/]+$/.test(path) && method === 'GET') {
+        const upload = state.uploads.find(item => item.url === path); valid(upload, 'Media not found', 404);
+        const linked = state.posts.filter(post => post.mediaUrls.includes(path));
+        valid(upload.ownerId === actor && !linked.length || linked.some(post => post.authorId === actor || post.privacy === 'PUBLIC' || post.privacy === 'FRIENDS' && friends(actor).includes(post.authorId) || post.privacy === 'CUSTOM' && post.customAudienceUserIds.includes(actor)), 'Media is not visible to this account', 403);
+        entry.status = 200; entry.actor = actor;
+        res.writeHead(200, { 'Content-Type': upload.contentType, 'Cache-Control': 'private, no-store' }); res.end(png); return;
+      }
+      const data = dispatch(method, path, url.searchParams, body, actor);
+      entry.status = method === 'POST' && ['/api/posts', '/api/comments', '/api/chat/conversations', '/api/moderation/reports'].includes(path) ? 201 : 200;
       if (/^\/api\/users\/[^/]+\/friend-ids$/.test(path)) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); } else reply(entry.status, data);
     } catch (error) { if (entry) entry.status = error.status || 500; reply(error.status || 500, error.message, false); }
   });
@@ -276,7 +276,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
             const failIndex = failures.findIndex(f => ['STOMP', 'SEND'].includes(f.method) && f.path === headers.destination);
             if (failIndex !== -1) { const failure = failures.splice(failIndex, 1)[0]; entry.status = failure.status || 500; throw new Error(failure.message || 'Lỗi gửi tin kiểm thử'); }
             const conversation = find('conversations', body.conversationId); valid(conversation.participantIds.includes(socket.actor), 'Not a participant'); valid(body.content?.trim() || body.mediaUrl, 'Text or attachment required');
-            const message = { id: id('message'), conversationId: conversation.id, senderId: socket.actor, content: body.content || null, mediaUrl: body.mediaUrl || null, storyReplyId: body.storyReplyId || null, storyReplyPreviewUrl: body.storyReplyPreviewUrl || null, sentAt: stamp(), readBy: [], deleted: false };
+            const message = { id: id('message'), conversationId: conversation.id, senderId: socket.actor, content: body.content || null, mediaUrl: body.mediaUrl || null, storyReplyId: null, storyReplyPreviewUrl: null, sentAt: stamp(), readBy: [], deleted: false };
             state.messages.push(message); conversation.lastMessagePreview = message.content?.slice(0, 100) || 'Đã gửi tệp đính kèm'; conversation.lastMessageAt = message.sentAt;
             for (const client of sockets) if (conversation.participantIds.includes(client.actor)) for (const [subscription, destination] of client.subscriptions) if (destination === '/user/queue/messages') frame(client, 'MESSAGE', { subscription, destination, 'message-id': message.id, 'content-type': 'application/json' }, JSON.stringify(message));
           } else throw new Error(`Unsupported STOMP ${command}`);

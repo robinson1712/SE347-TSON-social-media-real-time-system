@@ -1,4 +1,4 @@
-import type { Person, Category, Topic, Conversation } from "./types";
+import type { Person, Conversation } from "./types";
 export const initialPeople: Person[] = [
   [
     "Bogdan Nikitin",
@@ -62,75 +62,6 @@ export const initialPeople: Person[] = [
     "Photographer · Porto",
   ],
 ].map(([name, avatar, bio, location], index) => ({ id: `artwork-${index}`, name, avatar, bio, location }));
-export const categories: Category[] = [
-  [
-    "UI/UX",
-    "rec_uiux.png",
-    "Small details. Better interfaces.",
-    "A place to share work, ask for feedback and talk about design.",
-  ],
-  [
-    "Music",
-    "rec_music.png",
-    "Find your next favorite sound.",
-    "Playlists, new discoveries and conversations with people who make music.",
-  ],
-  [
-    "Cooking",
-    "rec_cooking.png",
-    "Good food brings us together.",
-    "Home recipes, favorite cafés and things worth making this weekend.",
-  ],
-  [
-    "Hiking",
-    "rec_hiking.png",
-    "There is more outside.",
-    "Trail notes, mountain photographs and plans for the next adventure.",
-  ],
-].map(([name, image, title, description]) => ({
-  name,
-  image,
-  title,
-  description,
-}));
-export const initialTopics: Topic[] = [
-  {
-    id: "trail",
-    category: "Hiking",
-    title: "Your favorite trail for a quiet weekend?",
-    author: "George Lobko",
-    body: "I spent the weekend in the Alps. The early start was worth it. What trail would you go back to, and what should a first-time visitor know?",
-    replies: [
-      "Silena: Start early and bring an extra layer. The weather changes quickly.",
-    ],
-  },
-  {
-    id: "details",
-    category: "UI/UX",
-    title: "Show us a small design detail you love",
-    author: "Nick Shelburne",
-    body: "I have been collecting little interactions that make an interface feel thoughtful. Share a detail from your latest project or something you spotted this week.",
-    replies: [],
-  },
-  {
-    id: "coffee",
-    category: "Cooking",
-    title: "Coconut milk latte: what is your recipe?",
-    author: "Vitaliy Boyko",
-    body: "Tried a coconut milk latte today and now I want to make it at home. Do you steam the milk first or add it cold?",
-    replies: [
-      "Brittni Lando: Warm it gently first. A little cinnamon is lovely too.",
-    ],
-  },
-  {
-    id: "playlist",
-    category: "Music",
-    title: "The playlist that goes everywhere with you",
-    author: "Ivan Shevchenko",
-    body: "Putting together a soundtrack for the train ride this weekend. What is the one song you always come back to?",
-    replies: [],
-  },
-];
 export const emojiGroups = [
   [
     "faces",

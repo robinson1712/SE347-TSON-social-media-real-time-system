@@ -18,7 +18,7 @@ Pop-Location
 .\infra\no-docker\scripts\Start.ps1
 ```
 
-`Build.ps1` chỉ build backend Java bằng Maven/JDK và tạo 19 JAR. Cài Node.js 24+ trước; `npm ci` cài dependency Next.js. `Doctor.ps1` kiểm tra Java, Node, dependency UI và JAR. `Start.ps1` khởi động backend rồi mở Next.js tại `http://localhost:3000`; nó không tự bật Azure VM.
+`Build.ps1` chỉ build backend Java bằng Maven/JDK và tạo 14 JAR (Eureka, Config Server, Gateway và 11 business service P0). Cài Node.js 24+ trước; `npm ci` cài dependency Next.js. `Doctor.ps1` kiểm tra Java, Node, dependency UI và JAR. `Start.ps1` khởi động backend rồi mở Next.js tại `http://localhost:3000`; nó không tự bật Azure VM.
 
 `Test-CloudConnections.ps1` yêu cầu JDK với `javac` trên PATH. Nó dùng driver từ các JAR ứng dụng và chạy kiểm tra chỉ đọc: SQL login + schema USAGE/CREATE của từng service, Mongo ping/list collections, Valkey AUTH/PING với TLS hostname validation, S3 HeadBucket. Đầu ra không in URI, password hay SDK exception message. `-SkipMissing` giúp kiểm tra phần đã nhập nhưng vẫn trả exit code 1 khi còn credential thiếu. Các kết quả này không chứng minh quyền cách ly, media privacy, CRUD nghiệp vụ hoặc Grafana ingest. Start mặc định chạy Doctor và kiểm tra kết nối trước khi mở service.
 
@@ -46,7 +46,7 @@ Thay placeholder/giá trị ví dụ bằng thông tin lấy từ dashboard củ
 |---|---|
 | Tên môi trường | `ENVIRONMENT_ID` |
 | Supabase Database | `SUPABASE_JDBC_BASE`, `SUPABASE_DB_USER`, `SUPABASE_DB_PASSWORD` |
-| MongoDB Atlas | `MONGODB_STORY_URI`, `MONGODB_REELS_URI`, `MONGODB_CHAT_URI`, `MONGODB_NOTIFICATION_URI` |
+| MongoDB Atlas | `MONGODB_CHAT_URI`, `MONGODB_NOTIFICATION_URI` |
 | Aiven Valkey | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`; giữ `REDIS_USERNAME` và `REDIS_SSL_ENABLED` theo cấu hình TLS của project |
 | Supabase Storage S3 | `STORAGE_S3_ENDPOINT`, `STORAGE_PUBLIC_ENDPOINT`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY`, `STORAGE_REGION`; bucket mặc định là `social-media` |
 | Grafana Cloud, khi `GRAFANA_ENABLED = "true"` | `GRAFANA_PROMETHEUS_URL`, `GRAFANA_PROMETHEUS_USER`, `GRAFANA_LOKI_URL`, `GRAFANA_LOKI_USER`, `GRAFANA_OTLP_URL`, `GRAFANA_OTLP_USER`, `GRAFANA_API_TOKEN` |
@@ -96,9 +96,7 @@ Các cặp `SUPABASE_<SERVICE>_USER/PASSWORD` là **tùy chọn**, không phải
 | `POST` | `sma_post_service` | `sma_post_service.oksedozcqzjxnpujlqeh` |
 | `COMMENT` | `sma_comment_service` | `sma_comment_service.oksedozcqzjxnpujlqeh` |
 | `REACTION` | `sma_reaction_service` | `sma_reaction_service.oksedozcqzjxnpujlqeh` |
-| `GROUP` | `sma_group_service` | `sma_group_service.oksedozcqzjxnpujlqeh` |
 | `FANPAGE` | `sma_fanpage_service` | `sma_fanpage_service.oksedozcqzjxnpujlqeh` |
-| `DATING` | `sma_dating_service` | `sma_dating_service.oksedozcqzjxnpujlqeh` |
 | `MODERATION` | `sma_moderation_service` | `sma_moderation_service.oksedozcqzjxnpujlqeh` |
 
 Ví dụ, cặp `SUPABASE_AUTH_USER`/`SUPABASE_AUTH_PASSWORD` phải khớp với role `sma_auth_service` và password bạn tự đặt cho role đó. Tạo role riêng và điền biến riêng **chưa tự chứng minh** quyền đã được giới hạn đúng; cần chạy acceptance kiểm tra truy cập schema cho phép/bị từ chối trước khi dùng môi trường public. Mật khẩu Postgres dùng chung phù hợp cho thử nghiệm cách ly, không phải cấu hình production.
@@ -136,6 +134,6 @@ Các địa chỉ **local**: Next.js `http://localhost:3000`; Gateway tại `GAT
 
 ## Tình trạng kiểm thử và điều kiện chuyển hướng
 
-- Workflow `.github/workflows/ci-cd.yml` kiểm tra UI Next.js và backend Java; khi đạt, job production deploy UI lên Cloudflare Workers và phát hành backend. Bundle Windows là artifact tùy chọn, chỉ chứa backend.
+- Workflow `.github/workflows/ci-cd.yml` kiểm tra UI Next.js và backend Java; khi đạt, job production deploy UI lên Cloudflare Workers và phát hành backend. Không còn job đóng gói Windows trong Actions; nếu cần thử local, chạy `Build-RuntimeBundle.ps1` thủ công.
 - Thử thật Supabase/Atlas/Storage/Valkey/Grafana và toàn bộ nghiệp vụ theo [ACCEPTANCE_MATRIX.md](infra/no-docker/ACCEPTANCE_MATRIX.md). Những mục này đang pending, không suy ra pass từ test cấu hình. Đặc biệt cần kiểm tra quyền post/feed/search, ADMIN bootstrap, media privacy và Range, STOMP/SockJS và tương thích MongoDB 8. Backend đã có một số kiểm tra quyền và guard STOMP với targeted unit coverage; chúng chưa thay thế acceptance qua Gateway/cloud.
 - Chỉ chuyển sang hướng dẫn cloud sau khi các pha/gate trong [PLAN.md](PLAN.md#8-thứ-tự-thực-hiện-và-cổng-gono-go) có bằng chứng. Bản Windows hiện tại có ích để đối chiếu nhưng không phải giải pháp laptop tắt vẫn phục vụ.

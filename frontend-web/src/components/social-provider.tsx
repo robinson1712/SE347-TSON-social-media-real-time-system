@@ -2,17 +2,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { MotionConfig } from "motion/react";
 import { api, ApiError, SessionChangedError, type Session } from "@/lib/api-client";
-import { assetUrl, privacyToApi, toComment, toMessage, toPerson, toPost } from "@/lib/adapters";
+import { privacyToApi, toComment, toMessage, toPerson, toPost } from "@/lib/adapters";
 import { StompConnection } from "@/lib/realtime";
-import type { CommentDto, ConversationDto, FriendshipDto, GroupDto, MessageDto, NotificationDto, PageDto, PostDto, ProfileDto, StoryDto } from "@/lib/backend";
-import type { Attachment, Category, ComposerDraft, Conversation, Message, Person, Post, Preview, StoryItem, Topic } from "@/lib/types";
+import type { CommentDto, ConversationDto, FriendshipDto, MessageDto, NotificationDto, PageDto, PostDto, ProfileDto } from "@/lib/backend";
+import type { Attachment, ComposerDraft, Conversation, Message, Person, Post, Preview } from "@/lib/types";
 
 const emptySelf: Person = { id: "", name: "", avatar: "share_avatar_circle.png", bio: "", location: "" };
 const subscribeSession = (listener: () => void) => api.subscribe(listener);
 const sessionSnapshot = () => api.getSession();
 const serverSessionSnapshot = () => null;
 type NotificationView = { id: string; actorId?: string; name: string; href: string; text: string; detail: string; unread: boolean };
-type PendingSend = { text: string; mediaUrl?: string; storyReplyId?: string; storyReplyPreviewUrl?: string; knownIds: Set<string>; resolve: () => void; reject: (error: Error) => void; timeout: ReturnType<typeof setTimeout> };
+type PendingSend = { text: string; mediaUrl?: string; knownIds: Set<string>; resolve: () => void; reject: (error: Error) => void; timeout: ReturnType<typeof setTimeout> };
 const query = (values: Record<string, string | number>) => new URLSearchParams(Object.entries(values).map(([key, value]) => [key, String(value)])).toString();
 const unique = <T extends { id: string }>(items: T[]) => [...new Map(items.map(item => [item.id, item])).values()];
 const mergeMessages = (current: Message[], incoming: Message[]) => [...new Map([...current, ...incoming].map(message => [message.id || message, message])).values()]
@@ -31,11 +31,9 @@ function useSocialState(session: Session | null) {
   const [people, setPeople] = useState<Person[]>([emptySelf]), [posts, setPosts] = useState<Post[]>([]);
   const [feedIds, setFeedIds] = useState<string[]>([]), [hasMoreFeed, setHasMoreFeed] = useState(false);
   const feedPage = useRef(0), feedPending = useRef(false);
-  const [topics, setTopics] = useState<Topic[]>([]), [categories, setCategories] = useState<Category[]>([]);
   const [conversations, setConversations] = useState<Record<string, Conversation>>({});
   const [friends, setFriends] = useState<string[]>([]), [requests, setRequests] = useState<string[]>([]), [following, setFollowing] = useState<string[]>([]);
-  const [joined, setJoined] = useState<string[]>([]), [pendingGroups, setPendingGroups] = useState<string[]>([]), [saved, setSaved] = useState<string[]>([]);
-  const [stories, setStories] = useState<StoryItem[]>([]), [seenStories, setSeenStories] = useState<string[]>([]), [storyLikes, setStoryLikes] = useState<string[]>([]);
+  const [saved, setSaved] = useState<string[]>([]);
   const [notifications, setNotifications] = useState<NotificationView[]>([]);
   const [preferences, setPreferences] = useState({ audience: "Public", notifications: true });
   const [theme, setTheme] = useState(() => {
@@ -46,12 +44,12 @@ function useSocialState(session: Session | null) {
   const [messageDrafts, setMessageDrafts] = useState<Record<string, string>>({}), [draftAccount, setDraftAccount] = useState("");
   const [storageError, setStorageError] = useState("");
   const [toast, writeToast] = useState("");
-  const [preview, writePreview] = useState<Preview | null>(null), [story, writeStory] = useState<string | null>(null);
-  const previewFocus = useRef<HTMLElement | null>(null), storyFocus = useRef<HTMLElement | null>(null);
+  const [preview, writePreview] = useState<Preview | null>(null);
+  const previewFocus = useRef<HTMLElement | null>(null);
   const [shareFlight, setShareFlight] = useState<{ id: number; from: { x: number; y: number } } | null>(null), shareCounter = useRef(0);
   const [chatConnected, setChatConnected] = useState(false);
   const profileCache = useRef(new Map<string, Person>()), profilePending = useRef(new Map<string, Promise<Person>>());
-  const requestCache = useRef(new Map<string, FriendshipDto>()), groupCache = useRef(new Map<string, GroupDto>()), storyCache = useRef(new Map<string, StoryDto>());
+  const requestCache = useRef(new Map<string, FriendshipDto>());
   const conversationIndex = useRef(new Map<string, string>());
   const knownMessageIds = useRef(new Set<string>());
   const chatSocket = useRef<StompConnection | null>(null), notificationSocket = useRef<StompConnection | null>(null);
@@ -91,19 +89,6 @@ function useSocialState(session: Session | null) {
     setPosts(current => { const next = new Map(current.map(post => [post.id, post])); for (const post of mapped) next.set(post.id, { ...post, comments: next.get(post.id)?.comments || [] }); return [...next.values()]; });
     return mapped;
   }, [ensureProfiles]);
-  const topicFrom = useCallback((dto: PostDto): Topic => {
-    const text = dto.content || "", split = text.indexOf("\n\n");
-    return { id: dto.id, groupId: dto.groupId, category: dto.groupId || "", authorId: dto.authorId, author: profileCache.current.get(dto.authorId)?.name || dto.authorId,
-      title: (split < 0 ? text.split("\n")[0] : text.slice(0, split)).slice(0, 120), body: split < 0 ? text : text.slice(split + 2), replies: [] };
-  }, []);
-  const storeGroups = useCallback((groups: GroupDto[]) => {
-    groups.forEach(group => groupCache.current.set(group.id, group));
-    setCategories([...groupCache.current.values()].map(group => ({ name: group.id, title: group.name, description: group.description || "", image: group.coverUrl || "rec_hiking.png" })));
-  }, []);
-  const loadGroup = useCallback((id: string) => perform(async () => {
-    const group = await api.request<GroupDto>(`/api/groups/${encodeURIComponent(id)}`), data = await pages<PostDto>(`/api/posts/group/${encodeURIComponent(id)}`);
-    await hydratePosts(data); storeGroups([group]); setTopics(current => unique([...current.filter(topic => topic.groupId !== id), ...data.map(topicFrom)]));
-  }), [perform, hydratePosts, storeGroups, topicFrom]);
   const loadComments = useCallback((postId: string) => perform(async () => {
     const all = await pages<CommentDto>(`/api/comments?${query({ targetType: "POST", targetId: postId })}`);
     let level = [...all];
@@ -113,17 +98,11 @@ function useSocialState(session: Session | null) {
     }
     const profiles = await ensureProfiles(all.map(comment => comment.authorId)), comments = all.map(comment => toComment(comment, profiles));
     setPosts(current => current.map(post => post.id === postId ? { ...post, comments, commentCount: comments.length } : post));
-    setTopics(current => current.map(topic => topic.id === postId ? { ...topic, replies: comments.map(comment => `${comment.author}: ${comment.text}`) } : topic));
   }), [perform, ensureProfiles]);
   const loadPost = useCallback((id: string) => perform(async () => {
     const post = await api.request<PostDto>(`/api/posts/${encodeURIComponent(id)}`, { retryRateLimit: true });
     await hydratePosts([post]);
   }), [perform, hydratePosts]);
-  const loadTopic = useCallback((id: string) => perform(async () => {
-    const dto = await api.request<PostDto>(`/api/posts/${encodeURIComponent(id)}`);
-    if (!dto.groupId) throw new ApiError("Bài viết không thuộc thảo luận nhóm.", 404);
-    await hydratePosts([dto]); setTopics(current => unique([...current.filter(topic => topic.id !== id), topicFrom(dto)])); await loadComments(id);
-  }), [perform, hydratePosts, topicFrom, loadComments]);
   const loadProfile = useCallback((id: string) => perform(async () => {
     const profile = await api.request<ProfileDto>(`/api/users/${encodeURIComponent(id)}`), authored = await pages<PostDto>(`/api/posts/author/${encodeURIComponent(id)}`);
     profileCache.current.set(id, toPerson(profile)); syncPeople(); await hydratePosts(authored);
@@ -139,7 +118,7 @@ function useSocialState(session: Session | null) {
     setNotifications(data.map(item => {
       const other = item.targetId ? conversationIndex.current.get(item.targetId) : undefined;
       const href = item.type === "FRIEND_REQUEST" ? "/friends/requests" : item.type === "MESSAGE" ? other ? `/messages/${encodeURIComponent(other)}` : "/messages"
-        : item.targetType === "POST" ? `/post/${encodeURIComponent(item.targetId || "")}` : item.targetType === "GROUP" ? `/explore/${encodeURIComponent(item.targetId || "")}`
+        : item.targetType === "POST" ? `/post/${encodeURIComponent(item.targetId || "")}`
         : item.targetType === "USER" ? `/profile/${encodeURIComponent(item.actorId || item.targetId || "")}` : "/notifications";
       return { id: item.id, actorId: item.actorId, name: profileCache.current.get(item.actorId || "")?.name || "Thông báo", href, text: item.message || item.type, detail: new Date(item.createdAt).toLocaleString("vi"), unread: !item.read };
     }));
@@ -176,7 +155,6 @@ function useSocialState(session: Session | null) {
         const result = await Promise.allSettled([
           api.request<ProfileDto>("/api/users/me", { retryRateLimit: true }), api.request<PostDto[]>("/api/feed/me?page=0&size=20"), pages<ProfileDto>("/api/users/me/friends"), pages<FriendshipDto>("/api/users/me/friend-requests"),
           api.request<{ profile: ProfileDto }[]>("/api/users/me/suggestions?limit=20"), pages<{ id: string; targetId: string; targetType: string }>("/api/saved/mine"),
-          pages<GroupDto>("/api/groups"), pages<GroupDto>("/api/groups/me"), api.request<StoryDto[]>("/api/stories/feed"),
         ] as const);
         if (version !== api.getVersion()) throw new SessionChangedError();
         if (result[0].status === "rejected") throw result[0].reason;
@@ -186,22 +164,17 @@ function useSocialState(session: Session | null) {
         [...friendProfiles, ...value(result[4], []).map(item => item.profile)].forEach(profile => profileCache.current.set(profile.id, toPerson(profile)));
         requestCache.current = new Map(incoming.map(item => [item.requesterId, item])); setFriends(friendProfiles.map(profile => profile.id)); setRequests(incoming.map(item => item.requesterId)); await ensureProfiles(incoming.map(item => item.requesterId));
         const savedItems = value(result[5], []).filter(item => item.targetType === "POST"); setSaved(savedItems.map(item => item.targetId));
-        const groups = unique([...value(result[6], []), ...value(result[7], [])]); storeGroups(groups); setJoined(value(result[7], []).map(group => group.id));
         const feed = value(result[1], []); await hydratePosts(feed); setFeedIds(feed.map(post => post.id)); feedPage.current = 0; setHasMoreFeed(feed.length === 20);
         if (savedItems.length) await hydratePosts(await api.request<PostDto[]>(`/api/posts/batch?${query({ ids: savedItems.map(item => item.targetId).join(",") })}`));
-        const storyData = value(result[8], []); await ensureProfiles(storyData.map(item => item.authorId)); storyCache.current = new Map(storyData.map(item => [item.id, item]));
-        setStories(storyData.map(item => ({ id: item.id, authorId: item.authorId, name: profileCache.current.get(item.authorId)?.name || item.authorId, image: item.mediaUrl, avatar: assetUrl(profileCache.current.get(item.authorId)?.avatar), mediaType: item.mediaType || "IMAGE" })));
-        setSeenStories(storyData.filter(item => item.viewerIds?.includes(self.id)).map(item => item.id));
-        const extra = await Promise.allSettled([refreshNotifications(), loadConversations(), ...groups.map(group => loadGroup(group.id)),
+        const extra = await Promise.allSettled([refreshNotifications(), loadConversations(),
           ...[...profileCache.current.keys()].filter(id => id !== self.id).map(async id => { const status = await api.request<{ following: boolean }>(`/api/users/${encodeURIComponent(id)}/follow-status`); setFollowing(current => status.following ? [...new Set([...current, id])] : current.filter(user => user !== id)); }),
-          ...storyData.map(async item => { const reaction = await api.request<{ type: string } | undefined>(`/api/reactions/me?${query({ targetType: "STORY", targetId: item.id })}`); if (reaction) setStoryLikes(current => [...new Set([...current, item.id])]); }),
         ]);
         if (version !== api.getVersion()) throw new SessionChangedError();
         const failures = [...result, ...extra].filter(entry => entry.status === "rejected"); if (failures.length) setError(`Có ${failures.length} phần dữ liệu chưa tải được. Bấm thử lại để tải từ backend.`);
       } catch (failure) { if (version === api.getVersion()) setError(failure instanceof Error ? failure.message : "Không tải được dữ liệu backend."); throw failure; }
       finally { if (version === api.getVersion()) setLoading(false); if (refreshPending.current?.version === version) refreshPending.current = null; }
     })(); refreshPending.current = { version, promise }; return promise;
-  }, [ensureProfiles, hydratePosts, storeGroups, refreshNotifications, loadConversations, loadGroup]);
+  }, [ensureProfiles, hydratePosts, refreshNotifications, loadConversations]);
   const loadMoreFeed = useCallback(() => perform(async () => {
     if (feedPending.current) return;
     feedPending.current = true;
@@ -234,14 +207,13 @@ function useSocialState(session: Session | null) {
   }), [perform, hydratePosts]);
   const deletePost = useCallback((id: string) => perform(async () => {
     await api.request(`/api/posts/${encodeURIComponent(id)}`, { method: "DELETE" });
-    setPosts(current => current.filter(post => post.id !== id)); setFeedIds(current => current.filter(post => post !== id)); setSaved(current => current.filter(post => post !== id)); setTopics(current => current.filter(topic => topic.id !== id));
+    setPosts(current => current.filter(post => post.id !== id)); setFeedIds(current => current.filter(post => post !== id)); setSaved(current => current.filter(post => post !== id));
   }), [perform]);
   const addComment = useCallback((postId: string, text: string, parentId?: string) => perform(async () => {
     const post = await api.request<PostDto>(`/api/posts/${encodeURIComponent(postId)}`);
     const dto = await api.request<CommentDto>("/api/comments", { method: "POST", body: { targetType: "POST", targetId: postId, targetOwnerId: post.authorId, content: text.trim(), parentCommentId: parentId } });
     const comment = toComment(dto, [...profileCache.current.values()]);
     setPosts(current => current.map(item => item.id === postId ? { ...item, comments: unique([...item.comments, comment]), commentCount: (item.commentCount ?? item.comments.length) + 1 } : item));
-    setTopics(current => current.map(topic => topic.id === postId ? { ...topic, replies: [...topic.replies, `${comment.author}: ${comment.text}`] } : topic));
     // The POST is confirmed. A failed synchronization must not invite a duplicate POST.
     void loadComments(postId).catch(failure => { if (!(failure instanceof SessionChangedError)) writeToast("Đã lưu bình luận. Chưa tải lại được danh sách từ backend."); });
   }), [perform, loadComments]);
@@ -291,15 +263,6 @@ function useSocialState(session: Session | null) {
   }), [perform]);
   const requestFriend = useCallback((id: string) => perform(async () => { await api.request(`/api/users/${encodeURIComponent(id)}/friend-request`, { method: "POST" }); writeToast("Đã gửi lời mời kết bạn."); }), [perform]);
   const removeFriend = useCallback((id: string) => perform(async () => { await api.request(`/api/users/friends/${encodeURIComponent(id)}`, { method: "DELETE" }); setFriends(current => current.filter(user => user !== id)); }), [perform]);
-  const toggleGroup = useCallback((id: string) => perform(async () => {
-    const mine = await pages<GroupDto>("/api/groups/me");
-    if (mine.some(group => group.id === id)) { await api.request(`/api/groups/${encodeURIComponent(id)}/leave`, { method: "DELETE" }); setJoined(current => current.filter(group => group !== id)); }
-    else { const member = await api.request<{ status: string }>(`/api/groups/${encodeURIComponent(id)}/join`, { method: "POST" }); if (member.status === "APPROVED") setJoined(current => [...new Set([...current, id])]); else { setPendingGroups(current => [...new Set([...current, id])]); writeToast("Yêu cầu tham gia đang chờ quản trị viên duyệt."); } }
-  }), [perform]);
-  const createTopic = useCallback((input: { groupId: string; title: string; body: string }) => perform(async () => {
-    const dto = await api.request<PostDto>("/api/posts", { method: "POST", body: { groupId: input.groupId, content: `${input.title.trim()}\n\n${input.body.trim()}`, privacy: "PUBLIC", mediaUrls: [] } }); await hydratePosts([dto]); const topic = topicFrom(dto); setTopics(current => unique([topic, ...current])); return topic;
-  }), [perform, hydratePosts, topicFrom]);
-  const replyTopic = useCallback((id: string, text: string) => addComment(id, text), [addComment]);
   const openConversation = useCallback((userId: string) => perform(async () => {
     const selfId = api.getSession()?.accountId || ""; await ensureProfiles([userId]);
     const dto = await api.request<ConversationDto>("/api/chat/conversations", { method: "POST", body: { participantIds: [userId] } }), data = await pages<MessageDto>(`/api/chat/conversations/${encodeURIComponent(dto.id)}/messages`);
@@ -321,10 +284,9 @@ function useSocialState(session: Session | null) {
     }
     setConversations(current => { const chat = current[key] || { id: dto.conversationId, participantId: key, unread: 0, messages: [] }; if (chat.messages.some(item => item.id === dto.id)) return current; return { ...current, [key]: { ...chat, messages: [...chat.messages, message], unread: reading ? 0 : chat.unread + (message.own ? 0 : 1) } }; });
     const pending = pendingSends.current.get(dto.conversationId);
-    if (pending && !pending.knownIds.has(dto.id) && dto.senderId === selfId && (dto.content || "") === pending.text && (dto.mediaUrl || undefined) === pending.mediaUrl
-      && (dto.storyReplyId || undefined) === pending.storyReplyId && (dto.storyReplyPreviewUrl || undefined) === pending.storyReplyPreviewUrl) { clearTimeout(pending.timeout); pending.resolve(); pendingSends.current.delete(dto.conversationId); }
+    if (pending && !pending.knownIds.has(dto.id) && dto.senderId === selfId && (dto.content || "") === pending.text && (dto.mediaUrl || undefined) === pending.mediaUrl) { clearTimeout(pending.timeout); pending.resolve(); pendingSends.current.delete(dto.conversationId); }
   }, [loadConversations]);
-  const sendMessage = useCallback((userId: string, text: string, metadata: { storyReplyId?: string; storyReplyPreviewUrl?: string; mediaUrl?: string } = {}) => perform(async () => {
+  const sendMessage = useCallback((userId: string, text: string, metadata: { mediaUrl?: string } = {}) => perform(async () => {
     await ensureProfiles([userId]); const conversation = await api.request<ConversationDto>("/api/chat/conversations", { method: "POST", body: { participantIds: [userId] } }); conversationIndex.current.set(conversation.id, userId);
     const socket = chatSocket.current; if (!socket) throw new ApiError("Chat đang khởi tạo kết nối. Nội dung vẫn được giữ lại, hãy thử lại.", 0); await socket.connect();
     if (pendingSends.current.has(conversation.id)) throw new ApiError("Tin nhắn trước đang chờ backend xác nhận.", 0);
@@ -338,19 +300,6 @@ function useSocialState(session: Session | null) {
     const link = `${window.location.origin}/post/${encodeURIComponent(id)}`; for (const recipient of [...new Set(recipients)]) await sendMessage(recipient, link); setShareFlight({ id: ++shareCounter.current, from }); return true;
   }), [perform, sendMessage]);
   const readNotifications = useCallback((ids: string[]) => perform(async () => { await Promise.all(ids.map(id => api.request(`/api/notifications/${encodeURIComponent(id)}/read`, { method: "PUT" }))); setNotifications(current => current.map(item => ids.includes(item.id) ? { ...item, unread: false } : item)); }), [perform]);
-  const viewStory = useCallback((id: string) => perform(async () => { await api.request(`/api/stories/${encodeURIComponent(id)}/view`, { method: "POST" }); setSeenStories(current => [...new Set([...current, id])]); }), [perform]);
-  const reactStory = useCallback((id: string) => perform(async () => {
-    const target = query({ targetType: "STORY", targetId: id }), existing = await api.request<{ id: string } | undefined>(`/api/reactions/me?${target}`);
-    await api.request(`/api/reactions${existing ? `?${target}` : ""}`, { method: existing ? "DELETE" : "PUT", body: existing ? undefined : { targetType: "STORY", targetId: id, type: "LOVE" } }); setStoryLikes(current => existing ? current.filter(story => story !== id) : [...new Set([...current, id])]);
-  }), [perform]);
-  const replyStory = useCallback((id: string, text: string) => perform(async () => { const item = storyCache.current.get(id); if (!item) throw new ApiError("Story đã hết hạn hoặc không còn khả dụng.", 404); await sendMessage(item.authorId, text, { storyReplyId: id, storyReplyPreviewUrl: item.mediaUrl }); }), [perform, sendMessage]);
-  const createStory = useCallback((file: File) => perform(async () => {
-    const media = await uploadMedia(file, "STORY");
-    const dto = await api.request<StoryDto>("/api/stories", { method: "POST", body: { mediaUrl: media.url, mediaType: media.type.toUpperCase() } });
-    storyCache.current.set(dto.id, dto);
-    const person = profileCache.current.get(dto.authorId);
-    setStories(current => unique([{ id: dto.id, authorId: dto.authorId, name: person?.name || dto.authorId, image: dto.mediaUrl, avatar: assetUrl(person?.avatar), mediaType: dto.mediaType || "IMAGE" }, ...current]));
-  }), [perform, uploadMedia]);
   useEffect(() => {
     let active = true;
     const urls = objectURLs.current;
@@ -414,26 +363,25 @@ function useSocialState(session: Session | null) {
   useEffect(() => { document.documentElement.dataset.theme = theme; document.documentElement.classList.toggle("dark", theme === "dark"); try { localStorage.setItem("vibesocial_theme", theme); } catch {} }, [theme]);
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => writeToast(""), 4200); return () => clearTimeout(timer); }, [toast]);
   const setPreview = useCallback((value: Preview | null) => { if (value) previewFocus.current = document.activeElement as HTMLElement; writePreview(value); }, []);
-  const setStory = useCallback((value: string | null) => { if (value) storyFocus.current = document.activeElement as HTMLElement; writeStory(value); }, []);
   const trackObjectURL = useCallback((url: string, blob: Blob) => { objectURLs.current.set(url, blob); }, []);
   const releaseObjectURL = useCallback((url: string) => { if (objectURLs.current.delete(url)) URL.revokeObjectURL(url); }, []);
   const clearShareFlight = useCallback((id?: number) => setShareFlight(current => id === undefined || current?.id === id ? null : current), []);
   const login = useCallback(async (email: string, password: string) => { await api.login(email, password); }, []);
-  const register = useCallback(async (input: { email: string; password: string; fullName: string }) => { await api.register(input); }, []);
+  const register = useCallback(async (input: { email: string; password: string; fullName: string; phone: string }) => { await api.register(input); }, []);
   const logout = useCallback(async () => { await api.logout(); }, []);
   const feedPosts = useMemo(() => feedIds.map(id => posts.find(post => post.id === id)).filter((post): post is Post => !!post), [feedIds, posts]);
   return {
     session, ready, loading: loading || !!session && people[0].id !== session.accountId, error, refreshData, login, register, logout,
     people, self: people.find(person => person.id === session?.accountId) || emptySelf,
-    posts, feedPosts, hasMoreFeed, loadMoreFeed, topics, categories, conversations, friends, requests, following, joined, pendingGroups, saved,
-    stories, seenStories, storyLikes, notifications, preferences, setPreferences, theme, setTheme,
-    preview, setPreview, previewFocus, story, setStory, storyFocus, composerDraft, setComposerDraft, messageDrafts, setMessageDrafts,
+    posts, feedPosts, hasMoreFeed, loadMoreFeed, conversations, friends, requests, following, saved,
+    notifications, preferences, setPreferences, theme, setTheme,
+    preview, setPreview, previewFocus, composerDraft, setComposerDraft, messageDrafts, setMessageDrafts,
     storageStatus: "Bản nháp/tùy chọn lưu theo tài khoản trên trình duyệt; dữ liệu nghiệp vụ lưu ở backend.", storageError,
     toast, setToast, shareFlight, clearShareFlight, chatConnected,
     createPost, editPost, deletePost, addComment, loadComments, editComment, deleteComment, reactToPost, toggleSave, reportPost,
     loadPost, loadProfile, searchPeople, updateProfile, toggleFollow, acceptFriend, declineFriend, requestFriend, removeFriend,
-    toggleGroup, loadGroup, createTopic, loadTopic, replyTopic, openConversation, sendMessage, sharePost, readNotifications,
-    viewStory, reactStory, replyStory, createStory, uploadMedia, trackObjectURL, releaseObjectURL,
+    openConversation, sendMessage, sharePost, readNotifications,
+    uploadMedia, trackObjectURL, releaseObjectURL,
   };
 }
 const SocialContext = createContext<ReturnType<typeof useSocialState> | null>(null);

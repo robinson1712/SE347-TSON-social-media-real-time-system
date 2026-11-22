@@ -20,7 +20,7 @@ import java.util.UUID;
 
 /**
  * A user's reaction on some target entity. The target may live in
- * post-service, comment-service or reels-service; rather than wiring up a
+ * post-service or comment-service; rather than wiring up a
  * separate Feign client to each of them just to resolve the owner, the
  * caller supplies {@code targetOwnerId} directly in the request body. This
  * is a deliberate simplification for this pass.

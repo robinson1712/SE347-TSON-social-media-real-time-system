@@ -49,8 +49,7 @@ public class ChatStompController {
         if (request.content() != null && request.content().length() > 20_000) {
             throw new BadRequestException("Message text exceeds the 20000 character limit");
         }
-        if (lengthExceeds(request.mediaUrl(), 2048) || lengthExceeds(request.storyReplyId(), 128)
-                || lengthExceeds(request.storyReplyPreviewUrl(), 2048)) {
+        if (lengthExceeds(request.mediaUrl(), 2048)) {
             throw new BadRequestException("Message attachment metadata exceeds the configured limit");
         }
 
@@ -66,8 +65,6 @@ public class ChatStompController {
                 .senderId(senderId)
                 .content(request.content())
                 .mediaUrl(request.mediaUrl())
-                .storyReplyId(request.storyReplyId())
-                .storyReplyPreviewUrl(request.storyReplyPreviewUrl())
                 .sentAt(Instant.now())
                 .build();
         Message saved = messageRepository.save(message);

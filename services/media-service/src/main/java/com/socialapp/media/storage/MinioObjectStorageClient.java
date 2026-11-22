@@ -36,6 +36,19 @@ public class MinioObjectStorageClient implements ObjectStorageClient {
     }
 
     @Override
+    public InputStream getObject(String bucket, String objectKey) throws Exception {
+        return minioClient.getObject(io.minio.GetObjectArgs.builder().bucket(bucket).object(objectKey).build());
+    }
+
+    @Override
+    public void initializePrivateBucket(String bucket) throws Exception {
+        if (!minioClient.bucketExists(BucketExistsArgs.builder().bucket(bucket).build())) {
+            minioClient.makeBucket(MakeBucketArgs.builder().bucket(bucket).build());
+        }
+        minioClient.deleteBucketPolicy(io.minio.DeleteBucketPolicyArgs.builder().bucket(bucket).build());
+    }
+
+    @Override
     public void initializePublicBucket(String bucket) throws Exception {
         if (!minioClient.bucketExists(BucketExistsArgs.builder().bucket(bucket).build())) {
             minioClient.makeBucket(MakeBucketArgs.builder().bucket(bucket).build());

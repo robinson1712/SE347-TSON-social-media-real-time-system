@@ -27,6 +27,7 @@ import {
 import { useSocial } from "./social-provider";
 import type { Post, PostComment, Attachment } from "@/lib/types";
 import { assetUrl } from "@/lib/adapters";
+import { SecureImage, SecureVideo } from "./secure-media";
 const reactions = [
   ["like", "👍", "Like"],
   ["love", "❤️", "Love"],
@@ -51,7 +52,7 @@ function PostVideo({
   }, []);
   return (
     <motion.div layoutId={layoutId} className="post-media post-video">
-      <video
+      <SecureVideo
         ref={videoRef}
         src={media.url}
         controls
@@ -341,7 +342,7 @@ export function PostCard({
               aria-label={`Open ${media.name}`}
               onClick={() => setPreview(withPostSource(media, `post-${post.id}-${i}`))}
             >
-              <img src={media.url} alt={media.name} />
+              <SecureImage src={media.url} alt={media.name} />
             </motion.button>
           ) : null)}
         </div>

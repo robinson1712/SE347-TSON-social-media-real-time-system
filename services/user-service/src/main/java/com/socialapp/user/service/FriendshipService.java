@@ -10,6 +10,7 @@ import com.socialapp.common.exception.UnauthorizedException;
 import com.socialapp.user.dto.FriendshipResponse;
 import com.socialapp.user.dto.FriendshipStatusResponse;
 import com.socialapp.user.dto.RelationshipStatus;
+import com.socialapp.user.dto.RelationshipAccessResponse;
 import com.socialapp.user.dto.UserProfileResponse;
 import com.socialapp.user.entity.Block;
 import com.socialapp.user.entity.Friendship;
@@ -34,12 +35,18 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class FriendshipService {
-
     private final FriendshipRepository friendshipRepository;
     private final BlockRepository blockRepository;
     private final UserProfileRepository userProfileRepository;
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final FollowService followService;
+
+    @Transactional(readOnly = true)
+    public RelationshipAccessResponse relationshipAccess(String authorId, String viewerId) {
+        boolean blocked = blockRepository.existsEitherDirection(authorId, viewerId);
+        return new RelationshipAccessResponse(blocked,
+                !blocked && friendshipRepository.findAcceptedBetween(authorId, viewerId).isPresent());
+    }
 
     @Transactional
     public FriendshipResponse sendFriendRequest(String currentUserId, String targetId) {

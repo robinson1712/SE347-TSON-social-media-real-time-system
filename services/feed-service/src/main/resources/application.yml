@@ -70,8 +70,6 @@ resilience4j:
     instances:
       user-service:
         base-config: default
-      group-service:
-        base-config: default
       fanpage-service:
         base-config: default
       post-service:

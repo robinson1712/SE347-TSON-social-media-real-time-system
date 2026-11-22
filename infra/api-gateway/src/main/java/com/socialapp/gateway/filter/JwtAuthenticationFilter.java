@@ -36,6 +36,8 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             "/api/auth/register",
             "/api/auth/login",
             "/api/auth/refresh",
+            "/api/auth/password-reset/request",
+            "/api/auth/password-reset/confirm",
             "/actuator/**",
             "/eureka/**",
             // Aggregated Swagger UI (see application.yml's springdoc.swagger-ui.urls)
@@ -74,6 +76,16 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             return chain.filter(exchange);
         }
 
+        boolean placeRead = HttpMethod.GET.equals(request.getMethod())
+                && ("/api/places".equals(path) || pathMatcher.match("/api/places/{id}", path));
+        boolean postRead = HttpMethod.GET.equals(request.getMethod())
+                && pathMatcher.match("/api/posts/{id}", path)
+                && !List.of("/api/posts/search", "/api/posts/batch").contains(path);
+        boolean optionalRead = placeRead || postRead;
+        if (optionalRead && !request.getHeaders().containsKey(HttpHeaders.AUTHORIZATION)) {
+            return chain.filter(exchange);
+        }
+
         boolean socketUpgrade = HttpMethod.GET.equals(request.getMethod())
                 && "websocket".equalsIgnoreCase(request.getHeaders().getUpgrade())
                 && ("/ws/websocket".equals(path) || "/ws-notifications/websocket".equals(path));
@@ -81,7 +93,8 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                 ? request.getHeaders().getOrEmpty(WEBSOCKET_PROTOCOL_HEADER).stream()
                         .flatMap(value -> Arrays.stream(value.split(","))).map(String::trim).toList()
                 : List.of();
-        String token = resolveToken(request, protocols);
+        // Optional reads use the Authorization header only, never the WebSocket credential.
+        String token = optionalRead ? bearerToken(request) : resolveToken(request, protocols);
         if (token == null || !jwtTokenProvider.validateAccessToken(token)) {
             return unauthorized(exchange);
         }
@@ -114,11 +127,14 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         return PUBLIC_PATTERNS.stream().anyMatch(pattern -> pathMatcher.match(pattern, path));
     }
 
-    private String resolveToken(ServerHttpRequest request, List<String> protocols) {
+    private String bearerToken(ServerHttpRequest request) {
         String header = request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
-        if (header != null && header.startsWith("Bearer ")) {
-            return header.substring(7);
-        }
+        return header != null && header.startsWith("Bearer ") ? header.substring(7) : null;
+    }
+
+    private String resolveToken(ServerHttpRequest request, List<String> protocols) {
+        String bearer = bearerToken(request);
+        if (bearer != null) return bearer;
         List<String> tokens = protocols.stream()
                 .filter(protocol -> protocol.startsWith(WEBSOCKET_AUTH_PREFIX))
                 .map(protocol -> protocol.substring(WEBSOCKET_AUTH_PREFIX.length())).toList();

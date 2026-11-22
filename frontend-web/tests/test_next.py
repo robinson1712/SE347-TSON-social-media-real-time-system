@@ -77,13 +77,15 @@ async def viewport(browser, width, height):
 
 
 async def click(browser, selector):
-    await poll(browser, f'document.querySelector({json.dumps(selector)}) !== null',
-               f'find click target {selector}')
+    await poll(browser, f'''(() => {{
+        const el = document.querySelector({json.dumps(selector)});
+        return Boolean(el && !el.disabled && el.getAttribute('aria-disabled') !== 'true');
+    }})()''', f'click target is enabled: {selector}')
     box = await browser.evaluate(f'''(async () => {{
         const el = document.querySelector({json.dumps(selector)});
         if (!el.getClientRects().length || getComputedStyle(el).visibility === 'hidden')
             throw new Error('Click target is hidden: ' + {json.dumps(selector)});
-        if (el.disabled) throw new Error('Click target is disabled');
+        if (el.disabled) throw new Error('Click target is disabled: ' + {json.dumps(selector)});
         if (el.classList.contains('skip-link')) el.focus();
         const wrapper=document.querySelector('[data-testid="screen-content"]');
         if(wrapper) {{

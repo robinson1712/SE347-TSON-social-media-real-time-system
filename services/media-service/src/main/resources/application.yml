@@ -50,3 +50,6 @@ minio:
   initialize-bucket: ${MINIO_INITIALIZE_BUCKET:true}
 object-storage:
   provider: minio
+
+media:
+  private-bucket: ${CLOUD_STORAGE_PRIVATE_BUCKET:}
