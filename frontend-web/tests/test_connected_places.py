@@ -18,7 +18,7 @@ MAPS_DOUBLE = r"""
   });
   const timeout = window.setTimeout;
   window.setTimeout = (callback, delay, ...args) => timeout(
-    callback, delay === 12000 && sessionStorage.getItem('pb13-maps-mode') === 'slow' ? 100 : delay, ...args,
+    callback, delay === 12000 && sessionStorage.getItem('pb13-maps-mode') === 'slow' && !window.pb13Retrying ? 100 : delay, ...args,
   );
   const append = HTMLHeadElement.prototype.appendChild;
   const point = (lat, lng) => ({lat: () => lat, lng: () => lng});
@@ -66,10 +66,12 @@ MAPS_DOUBLE = r"""
       }
       window.google = { maps: { Map: MapDouble, marker: { AdvancedMarkerElement: MarkerDouble } } };
       window[callback]();
-      window.pb13MapsReady = true;
     };
-    if (sessionStorage.getItem('pb13-maps-mode') === 'slow') window.pb13FinishMaps = finish;
-    else queueMicrotask(finish);
+    const mode = sessionStorage.getItem('pb13-maps-mode');
+    if (mode === 'slow') window.pb13FinishMaps = finish;
+    else if (mode === 'network-error' && window.pb13MapsLoads === 1) {
+      queueMicrotask(() => node.dispatchEvent(new Event('error')));
+    } else queueMicrotask(finish);
     return node;
   };
 })();
@@ -165,10 +167,26 @@ async def run(browser):
         await click(browser, 'a[href="/place-proposals/new"]')
         await poll(browser, "location.pathname === '/place-proposals/new' && document.querySelector('#proposal-map-fallback')",
                    "reopen the form while the first script is still pending", 20)
+        await browser.evaluate("window.pb13Retrying = true")
+        await click(browser, "#proposal-map-retry")
+        await poll(browser, "!document.querySelector('#proposal-map-fallback')", "retry starts another map attempt")
         await browser.evaluate("window.pb13FinishMaps()")
-        await poll(browser, "window.pb13MapsReady && window.pb13MapsLoads === 1 && !document.querySelector('#pb13-test-map')",
-                   "SDK loads once and the form retains the address fallback")
-        print("PASS a slow SDK is shared across form visits in the same document", flush=True)
+        await poll(browser, "window.pb13MapsLoads === 1 && document.querySelector('#pb13-test-map')",
+                   "retry reuses the in-flight SDK and restores the map")
+        print("PASS retry waits for the same slow SDK across form visits", flush=True)
+
+        await browser.evaluate("sessionStorage.setItem('pb13-maps-mode', 'network-error')")
+        await navigate(browser, "/place-proposals/new", "#proposal-map-retry")
+        await fill(browser, "Café thử lại bản đồ", image, address="123 Nguyễn Huệ")
+        await click(browser, "#proposal-map-retry")
+        await poll(browser, "window.pb13MapsLoads === 2 && document.querySelector('#pb13-test-map')",
+                   "retry loads a new SDK after a definitive network failure")
+        assert await browser.evaluate(
+            "document.querySelector('#proposal-name').value === 'Café thử lại bản đồ'"
+            " && document.querySelector('#proposal-address').value === '123 Nguyễn Huệ'"
+            " && document.querySelector('#proposal-images').files.length === 1"
+        ), "retry preserves the proposal form"
+        print("PASS retry recovers from a network error without clearing the form", flush=True)
 
         await browser.evaluate("sessionStorage.setItem('pb13-maps-mode', 'invalid')")
         await navigate(browser, "/places/place-test", "#place-name")

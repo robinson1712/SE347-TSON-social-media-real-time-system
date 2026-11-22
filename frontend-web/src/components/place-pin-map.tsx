@@ -9,13 +9,20 @@ import { Button } from "./ui/button";
 const defaultCenter = { lat: 10.7769, lng: 106.7009 };
 const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY?.trim();
 const mapId = process.env.NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID?.trim();
-type Phase = "loading" | "ready" | "unavailable";
-
-export function PlacePinMap({ pin, onChange, disabled }: {
+type FailurePhase = "retryable" | "unavailable";
+type Phase = "loading" | "ready" | FailurePhase;
+type PinMapProps = {
   pin: PlacePin | null;
   onChange: (pin: PlacePin | null) => void;
   disabled: boolean;
-}) {
+};
+
+export function PlacePinMap(props: PinMapProps) {
+  const [attempt, setAttempt] = useState(0);
+  return <MapAttempt key={attempt} {...props} onRetry={() => setAttempt(current => current + 1)} />;
+}
+
+function MapAttempt({ pin, onChange, disabled, onRetry }: PinMapProps & { onRetry: () => void }) {
   const [phase, setPhase] = useState<Phase>(apiKey && mapId ? "loading" : "unavailable");
   const canvas = useRef<HTMLDivElement>(null);
   const map = useRef<GoogleMap | null>(null);
@@ -25,20 +32,21 @@ export function PlacePinMap({ pin, onChange, disabled }: {
   useEffect(() => {
     const element = canvas.current;
     if (!element || !apiKey || !mapId) return;
-    let active = true;
+    let disposed = false;
+    let failed = false;
     let teardown: (() => void) | undefined;
-    function fail() {
-      if (!active) return;
-      active = false;
+    function fail(reason: FailurePhase) {
+      if (disposed || (failed && reason === "retryable")) return;
+      failed = true;
       window.clearTimeout(timer);
       teardown?.();
       teardown = undefined;
-      setPhase("unavailable");
+      setPhase(reason);
     }
-    const timer = window.setTimeout(fail, 12_000);
-    const unsubscribe = onMapsAuthFailure(fail);
+    const timer = window.setTimeout(() => fail("retryable"), 12_000);
+    const unsubscribe = onMapsAuthFailure(() => fail("unavailable"));
     void loadGoogleMaps(apiKey).then(maps => {
-      if (!active) return;
+      if (disposed || failed) return;
       const instance = new maps.Map(element, {
         center: defaultCenter, zoom: 13, mapId,
         streetViewControl: false, mapTypeControl: false, fullscreenControl: false, clickableIcons: false,
@@ -47,15 +55,15 @@ export function PlacePinMap({ pin, onChange, disabled }: {
       map.current = instance;
       marker.current = pointMarker;
       const choose = (point: MapPoint | null) => {
-        if (!active || locked.current || !point) return;
+        if (disposed || failed || locked.current || !point) return;
         const selected = { latitude: point.lat, longitude: point.lng };
         if (isValidPin(selected)) onChange(selected);
       };
       const clickListener = instance.addListener("click", event => choose(toMapPoint(event.latLng)));
       const readyListener = instance.addListener("tilesloaded", () => {
-        if (!active) return;
+        if (disposed || failed) return;
         if (instance.getMapCapabilities().isAdvancedMarkersAvailable === false) {
-          fail();
+          fail("unavailable");
           return;
         }
         window.clearTimeout(timer);
@@ -71,9 +79,9 @@ export function PlacePinMap({ pin, onChange, disabled }: {
         map.current = null;
         marker.current = null;
       };
-    }).catch(fail);
+    }).catch(() => fail("retryable"));
     return () => {
-      active = false;
+      disposed = true;
       window.clearTimeout(timer);
       unsubscribe();
       teardown?.();
@@ -95,18 +103,25 @@ export function PlacePinMap({ pin, onChange, disabled }: {
     if (isValidPin(selected)) onChange(selected);
   }
 
+  const showFallback = phase === "retryable" || phase === "unavailable";
   return (
     <section aria-labelledby="proposal-map-title" className="grid gap-3">
       <h2 id="proposal-map-title" className="text-lg font-semibold">Vị trí trên bản đồ</h2>
-      {phase === "unavailable" && (
-        <p role="status" id="proposal-map-fallback" className="rounded-md border border-border bg-muted/40 p-3">
-          Không tải được Google Maps. Bạn vẫn có thể gửi địa chỉ để quản trị viên bổ sung ghim trước khi duyệt.
-        </p>
+      {showFallback && (
+        <div className="grid gap-2 rounded-md border border-border bg-muted/40 p-3">
+          <p role="status" id="proposal-map-fallback">
+            Không tải được Google Maps. Bạn vẫn có thể gửi địa chỉ để quản trị viên bổ sung ghim trước khi duyệt.
+          </p>
+          {phase === "retryable" && (
+            <Button id="proposal-map-retry" type="button" variant="outline" className="w-fit"
+              disabled={disabled} onClick={onRetry}>Thử tải lại bản đồ</Button>
+          )}
+        </div>
       )}
       {phase === "loading" && <p role="status" className="text-muted-foreground">Đang tải bản đồ…</p>}
       {phase === "ready" && <p className="text-muted-foreground">Nhấp vào bản đồ để đặt ghim. Kéo ghim để chỉnh vị trí.</p>}
       <div ref={canvas} role="region" aria-label="Bản đồ chọn vị trí" aria-busy={phase === "loading"}
-        hidden={phase === "unavailable"}
+        hidden={showFallback}
         className={`h-72 overflow-hidden rounded-md border border-border bg-muted md:h-80 ${disabled ? "pointer-events-none" : ""}`} />
       <div className="flex flex-wrap items-center gap-2">
         {phase === "ready" && <Button type="button" variant="outline" disabled={disabled} onClick={chooseCenter}>Đặt ghim tại tâm bản đồ</Button>}

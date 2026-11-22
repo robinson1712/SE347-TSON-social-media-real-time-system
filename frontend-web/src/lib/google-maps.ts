@@ -44,6 +44,7 @@ const authListeners = new Set<() => void>();
 
 export function onMapsAuthFailure(listener: () => void) {
   authListeners.add(listener);
+  if (authFailed) listener();
   return () => { authListeners.delete(listener); };
 }
 
