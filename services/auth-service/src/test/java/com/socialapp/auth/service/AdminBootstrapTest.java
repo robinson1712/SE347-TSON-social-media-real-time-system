@@ -28,7 +28,7 @@ import static org.mockito.Mockito.*;
 
 class AdminBootstrapTest {
     private static final String SECRET = "test-bootstrap-secret-with-at-least-32-bytes";
-    private final RegisterRequest request = new RegisterRequest("admin@example.test", "password", "Admin", null, null, null);
+    private final RegisterRequest request = new RegisterRequest("admin@example.test", "password", "Admin", "0901234567", null, null);
     private AccountRepository accounts;
     private KafkaTemplate<String, Object> kafka;
     private AuthService service;
@@ -50,7 +50,7 @@ class AdminBootstrapTest {
     }
 
     private void allowSave() {
-        when(accounts.save(any(Account.class))).thenAnswer(invocation -> {
+        when(accounts.saveAndFlush(any(Account.class))).thenAnswer(invocation -> {
             Account account = invocation.getArgument(0);
             account.setId("bootstrap-account");
             return account;
@@ -62,7 +62,7 @@ class AdminBootstrapTest {
         allowSave();
         assertThat(service.bootstrapAdmin(request, SECRET).accountId()).isEqualTo("bootstrap-account");
         ArgumentCaptor<Account> account = ArgumentCaptor.forClass(Account.class);
-        verify(accounts).save(account.capture());
+        verify(accounts).saveAndFlush(account.capture());
         assertThat(account.getValue().getRoles()).containsExactly("USER", "ADMIN");
         verify(kafka).send(eq(KafkaTopics.USER_REGISTERED), any(UserRegisteredEvent.class));
     }
@@ -79,7 +79,7 @@ class AdminBootstrapTest {
     void existingAdminPreventsReplay() {
         when(accounts.countByRole("ADMIN")).thenReturn(1L);
         assertThatThrownBy(() -> service.bootstrapAdmin(request, SECRET)).isInstanceOf(ConflictException.class);
-        verify(accounts, never()).save(any());
+        verify(accounts, never()).saveAndFlush(any());
         verifyNoInteractions(kafka);
     }
 
@@ -87,7 +87,7 @@ class AdminBootstrapTest {
     void existingEmailCannotBePromotedByBootstrap() {
         when(accounts.existsByEmail(request.email())).thenReturn(true);
         assertThatThrownBy(() -> service.bootstrapAdmin(request, SECRET)).isInstanceOf(ConflictException.class);
-        verify(accounts, never()).save(any());
+        verify(accounts, never()).saveAndFlush(any());
         verifyNoInteractions(kafka);
     }
 

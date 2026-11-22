@@ -9,9 +9,7 @@ import {
 } from "lucide-react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import {
-  Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger,
-} from "./ui/dialog";
+import { PasswordResetDialog } from "./password-reset-dialog";
 import { initialPeople } from "@/lib/data";
 import { useSocial } from "./social-provider";
 
@@ -31,7 +29,7 @@ export function LoginScreen() {
   const [error, setError] = useState("");
   const [registering, setRegistering] = useState(false);
   const [fullName, setFullName] = useState("");
-  const [helpOpen, setHelpOpen] = useState(false);
+  const [phone, setPhone] = useState("");
   const [isPending, setPending] = useState(false);
   const submitting = useRef(false);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -48,7 +46,7 @@ export function LoginScreen() {
     setPending(true);
     setError("");
     try {
-      if (registering) await register({ email: email.trim(), password, fullName: fullName.trim() });
+      if (registering) await register({ email: email.trim(), password, fullName: fullName.trim(), phone: phone.trim() });
       else await login(email.trim(), password);
       setPassword("");
       router.replace("/");
@@ -145,7 +143,7 @@ export function LoginScreen() {
       </section>
 
       <section className="login-form-side" aria-labelledby="login-title">
-        <div className="login-guest-link">Chỉ ghé thăm? <Link href="/explore">Khám phá trước <ArrowUpRight aria-hidden="true" /></Link></div>
+        <div className="login-guest-link">Chỉ ghé thăm? <Link href="/">Khám phá trước <ArrowUpRight aria-hidden="true" /></Link></div>
 
         <div className="login-form-content">
           <div className="login-greeting" aria-hidden="true"><Sparkles /></div>
@@ -162,6 +160,7 @@ export function LoginScreen() {
 
           <form onSubmit={submit} className="login-form" aria-busy={isPending}>
             {registering && <div className="login-field"><label htmlFor="login-full-name">Họ và tên</label><div className="login-input-wrap"><Input id="login-full-name" name="fullName" autoComplete="name" required maxLength={100} value={fullName} disabled={isPending} onChange={(event) => setFullName(event.target.value)} /></div></div>}
+            {registering && <div className="login-field"><label htmlFor="login-phone">Số điện thoại</label><div className="login-input-wrap"><Input id="login-phone" name="phone" type="tel" autoComplete="tel" inputMode="tel" placeholder="0901234567" required pattern="\+?[0-9 .-]{8,20}" maxLength={20} value={phone} disabled={isPending} onChange={(event) => { setPhone(event.target.value); setError(""); }} /></div></div>}
             <div className="login-field">
               <label htmlFor="login-email">Email của bạn</label>
               <div className="login-input-wrap">
@@ -175,14 +174,7 @@ export function LoginScreen() {
             <div className="login-field">
               <div className="login-password-label">
                 <label htmlFor="login-password">Mật khẩu</label>
-                <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
-                  <DialogTrigger asChild><Button type="button" variant="link" className="login-help">Quên mất rồi?</Button></DialogTrigger>
-                  <DialogContent className="login-help-dialog" lang="vi">
-                    <DialogTitle>Không sao, ai cũng có lúc quên.</DialogTitle>
-                    <DialogDescription>Hệ thống hiện chưa có API khôi phục mật khẩu. Liên hệ quản trị viên để được hỗ trợ tài khoản.</DialogDescription>
-                    <Button type="button" onClick={() => setHelpOpen(false)}>Đóng</Button>
-                  </DialogContent>
-                </Dialog>
+                <PasswordResetDialog initialEmail={email} />
               </div>
               <div className="login-input-wrap"
                 onFocus={() => setPasswordFocused(true)}

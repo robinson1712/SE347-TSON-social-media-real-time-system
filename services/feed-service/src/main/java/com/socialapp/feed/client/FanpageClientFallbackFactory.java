@@ -9,8 +9,7 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 
 /**
- * Same reasoning as GroupClientFallbackFactory: a page post that can't fan out
- * right now is still readable directly from fanpage-service.
+ * A page post that can't fan out right now is still readable directly from fanpage-service.
  */
 @Slf4j
 @Component

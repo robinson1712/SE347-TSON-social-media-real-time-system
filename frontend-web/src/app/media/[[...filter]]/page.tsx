@@ -7,5 +7,6 @@ export default async function Page({
   params: Promise<{ filter?: string[] }>;
 }) {
   const { filter } = await params;
-  redirect(decodeRoute(filter?.join("/") || "") === "stories" ? "/stories" : "/notifications");
+  // Stories were removed from the SE214 P0 scope; the old media/stories link lands on the feed.
+  redirect(decodeRoute(filter?.join("/") || "") === "stories" ? "/" : "/notifications");
 }

@@ -22,6 +22,11 @@ public class InternalPostAccessController {
 
     private final PostService postService;
 
+    @GetMapping("/media-access")
+    public boolean mediaAccess(@RequestParam String mediaUrl,@RequestParam String ownerId,@RequestParam String viewerId) {
+        return postService.canReadMedia(mediaUrl,ownerId,viewerId);
+    }
+
     @GetMapping("/{id}/comment-access")
     public ContentAccessResponse commentAccess(@PathVariable String id, @RequestParam String viewerId) {
         return postService.commentAccess(id, viewerId);
@@ -33,6 +38,6 @@ public class InternalPostAccessController {
                 .map(String::trim)
                 .filter(id -> !id.isEmpty())
                 .toList();
-        return ApiResponse.success(postService.getPublishedPostsByIds(idList, viewerId));
+        return ApiResponse.success(postService.getVisiblePostsByIds(idList, viewerId));
     }
 }

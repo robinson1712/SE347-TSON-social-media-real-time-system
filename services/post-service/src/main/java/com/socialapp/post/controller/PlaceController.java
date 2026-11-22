@@ -1,0 +1,125 @@
+package com.socialapp.post.controller;
+
+import com.socialapp.common.dto.ApiResponse;
+import com.socialapp.common.dto.PageResponse;
+import com.socialapp.common.exception.BadRequestException;
+import com.socialapp.post.dto.PlaceResponse;
+import com.socialapp.post.dto.PlaceRatingResponse;
+import com.socialapp.common.security.CurrentUserContext;
+import com.socialapp.post.entity.Post;
+import com.socialapp.post.service.PostService;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import com.socialapp.post.dto.PlacePatchRequest;
+import com.socialapp.post.service.PlaceQueryService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import lombok.RequiredArgsConstructor;
+import org.springframework.util.MultiValueMap;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Set;
+
+@RestController
+@RequestMapping("/api/places")
+@RequiredArgsConstructor
+public class PlaceController {
+    private final PlaceQueryService places;
+    private final PostService posts;
+    private final ObjectMapper objectMapper;
+
+    @GetMapping
+    public ApiResponse<PageResponse<PlaceResponse>> listPlaces(@RequestParam MultiValueMap<String, String> params) {
+        Set<String> supported = Set.of("q", "categoryId", "page", "size", "minRating", "attributeIds", "amenityIds");
+        if (!supported.containsAll(params.keySet())) throw new BadRequestException("Unsupported Place filter");
+        // ponytail: fail explicitly until the dependent filter data sources are integrated.
+        for (String filter : new String[]{"minRating", "attributeIds", "amenityIds"}) {
+            if (params.containsKey(filter)) throw new BadRequestException("Place filter not yet supported: " + filter);
+        }
+        for (String single : new String[]{"q", "categoryId", "page", "size"}) {
+            if (params.getOrDefault(single, java.util.List.of()).size() > 1) {
+                throw new BadRequestException("Duplicate Place parameter: " + single);
+            }
+        }
+        return ApiResponse.success(places.search(params.getFirst("q"), params.getFirst("categoryId"),
+                integerParam(params, "page", 0), integerParam(params, "size", 20)));
+    }
+
+    private static int integerParam(MultiValueMap<String, String> params, String name, int fallback) {
+        if (!params.containsKey(name)) return fallback;
+        try {
+            return Integer.parseInt(params.getFirst(name));
+        } catch (NumberFormatException ex) {
+            throw new BadRequestException("Invalid " + name);
+        }
+    }
+
+    @GetMapping("/{id}")
+    public ApiResponse<PlaceResponse> getPlace(@PathVariable String id) {
+        return ApiResponse.success(places.getPlace(id));
+    }
+
+    @GetMapping("/{id}/posts")
+    public ApiResponse<PageResponse<Post>> getPlacePosts(@PathVariable String id,
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String postType) {
+        if (page < 0 || size < 1 || size > 100) throw new BadRequestException("Invalid Place pagination");
+        if (postType != null && !Set.of("REVIEW", "SHARE").contains(postType)) {
+            throw new BadRequestException("Invalid Place post type");
+        }
+        places.getPlace(id);
+        var paging = PageRequest.of(page, size, Sort.by(Sort.Order.desc("publishedAt"), Sort.Order.desc("id")));
+        return ApiResponse.success(PageResponse.from(posts.getPublishedPostsAtPlace(
+                id, CurrentUserContext.getUserId(), postType, paging)));
+    }
+
+    @GetMapping("/{id}/rating")
+    public ApiResponse<PlaceRatingResponse> getPlaceRating(@PathVariable String id) {
+        return ApiResponse.success(places.rating(id));
+    }
+
+    @PatchMapping("/{id}")
+    public ApiResponse<PlaceResponse> updatePlace(@PathVariable String id, @RequestBody JsonNode body) {
+        if (body == null || !body.isObject() || body.isEmpty()) throw new BadRequestException("Invalid Place patch");
+        Set<String> allowed = Set.of("name", "primaryCategoryId", "secondaryCategoryIds", "businessStatus", "location");
+        body.fieldNames().forEachRemaining(key -> {
+            if (!allowed.contains(key)) throw new BadRequestException("Unsupported Place field: " + key);
+            if (body.get(key).isNull()) throw new BadRequestException("Place fields cannot be null");
+        });
+        for (String field : Set.of("name", "primaryCategoryId", "businessStatus")) {
+            if (body.has(field) && !body.get(field).isTextual()) {
+                throw new BadRequestException("Invalid Place field: " + field);
+            }
+        }
+        if (body.has("secondaryCategoryIds")) {
+            JsonNode categories = body.get("secondaryCategoryIds");
+            if (!categories.isArray()) throw new BadRequestException("Invalid secondary categories");
+            for (JsonNode category : categories) {
+                if (!category.isTextual()) throw new BadRequestException("Invalid secondary category ID");
+            }
+        }
+        if (body.has("location")) {
+            JsonNode location = body.get("location");
+            if (!location.isObject() || location.size() != 3 || !location.has("address")
+                    || !location.has("latitude") || !location.has("longitude")
+                    || !location.get("address").isTextual() || !location.get("latitude").isNumber()
+                    || !location.get("longitude").isNumber()) {
+                throw new BadRequestException("Location requires address, latitude and longitude");
+            }
+        }
+        final PlacePatchRequest patch;
+        try {
+            patch = objectMapper.treeToValue(body, PlacePatchRequest.class);
+        } catch (JsonProcessingException ex) {
+            throw new BadRequestException("Invalid Place patch");
+        }
+        return ApiResponse.success(places.updatePlace(id, patch));
+    }
+}

@@ -95,13 +95,13 @@ test('an old echo cannot acknowledge a pending same-content send; a fresh ID can
   assert.equal(confirmed, true);
 });
 
-test('story metadata must match before an echo confirms the pending send', async () => {
+test('attachment metadata must match before an echo confirms the pending send', async () => {
   const h = harness(), state = h.render(); await state.__test.loadConversations();
   state.__test.chatSocket.current = { connect: async () => {}, send: () => {} };
   let confirmed = false;
-  const sending = state.sendMessage('friend', 'same text', { storyReplyId: 'story', storyReplyPreviewUrl: '/story.jpg' }).then(() => { confirmed = true; }); await tick();
+  const sending = state.sendMessage('friend', 'same text', { mediaUrl: '/file.pdf' }).then(() => { confirmed = true; }); await tick();
   await state.__test.receiveMessage(message('unrelated')); await tick(); assert.equal(confirmed, false);
-  await state.__test.receiveMessage(message('reply', { storyReplyId: 'story', storyReplyPreviewUrl: '/story.jpg' })); await sending;
+  await state.__test.receiveMessage(message('reply', { mediaUrl: '/file.pdf' })); await sending;
 });
 
 test('comment notification IDs never become post routes', async () => {

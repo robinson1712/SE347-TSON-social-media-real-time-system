@@ -38,8 +38,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * Unit tests for ChatService — conversation creation/dedup, membership-gated
- * message history and read receipts, and the private-conversation-on-match
- * helper used by MatchEventListener. Repositories and the Redis presence
+ * message history and read receipts. Repositories and the Redis presence
  * template are mocked, so these exercise only ChatService's own decisions.
  */
 @ExtendWith(MockitoExtension.class)
@@ -231,28 +230,6 @@ class ChatServiceTest {
         var result = chatService.onlineStatuses(List.of("alice", "bob"));
 
         assertThat(result).containsEntry("alice", true).containsEntry("bob", false);
-    }
-
-    @Test
-    void ensurePrivateConversation_noExistingConversation_createsOne() {
-        when(conversationRepository.findPrivateConversation("alice", "bob")).thenReturn(Optional.empty());
-
-        chatService.ensurePrivateConversation("alice", "bob");
-
-        ArgumentCaptor<Conversation> captor = ArgumentCaptor.forClass(Conversation.class);
-        verify(conversationRepository).save(captor.capture());
-        assertThat(captor.getValue().getType()).isEqualTo(ConversationType.PRIVATE);
-        assertThat(captor.getValue().getParticipantIds()).containsExactlyInAnyOrder("alice", "bob");
-    }
-
-    @Test
-    void ensurePrivateConversation_existingConversation_doesNotCreateDuplicate() {
-        when(conversationRepository.findPrivateConversation("alice", "bob"))
-                .thenReturn(Optional.of(conversation("conv-1", ConversationType.PRIVATE, List.of("alice", "bob"))));
-
-        chatService.ensurePrivateConversation("alice", "bob");
-
-        verify(conversationRepository, never()).save(any());
     }
 
     @Test

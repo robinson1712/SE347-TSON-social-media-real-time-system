@@ -38,6 +38,19 @@ public class MediaController {
         return ResponseEntity.ok(ApiResponse.success("File deleted", null));
     }
 
+    @GetMapping("/{id}/content/{filename}")
+    public ResponseEntity<org.springframework.core.io.InputStreamResource> content(@PathVariable String id) {
+        var content = mediaService.content(id,CurrentUserContext.getUserId());
+        return ResponseEntity.ok()
+            .header("Cache-Control","private, no-store, max-age=0")
+            .header("Vary","Authorization")
+            .header("X-Content-Type-Options","nosniff")
+            .header("Content-Disposition","inline")
+            .contentLength(content.size())
+            .contentType(org.springframework.http.MediaType.parseMediaType(content.contentType()))
+            .body(new org.springframework.core.io.InputStreamResource(content.stream()));
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<ApiResponse<MediaFileResponse>> get(@PathVariable String id) {
         return ResponseEntity.ok(ApiResponse.success(mediaService.get(id)));

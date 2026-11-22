@@ -93,10 +93,10 @@ async def navigate(browser, route, selector):
     )
 
 
-async def fill(browser, name, image, address=""):
+async def fill(browser, name, image, address="", category="cafe"):
     await poll(browser, "document.querySelector('#proposal-name')", "proposal form", 20)
     await input_text(browser, "#proposal-name", name)
-    await browser.evaluate("document.querySelector('#proposal-category').value = 'cafe'")
+    await browser.evaluate(f"document.querySelector('#proposal-category').value = {json.dumps(category)}")
     if address:
         await input_text(browser, "#proposal-address", address)
     doc = await browser.send("DOM.getDocument")
@@ -133,10 +133,8 @@ async def run(browser):
     await input_text(browser, "#login-password", "Passw0rd!test")
     await click(browser, ".login-submit")
     await poll(browser, "location.pathname === '/' && document.querySelector('.profile-name')", "authenticated shell", 30)
-    await navigate(browser, "/explore", 'a[href="/place-proposals/new"]')
-    await poll(browser, "!document.querySelector('#mainContent > [role=\"status\"]')", "explore data settled before clicking proposal link", 20)
-    await click(browser, 'a[href="/place-proposals/new"]')
-    await poll(browser, "location.pathname === '/place-proposals/new' && document.querySelector('#proposal-name')", "proposal form opened from Explore", 20)
+    await click(browser, '#navMenu a[href="/place-proposals/new"]')
+    await poll(browser, "location.pathname === '/place-proposals/new' && document.querySelector('#proposal-name')", "proposal form opened from main navigation", 20)
 
     with tempfile.TemporaryDirectory(prefix="pb13-photo-") as folder:
         image = Path(folder) / "place.png"
@@ -161,10 +159,9 @@ async def run(browser):
 
         await browser.evaluate("sessionStorage.setItem('pb13-maps-mode', 'slow')")
         await navigate(browser, "/place-proposals/new", "#proposal-map-fallback")
-        await click(browser, '#navMenu a[href="/explore"]')
-        await poll(browser, "location.pathname === '/explore' && document.querySelector('a[href=\"/place-proposals/new\"]')",
-                   "return to Explore in the same document", 20)
-        await click(browser, 'a[href="/place-proposals/new"]')
+        await click(browser, '#navMenu a[href="/"]')
+        await poll(browser, "location.pathname === '/'", "return to the feed in the same document", 20)
+        await click(browser, '#navMenu a[href="/place-proposals/new"]')
         await poll(browser, "location.pathname === '/place-proposals/new' && document.querySelector('#proposal-map-fallback')",
                    "reopen the form while the first script is still pending", 20)
         await browser.evaluate("window.pb13Retrying = true")
@@ -196,11 +193,12 @@ async def run(browser):
         assert await browser.evaluate(
             "!Array.from(document.querySelectorAll('button')).some(button => button.textContent.includes('Thử tải lại bản đồ'))"
         ), "an invalid key has no misleading retry action"
-        await fill(browser, "Café chỉ có địa chỉ", image, address="123 Nguyễn Huệ")
+        await fill(browser, "Quán chỉ có địa chỉ", image, address="123 Nguyễn Huệ", category="restaurant-food")
         await click(browser, '#place-proposal-form button[type=submit]')
         await poll(browser, "document.querySelector('#proposal-saved')", "address-only proposal is accepted", 20)
         body = control("/__test/state")["proposals"][-1]["body"]
-        assert body["address"] == "123 Nguyễn Huệ" and "latitude" not in body and "longitude" not in body
+        assert body["address"] == "123 Nguyễn Huệ" and body["primaryCategoryId"] == "restaurant-food"
+        assert "latitude" not in body and "longitude" not in body
         print("PASS Maps authentication failure preserves Place content and address-only submission", flush=True)
 
         await navigate(browser, "/place-proposals/new", "#proposal-name")

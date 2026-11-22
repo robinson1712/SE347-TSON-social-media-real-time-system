@@ -36,6 +36,8 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             "/api/auth/register",
             "/api/auth/login",
             "/api/auth/refresh",
+            "/api/auth/password-reset/request",
+            "/api/auth/password-reset/confirm",
             "/actuator/**",
             "/eureka/**",
             // Aggregated Swagger UI (see application.yml's springdoc.swagger-ui.urls)
@@ -74,10 +76,15 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             return chain.filter(exchange);
         }
 
-        // Place detail can be read by guests; a supplied credential still goes through
-        // JWT validation so downstream review visibility keeps its viewer context.
-        if (HttpMethod.GET.equals(request.getMethod()) && !request.getHeaders().containsKey(HttpHeaders.AUTHORIZATION)
-                && isGuestPlaceRead(path)) {
+        boolean placeRead = HttpMethod.GET.equals(request.getMethod())
+                && ("/api/places".equals(path) || pathMatcher.match("/api/places/{id}", path)
+                    || pathMatcher.match("/api/places/{id}/posts", path)
+                    || pathMatcher.match("/api/places/{id}/rating", path));
+        boolean postRead = HttpMethod.GET.equals(request.getMethod())
+                && pathMatcher.match("/api/posts/{id}", path)
+                && !List.of("/api/posts/search", "/api/posts/batch").contains(path);
+        boolean optionalRead = placeRead || postRead;
+        if (optionalRead && !request.getHeaders().containsKey(HttpHeaders.AUTHORIZATION)) {
             return chain.filter(exchange);
         }
 
@@ -88,7 +95,8 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                 ? request.getHeaders().getOrEmpty(WEBSOCKET_PROTOCOL_HEADER).stream()
                         .flatMap(value -> Arrays.stream(value.split(","))).map(String::trim).toList()
                 : List.of();
-        String token = resolveToken(request, protocols);
+        // Optional reads use the Authorization header only, never the WebSocket credential.
+        String token = optionalRead ? bearerToken(request) : resolveToken(request, protocols);
         if (token == null || !jwtTokenProvider.validateAccessToken(token)) {
             return unauthorized(exchange);
         }
@@ -121,17 +129,14 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         return PUBLIC_PATTERNS.stream().anyMatch(pattern -> pathMatcher.match(pattern, path));
     }
 
-    private boolean isGuestPlaceRead(String path) {
-        return pathMatcher.match("/api/places/*", path)
-                || pathMatcher.match("/api/places/*/posts", path)
-                || pathMatcher.match("/api/places/*/rating", path);
+    private String bearerToken(ServerHttpRequest request) {
+        String header = request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
+        return header != null && header.startsWith("Bearer ") ? header.substring(7) : null;
     }
 
     private String resolveToken(ServerHttpRequest request, List<String> protocols) {
-        String header = request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
-        if (header != null && header.startsWith("Bearer ")) {
-            return header.substring(7);
-        }
+        String bearer = bearerToken(request);
+        if (bearer != null) return bearer;
         List<String> tokens = protocols.stream()
                 .filter(protocol -> protocol.startsWith(WEBSOCKET_AUTH_PREFIX))
                 .map(protocol -> protocol.substring(WEBSOCKET_AUTH_PREFIX.length())).toList();

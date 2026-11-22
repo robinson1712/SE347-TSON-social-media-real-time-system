@@ -1,0 +1,109 @@
+package com.socialapp.post.repository;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+@Repository
+public class PlaceLinkedPostRepository {
+    private final JdbcTemplate jdbc;
+    private final String schema;
+
+    public PlaceLinkedPostRepository(JdbcTemplate jdbc, @Value("${spring.flyway.default-schema}") String schema) {
+        this.jdbc = jdbc;
+        this.schema = "\"" + schema.replace("\"", "\"\"") + "\".";
+    }
+
+    public void lock(String key) {
+        jdbc.query("select pg_advisory_xact_lock(hashtextextended(?, 0))", rs -> {}, key);
+    }
+
+    public Optional<Map<String, Object>> place(String id) {
+        return jdbc.queryForList("select * from " + schema + "places where id = ? for update", id).stream().findFirst();
+    }
+
+    public boolean interactive(String place) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from " + schema
+                + "places where id=? and record_status='ACTIVE' and business_status in ('ACTIVE','TEMPORARILY_CLOSED'))", Boolean.class, place));
+    }
+
+    public Optional<Map<String, Object>> proposal(String id) {
+        return jdbc.queryForList("select * from " + schema + "place_proposals where id = ? for update", id).stream().findFirst();
+    }
+
+    public Optional<Map<String, Object>> replay(String actor, String key) {
+        return jdbc.queryForList("select request_hash, response_body::text as body from " + schema
+                + "post_idempotency where actor_id = ? and operation = 'CREATE_POST' and request_key = ?", actor, key)
+                .stream().findFirst();
+    }
+
+    public void remember(String actor, String key, String hash, String json) {
+        jdbc.update("insert into " + schema + "post_idempotency(actor_id,operation,request_key,request_hash,response_status,response_body) "
+                + "values (?, 'CREATE_POST', ?, ?, 201, ?::jsonb)", actor, key, hash, json);
+    }
+
+    public Optional<Instant> lastReview(String actor, String place) {
+        return jdbc.query("select max(created_at) from " + schema
+                        + "review_creation_ledger where author_id = ? and place_id = ?",
+                (rs, row) -> rs.getTimestamp(1) == null ? null : rs.getTimestamp(1).toInstant(), actor, place)
+                .stream().filter(java.util.Objects::nonNull).findFirst();
+    }
+
+    public boolean attributeAllowed(String category, String attribute) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from " + schema
+                + "category_attributes where category_id = ? and attribute_id = ?)", Boolean.class, category, attribute));
+    }
+
+    public void insert(String id, String actor, JsonNode body, List<String> mediaUrls, Instant now) {
+        String place = body.has("placeId") ? body.get("placeId").textValue() : null;
+        String proposal = body.has("placeProposalId") ? body.get("placeProposalId").textValue() : null;
+        boolean review = "REVIEW".equals(body.path("postType").textValue());
+        jdbc.update("insert into " + schema + "posts(id,author_id,content,privacy,post_type,place_id,place_proposal_id,"
+                        + "publish_status,published_at,edit_count,version,created_at,updated_at) values (?,?,?,?,?,?,?,?,?,?,1,?,?)",
+                id, actor, body.has("content") ? body.get("content").textValue() : null, body.get("visibility").textValue(),
+                body.get("postType").textValue(), place, proposal, place == null ? "PENDING_PLACE" : "PUBLISHED",
+                place == null ? null : java.sql.Timestamp.from(now), review ? null : 0,
+                java.sql.Timestamp.from(now), java.sql.Timestamp.from(now));
+        for (String url : mediaUrls) {
+            jdbc.update("insert into " + schema + "post_media_urls(post_id,media_url) values (?,?)", id, url);
+        }
+        if (review) {
+            jdbc.update("insert into " + schema + "review_data(post_id,author_score) values (?,?)",
+                    id, body.path("review").path("authorScore").intValue());
+            for (JsonNode answer : body.path("review").path("attributes")) {
+                jdbc.update("insert into " + schema + "review_attribute_answers(review_post_id,attribute_id,score) values (?,?,?)",
+                        id, answer.path("attributeId").textValue(), answer.path("score").intValue());
+            }
+            if (place != null) {
+                jdbc.update("insert into " + schema + "review_creation_ledger(author_id,place_id,review_post_id,created_at) values (?,?,?,?)",
+                        actor, place, id, java.sql.Timestamp.from(now));
+            }
+        }
+    }
+
+    public Optional<Map<String, Object>> find(String id) {
+        return jdbc.queryForList("select p.*, r.author_score, coalesce(r.edit_count,p.edit_count) as effective_edits from "
+                + schema + "posts p left join " + schema + "review_data r on r.post_id=p.id where p.id=? and p.post_type is not null", id)
+                .stream().findFirst();
+    }
+
+    public List<String> mediaUrls(String id) {
+        return jdbc.queryForList("select media_url from " + schema + "post_media_urls where post_id=?", String.class, id);
+    }
+
+    public List<Map<String, Object>> attributes(String id) {
+        return jdbc.query("select attribute_id,score from " + schema + "review_attribute_answers where review_post_id=? order by attribute_id",
+                (rs, row) -> Map.<String,Object>of("attributeId", rs.getString(1), "score", rs.getInt(2)), id);
+    }
+
+    public void enqueue(String id, String json) {
+        jdbc.update("insert into " + schema + "post_outbox(event_id,event_type,aggregate_id,payload) values (?::uuid,'POST_CREATED',?,?::jsonb)",
+                java.util.UUID.randomUUID().toString(), id, json);
+    }
+}

@@ -23,7 +23,7 @@ $lib = Join-Path $checkRoot 'lib'
 New-Item -ItemType Directory -Force -Path $lib | Out-Null
 $probeEnvironment = @{}
 try {
-    foreach ($name in @('auth-service', 'story-service', 'media-service')) {
+    foreach ($name in @('auth-service', 'chat-service', 'media-service')) {
         $service = $script:ServiceDefinitions | Where-Object Name -eq $name
         $archive = [IO.Compression.ZipFile]::OpenRead((Get-ServiceJar $service))
         try {

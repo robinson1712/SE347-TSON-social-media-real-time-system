@@ -2,16 +2,10 @@ name: CI/CD
 
 on:
   push:
-    branches: [main, codex/ui-backend-integration]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      build_windows_runtime:
-        description: Build the optional large Windows native runtime bundle
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -62,6 +56,7 @@ jobs:
       - name: Test browser integration with local HTTP and STOMP fixture
         run: |
           python -m pip install --disable-pip-version-check websockets==15.0.1
+          python -m unittest discover -s tests -p 'test_chrome_startup.py' -v
           export CHROME_PATH="$(command -v google-chrome)"
           test -n "$CHROME_PATH" || { echo "Google Chrome is required for fixture browser checks"; exit 1; }
           python tests/run_connected.py
@@ -87,6 +82,9 @@ jobs:
       DB_USER: postgres
       DB_PASSWORD: socialapp-ci
       RUN_NATIVE_POSTGRES_TESTS: "true"
+      POST_TEST_POSTGRES_URL: jdbc:postgresql://127.0.0.1:5432/post_migration_test
+      POST_TEST_POSTGRES_USER: postgres
+      POST_TEST_POSTGRES_PASSWORD: socialapp-ci
     steps:
       - uses: actions/checkout@v4
 
@@ -102,11 +100,31 @@ jobs:
           sudo apt-get install --no-install-recommends -y postgresql
           sudo systemctl start postgresql
           sudo -u postgres psql -c "ALTER USER postgres WITH PASSWORD 'socialapp-ci'"
-          sudo -u postgres createdb group_db
           sudo -u postgres createdb auth_bootstrap_test
+          sudo -u postgres createdb post_migration_test
 
       - name: Build and run tests
         run: mvn -B clean install
+
+      - name: Verify Post migration tests executed
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          module = Path('services/post-service')
+          source = module / 'src/test/java/com/socialapp/post/service/PostMigrationPostgresTest.java'
+          if source.exists():
+              report = module / 'target/surefire-reports/TEST-com.socialapp.post.service.PostMigrationPostgresTest.xml'
+              suite = ElementTree.parse(report).getroot()
+              cases = suite.findall('testcase')
+              assert len(cases) >= 2, 'Expected clean and legacy PostgreSQL migration cases'
+              assert all(case.find('skipped') is None for case in cases), 'Migration cases must not be skipped'
+              assert all(case.find('failure') is None and case.find('error') is None for case in cases)
+              print(f'{len(cases)} PostgreSQL migration tests passed without skips')
+          else:
+              print('Post migration test will run once SE214-13 is included in this branch')
+          PY
 
       - uses: actions/setup-python@v5
         with:
@@ -123,85 +141,16 @@ jobs:
         continue-on-error: true
         with:
           name: surefire-reports
-          path: "**/target/surefire-reports/*.txt"
+          path: |
+            **/target/surefire-reports/*.txt
+            **/target/surefire-reports/TEST-*.xml
           retention-days: 14
-
-  no-docker-runtime:
-    name: Build no-Docker Windows runtime bundle
-    needs: build-and-test
-    if: github.event_name == 'workflow_dispatch' && inputs.build_windows_runtime
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-          cache: maven
-
-      - name: Build executable Spring Boot JARs
-        run: mvn -B clean package -DskipTests
-
-      - name: Assemble and checksum runtime bundle
-        shell: pwsh
-        run: ./infra/no-docker/scripts/Build-RuntimeBundle.ps1 -SkipBackendBuild
-
-      - name: Upload no-Docker runtime
-        uses: actions/upload-artifact@v4
-        with:
-          name: social-media-no-docker-${{ github.sha }}
-          path: dist/no-docker-runtime
-          retention-days: 1
-
-  cloudflare-workers-preview:
-    name: Deploy Next.js preview to Cloudflare Workers
-    needs: [nextjs-ui, build-and-test]
-    if: github.repository == 'robinson1712/SE214.R11_Social_Media_Real_Time_Multi_Platform' && github.ref == 'refs/heads/codex/ui-backend-integration' && github.event_name == 'push'
-    runs-on: ubuntu-latest
-    env:
-      API_BASE_URL: https://${{ vars.AZURE_BACKEND_HOST }}
-      GATEWAY_UPSTREAM: https://${{ vars.AZURE_BACKEND_HOST }}
-      NEXT_PUBLIC_WS_BASE_URL: https://${{ vars.AZURE_BACKEND_HOST }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-
-      - name: Validate preview deployment settings
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          node <<'NODE'
-          let url;
-          try { url = new URL(process.env.API_BASE_URL); }
-          catch { throw new Error('Set AZURE_BACKEND_HOST to the public Azure VM hostname, without a scheme.'); }
-          if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash ||
-              ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
-            throw new Error('API_BASE_URL must be a public HTTPS origin without credentials, path or query.');
-          }
-          if (!process.env.CLOUDFLARE_ACCOUNT_ID || !process.env.CLOUDFLARE_API_TOKEN) {
-            throw new Error('Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in GitHub settings.');
-          }
-          NODE
-
-      - name: Install Next.js and Workers dependencies
-        working-directory: frontend-web
-        run: npm ci --no-audit --no-fund
-
-      - name: Deploy Next.js preview Worker
-        working-directory: frontend-web
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npm run cloudflare:deploy
 
   cloudflare-workers-production:
     name: Deploy Next.js production to Cloudflare Workers
     needs: [nextjs-ui, build-and-test]
-    if: github.repository == 'robinson1712/SE214.R11_Social_Media_Real_Time_Multi_Platform' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    # Production UI deploy belongs to the SE214 repository; this repo only runs checks.
+    if: github.repository == 'Social-media-sharing-location/SE214.R11_Social_Media_Real_Time_Multi_Platform' && github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     env:
       API_BASE_URL: https://${{ vars.AZURE_BACKEND_HOST }}

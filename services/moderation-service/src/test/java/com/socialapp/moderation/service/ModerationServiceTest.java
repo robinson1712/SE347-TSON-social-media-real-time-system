@@ -2,6 +2,7 @@ package com.socialapp.moderation.service;
 
 import com.socialapp.common.event.ContentRemovedEvent;
 import com.socialapp.common.event.KafkaTopics;
+import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.ConflictException;
 import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.exception.ResourceNotFoundException;
@@ -18,6 +19,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -202,5 +205,37 @@ class ModerationServiceTest {
         assertThatThrownBy(() -> moderationService.resolveReport("report-1",
                 new ResolveReportRequest(ResolveReportRequest.ModerationAction.DISMISS, null)))
                 .isInstanceOf(ForbiddenException.class);
+    }
+
+    /** Reels, Stories and Groups were removed from SE214 P0; old reports stay, new ones are refused. */
+    @ParameterizedTest
+    @EnumSource(value = ReportTargetType.class, names = {"REEL", "STORY", "GROUP"})
+    void createReport_retiredTargetType_isRejectedWithoutSaving(ReportTargetType type) {
+        CurrentUserContext.setForTests("reporter-1", List.of("USER"));
+
+        assertThatThrownBy(() -> moderationService.createReport(
+                new CreateReportRequest(type, "legacy-1", ReportReason.SPAM, null)))
+                .isInstanceOf(BadRequestException.class);
+
+        verify(reportRepository, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ReportTargetType.class, names = {"REEL", "STORY", "GROUP"})
+    void resolveReport_removeContentOnRetiredTarget_isRejectedAndLegacyReportCanStillBeDismissed(ReportTargetType type) {
+        CurrentUserContext.setForTests("admin-1", List.of("USER", "ADMIN"));
+        Report report = pendingReport("report-1", "legacy-1", type);
+        when(reportRepository.findById("report-1")).thenReturn(Optional.of(report));
+        when(reportRepository.save(any(Report.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThatThrownBy(() -> moderationService.resolveReport("report-1",
+                new ResolveReportRequest(ResolveReportRequest.ModerationAction.REMOVE_CONTENT, "remove")))
+                .isInstanceOf(BadRequestException.class);
+        verify(kafkaTemplate, never()).send(any(), any(), any());
+        assertThat(report.getStatus()).isEqualTo(ReportStatus.PENDING);
+
+        Report dismissed = moderationService.resolveReport("report-1",
+                new ResolveReportRequest(ResolveReportRequest.ModerationAction.DISMISS, "feature removed"));
+        assertThat(dismissed.getStatus()).isEqualTo(ReportStatus.DISMISSED);
     }
 }

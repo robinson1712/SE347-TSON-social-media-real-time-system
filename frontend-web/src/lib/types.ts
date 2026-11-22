@@ -6,22 +6,6 @@ export type Person = {
   bio: string;
   location: string;
 };
-export type Category = {
-  name: string;
-  image: string;
-  title: string;
-  description: string;
-};
-export type Topic = {
-  groupId?: string;
-  authorId?: string;
-  id: string;
-  category: string;
-  title: string;
-  author: string;
-  body: string;
-  replies: string[];
-};
 export type SharedPost = {
   id: string;
   author: string;
@@ -58,7 +42,6 @@ export type PostComment = {
 export type Post = {
   authorId?: string;
   sharedPostId?: string;
-  groupId?: string;
   commentCount?: number;
   id: string;
   author: string;
@@ -86,4 +69,3 @@ export type LocalReport = {
   details: string;
   createdAt: string;
 };
-export type StoryItem = { id: string; authorId: string; name: string; image: string; avatar: string; mediaType: string };

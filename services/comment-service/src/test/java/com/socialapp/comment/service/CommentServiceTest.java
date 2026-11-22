@@ -105,23 +105,6 @@ class CommentServiceTest {
     }
 
     @Test
-    void createComment_onReel_savesWithReelTargetType() {
-        CurrentUserContext.setForTests("author-1", List.of("USER"));
-        CreateCommentRequest request =
-                new CreateCommentRequest(TargetType.REEL, "reel-1", "reel-owner-1", "Nice reel!", null);
-        when(commentRepository.save(any(Comment.class))).thenAnswer(inv -> inv.getArgument(0));
-
-        Comment saved = commentService.createComment(request);
-
-        assertThat(saved.getTargetType()).isEqualTo(TargetType.REEL);
-        assertThat(saved.getTargetId()).isEqualTo("reel-1");
-
-        ArgumentCaptor<CommentCreatedEvent> captor = ArgumentCaptor.forClass(CommentCreatedEvent.class);
-        verify(kafkaTemplate).send(eq(KafkaTopics.COMMENT_CREATED), eq(saved.getId()), captor.capture());
-        assertThat(captor.getValue().targetType()).isEqualTo("REEL");
-    }
-
-    @Test
     void createComment_profaneContent_throwsBadRequestAndNeverSaves() {
         CurrentUserContext.setForTests("author-1", List.of("USER"));
         CreateCommentRequest request =

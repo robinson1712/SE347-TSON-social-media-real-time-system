@@ -1,0 +1,106 @@
+package com.socialapp.post.controller;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.socialapp.common.enums.Privacy;
+import com.socialapp.common.exception.GlobalExceptionHandler;
+import com.socialapp.common.security.CurrentUserContext;
+import com.socialapp.post.dto.CreatePostRequest;
+import com.socialapp.post.dto.UpdatePostRequest;
+import com.socialapp.post.entity.Post;
+import com.socialapp.post.service.PostService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+class PostControllerPayloadTest {
+    private final PostService service = mock(PostService.class);
+    private final com.socialapp.post.service.PlaceLinkedPostService typed = mock(com.socialapp.post.service.PlaceLinkedPostService.class);
+    private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new PostController(service, new ObjectMapper(), typed))
+            .setControllerAdvice(new GlobalExceptionHandler()).build();
+
+    @BeforeEach
+    void authenticate() {
+        CurrentUserContext.setForTests("member", java.util.List.of("USER"));
+    }
+
+    @AfterEach
+    void clearContext() {
+        CurrentUserContext.clearForTests();
+    }
+
+    @Test
+    void legacyCreateAndUpdateStillBindLegacyPrivacy() throws Exception {
+        var saved = Post.builder().id("old").privacy(Privacy.PRIVATE).build();
+        when(service.createPost(any())).thenReturn(saved);
+        when(service.updatePost(eq("old"), any())).thenReturn(saved);
+        String body = "{\"content\":\"Legacy\",\"privacy\":\"PRIVATE\"}";
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.privacy").value("PRIVATE"));
+        mvc.perform(put("/api/posts/old").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.privacy").value("PRIVATE"));
+        verify(service).createPost(new ObjectMapper().readValue(body, CreatePostRequest.class));
+        verify(service).updatePost("old", new ObjectMapper().readValue(body, UpdatePostRequest.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            {"postType":"SHARE","visibility":"PUBLIC","content":"hello"} | INVALID_PLACE_REFERENCE
+            {"postType":"SHARE","visibility":"PUBLIC","content":"hello","placeId":"a","placeProposalId":null} | INVALID_PLACE_REFERENCE
+            {"postType":"SHARE","visibility":"PUBLIC","content":"hello","placeId":" "} | INVALID_PLACE_REFERENCE
+            {"postType":"SHARE","visibility":"PUBLIC","content":"hello","placeId":"a","review":null} | INVALID_POST_PAYLOAD
+            {"postType":"SHARE","visibility":"PUBLIC","placeId":"a","mediaIds":[]} | INVALID_POST_PAYLOAD
+            {"postType":"SHARE","visibility":"PRIVATE","content":"hello","placeId":"a"} | INVALID_VISIBILITY
+            {"postType":"REVIEW","visibility":"FRIENDS","content":"hello","placeId":"a","review":{"authorScore":0}} | INVALID_REVIEW_SCORE
+            {"postType":"REVIEW","visibility":"FRIENDS","content":"hello","placeId":"a","review":{"authorScore":6}} | INVALID_REVIEW_SCORE
+            {"postType":"REVIEW","visibility":"FRIENDS","content":"hello","placeId":"a","review":{"authorScore":1.5}} | INVALID_REVIEW_SCORE
+            {"content":"legacy-looking","placeProposalId":null} | INVALID_POST_PAYLOAD
+            """)
+    void rejectsInvalidTypedPayloadsWithoutCallingLegacyService(String body, String code) throws Exception {
+        mvc.perform(post("/api/posts").header("Idempotency-Key", "req-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value(code));
+        verifyNoInteractions(service);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1", "5"})
+    void validTypedPayloadRequiresKeyAndUsesTypedService(int score) throws Exception {
+        String body = """
+                {"postType":"REVIEW","visibility":"FRIENDS","placeProposalId":"p-1",
+                 "mediaIds":["m-1"],"review":{"authorScore":%d}}
+                """.formatted(score);
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/posts").header("Idempotency-Key", "req-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated());
+        verify(typed).create(any(), eq("req-1"));
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void legacyPutCannotEditTypeOrTargetEvenWhenNull() throws Exception {
+        for (String field : new String[]{"postType", "placeId", "placeProposalId"}) {
+            mvc.perform(put("/api/posts/old").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"content\":\"Legacy\",\"" + field + "\":null}"))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(service);
+    }
+}

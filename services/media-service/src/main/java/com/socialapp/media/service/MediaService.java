@@ -54,17 +54,25 @@ public class MediaService {
             "application/x-zip-compressed",
             "text/plain");
     private static final long IMAGE_MAX_BYTES = 10L * 1024 * 1024;
-    // Profile/page/group art is always a still image and small — everything else
-    // (post/story/reel/chat) may legitimately be video, bounded only by the
+    // Profile/page art is always a still image and small — everything else
+    // (post/chat) may legitimately be video, bounded only by the
     // existing servlet-level max-file-size (50MB).
     private static final Set<MediaPurpose> IMAGE_ONLY_PURPOSES =
             EnumSet.of(MediaPurpose.AVATAR, MediaPurpose.COVER, MediaPurpose.PAGE, MediaPurpose.GROUP);
     // Voice clips and file attachments only make sense as chat messages —
-    // posts/stories/reels stay image-or-video, same as before this change.
+    // posts stay image-or-video, same as before this change.
     private static final Set<MediaPurpose> ATTACHMENT_PURPOSES = EnumSet.of(MediaPurpose.CHAT);
+    // Stories, Reels and Groups were removed from the SE214 P0 scope. The enum
+    // values stay so existing media rows still load; new uploads are refused.
+    private static final Set<MediaPurpose> RETIRED_PURPOSES =
+            EnumSet.of(MediaPurpose.STORY, MediaPurpose.REEL, MediaPurpose.GROUP);
 
     private final ObjectStorageClient objectStorageClient;
     private final MediaFileRepository mediaFileRepository;
+    private final com.socialapp.media.privatecontent.PostMediaAccessClient postAccess;
+
+    @Value("${media.private-bucket:}")
+    private String privateBucket = "";
 
     @Value("${minio.public-endpoint}")
     private String publicEndpoint;
@@ -83,18 +91,28 @@ public class MediaService {
         MediaPurpose purpose = parsePurpose(purposeRaw);
         validateFile(file, purpose);
 
+        boolean protectedPost = purpose == MediaPurpose.POST;
+        if (protectedPost && (privateBucket.isBlank() || privateBucket.equals(bucket))) {
+            throw new com.socialapp.common.exception.ApiException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "Private storage for Post media is not configured");
+        }
+        String id = UUID.randomUUID().toString();
+        String targetBucket = protectedPost ? privateBucket : bucket;
         String originalFilename = sanitize(file.getOriginalFilename());
         String objectKey = "%s/%s/%s-%s".formatted(purpose.name(), currentUserId, UUID.randomUUID(), originalFilename);
 
         try (InputStream inputStream = file.getInputStream()) {
-            objectStorageClient.putObject(bucket, objectKey, inputStream, file.getSize(), file.getContentType());
+            objectStorageClient.putObject(targetBucket, objectKey, inputStream, file.getSize(), file.getContentType());
         } catch (Exception e) {
-            throw new BadRequestException("Failed to upload file: " + e.getMessage());
+            throw new BadRequestException("Failed to upload file");
         }
 
-        String url = publicEndpoint + "/" + bucket + "/" + objectKey;
+        String url = protectedPost ? "/api/media/" + id + "/content/" + originalFilename
+                : publicEndpoint + "/" + bucket + "/" + objectKey;
 
         MediaFile mediaFile = MediaFile.builder()
+                .id(id)
+                .storageBucket(protectedPost ? targetBucket : null)
                 .ownerId(currentUserId)
                 .objectKey(objectKey)
                 .url(url)
@@ -118,15 +136,41 @@ public class MediaService {
             throw new ForbiddenException("Only the owner may delete this media file");
         }
         try {
-            objectStorageClient.removeObject(bucket, mediaFile.getObjectKey());
+            objectStorageClient.removeObject(mediaFile.getStorageBucket() != null ? mediaFile.getStorageBucket() : bucket, mediaFile.getObjectKey());
         } catch (Exception e) {
-            throw new BadRequestException("Failed to delete file from storage: " + e.getMessage());
+            throw new BadRequestException("Failed to delete file from storage");
         }
         mediaFileRepository.delete(mediaFile);
     }
 
     public MediaFileResponse get(String id) {
-        return MediaFileResponse.from(findOrThrow(id));
+        MediaFile file = findOrThrow(id);
+        String viewer = com.socialapp.common.security.CurrentUserContext.getUserId();
+        // Existing internal Feign callers read metadata without a viewer on the loopback network.
+        // The public gateway always authenticates /api/media and injects viewer identity.
+        // This exception never returns bytes, object keys or a storage URL for new Post media.
+        if (file.getPurpose() == MediaPurpose.POST && viewer != null) authorize(file, viewer);
+        return MediaFileResponse.from(file);
+    }
+
+    public record Content(InputStream stream, String contentType, long size) {}
+
+    public Content content(String id, String viewerId) {
+        MediaFile file = findOrThrow(id);
+        if (file.getPurpose() != MediaPurpose.POST || privateBucket.isBlank() || !privateBucket.equals(file.getStorageBucket()))
+            throw new ResourceNotFoundException("Private media not found");
+        authorize(file, viewerId);
+        try { return new Content(objectStorageClient.getObject(file.getStorageBucket(),file.getObjectKey()),file.getContentType(),file.getSizeBytes()); }
+        catch (Exception ex) { throw new com.socialapp.common.exception.ApiException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"Media is temporarily unavailable"); }
+    }
+
+    private void authorize(MediaFile file,String viewerId) {
+        if (viewerId == null || viewerId.isBlank()) throw new ResourceNotFoundException("Media not found");
+        if (viewerId.equals(file.getOwnerId())) return;
+        boolean allowed;
+        try { allowed = postAccess.canRead(file.getUrl(),file.getOwnerId(),viewerId); }
+        catch (RuntimeException ex) { throw new com.socialapp.common.exception.ApiException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"Media access could not be verified"); }
+        if (!allowed) throw new ResourceNotFoundException("Media not found");
     }
 
     private MediaFile findOrThrow(String id) {
@@ -138,11 +182,16 @@ public class MediaService {
         if (raw == null || raw.isBlank()) {
             throw new BadRequestException("purpose is required");
         }
+        MediaPurpose purpose;
         try {
-            return MediaPurpose.valueOf(raw.trim().toUpperCase());
+            purpose = MediaPurpose.valueOf(raw.trim().toUpperCase());
         } catch (IllegalArgumentException e) {
             throw new BadRequestException("Invalid purpose: " + raw);
         }
+        if (RETIRED_PURPOSES.contains(purpose)) {
+            throw new BadRequestException("Purpose is no longer supported: " + purpose);
+        }
+        return purpose;
     }
 
     private void validateFile(MultipartFile file, MediaPurpose purpose) {
@@ -168,6 +217,7 @@ public class MediaService {
         if (filename == null || filename.isBlank()) {
             return "file";
         }
-        return filename.replaceAll("[^a-zA-Z0-9._-]", "_");
+        String safe = filename.replaceAll("[^a-zA-Z0-9._-]", "_");
+        return safe.isBlank() || safe.startsWith(".") ? "file" + safe : safe;
     }
 }

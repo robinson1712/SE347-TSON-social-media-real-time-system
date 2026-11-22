@@ -170,7 +170,7 @@ async def run():
         await click(browser, '.login-eye-toggle')
         assert await browser.evaluate("!document.querySelector('.login-world').classList.contains('is-private')")
         await click(browser, '.login-guest-link a')
-        await poll(browser, "location.pathname === '/explore' && Boolean(document.querySelector('.nav-menu'))", 'guest link opens Explore')
+        await poll(browser, "location.pathname === '/' && Boolean(document.querySelector('.nav-menu'))", 'guest link opens the feed')
         await load(browser, '/')
         assert await browser.evaluate("document.documentElement.dataset.theme === 'dark'")
         await viewport(browser, 320, 640)

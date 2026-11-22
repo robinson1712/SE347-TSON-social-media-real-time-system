@@ -17,7 +17,7 @@ export function toPost(dto: PostDto, people: Person[], currentUserId: string): P
     id: dto.id, authorId: dto.authorId, author: people.find(person => person.id === dto.authorId)?.name || dto.authorId,
     text: dto.content || "", theme: "blue", time: dto.createdAt ? new Date(dto.createdAt).toLocaleString("vi") : "",
     likes: dto.reactionCount || 0, comments: [], commentCount: dto.commentCount || 0,
-    own: dto.authorId === currentUserId, groupId: dto.groupId, sharedPostId: dto.sharedPostId,
+    own: dto.authorId === currentUserId, sharedPostId: dto.sharedPostId,
     audience: ({ PUBLIC: "Public", FRIENDS: "Friends", PRIVATE: "Only Me", CUSTOM: "Custom" } as Record<string, string>)[dto.privacy || "PUBLIC"],
     media: (dto.mediaUrls || []).map(url => ({ url, type: /\.(mp4|webm|mov)(\?|$)/i.test(url) ? "video" : "image", name: decodeURIComponent(url.split("/").at(-1)?.split("?")[0] || "Media") })),
   };

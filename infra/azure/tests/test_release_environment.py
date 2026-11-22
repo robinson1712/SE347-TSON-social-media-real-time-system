@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -13,6 +14,32 @@ REPO = Path(os.environ.get('SE214_RELEASE_TEST_ROOT', Path(__file__).resolve().p
 
 
 class ReleaseEnvironmentTests(unittest.TestCase):
+    def test_staging_remains_disabled_until_explicitly_enabled_after_tl_setup(self):
+        workflow = yaml.safe_load((REPO / '.github/workflows/backend-release.yml').read_text(encoding='utf-8'))
+        condition = workflow['jobs']['publish']['if']
+        for legacy, staging, conclusion, expected in [
+            ('true', '', 'success', False),
+            ('true', 'false', 'success', False),
+            ('true', 'true', 'success', True),
+            ('false', 'true', 'success', False),
+            ('true', 'true', 'failure', False),
+        ]:
+            context = {'vars': {'AZURE_BACKEND_DEPLOY_ENABLED': legacy, 'STAGING_DEPLOY_ENABLED': staging},
+                       'github': {'repository': 'team/repo', 'event': {'workflow_run': {
+                           'conclusion': conclusion, 'head_branch': 'main',
+                           'head_repository': {'full_name': 'team/repo'}}}}}
+
+            def value(match):
+                current = context
+                for key in match.group().split('.'):
+                    current = current.get(key, '') if isinstance(current, dict) else ''
+                return repr(current)
+
+            # Evaluate the actual policy using GitHub's empty-string default for missing vars.
+            expression = re.sub(r'(?:vars|github)(?:\.[A-Za-z_]\w*)+', value, condition)
+            with self.subTest(legacy=legacy, staging=staging, conclusion=conclusion):
+                self.assertEqual(bool(eval(expression.replace('&&', ' and '), {'__builtins__': {}}, {})), expected)
+
     def load_step(self):
         workflow = yaml.safe_load((REPO / '.github/workflows/backend-release.yml').read_text(encoding='utf-8'))
         steps = workflow['jobs']['publish']['steps']

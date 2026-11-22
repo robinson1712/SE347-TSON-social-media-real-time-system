@@ -2,8 +2,8 @@ export type PlacePin = { latitude: number; longitude: number };
 
 export const placeCategories = [
   ["cafe", "Café"],
-  ["restaurant", "Nhà hàng / Quán ăn"],
-  ["fashion", "Cửa hàng thời trang"],
+  ["restaurant-food", "Nhà hàng / Quán ăn"],
+  ["fashion-store", "Cửa hàng thời trang"],
 ] as const;
 
 export const proposalImageTypes = ["image/jpeg", "image/png", "image/gif", "image/webp"];

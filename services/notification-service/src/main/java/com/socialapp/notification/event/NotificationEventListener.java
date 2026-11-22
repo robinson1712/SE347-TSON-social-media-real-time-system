@@ -3,9 +3,7 @@ package com.socialapp.notification.event;
 import com.socialapp.common.event.CommentCreatedEvent;
 import com.socialapp.common.event.FollowEvent;
 import com.socialapp.common.event.FriendRequestEvent;
-import com.socialapp.common.event.GroupEvent;
 import com.socialapp.common.event.KafkaTopics;
-import com.socialapp.common.event.MatchEvent;
 import com.socialapp.common.event.MessageEvent;
 import com.socialapp.common.event.PostTaggedEvent;
 import com.socialapp.common.event.ReactionEvent;
@@ -53,23 +51,6 @@ public class NotificationEventListener {
         }
         notificationService.createAndPush(event.targetOwnerId(), event.userId(), NotificationType.REACTION,
                 event.targetType(), event.targetId(), "Someone reacted to your " + event.targetType().toLowerCase());
-    }
-
-    @KafkaListener(topics = KafkaTopics.GROUP, groupId = "${spring.kafka.consumer.group-id}")
-    public void onGroupEvent(GroupEvent event) {
-        if (event.targetUserId() == null) {
-            return;
-        }
-        notificationService.createAndPush(event.targetUserId(), event.actorId(), NotificationType.GROUP,
-                "GROUP", event.groupId(), "Group update: " + event.type());
-    }
-
-    @KafkaListener(topics = KafkaTopics.MATCH, groupId = "${spring.kafka.consumer.group-id}")
-    public void onMatch(MatchEvent event) {
-        notificationService.createAndPush(event.user1Id(), event.user2Id(), NotificationType.MATCH,
-                null, null, "You matched with someone new!");
-        notificationService.createAndPush(event.user2Id(), event.user1Id(), NotificationType.MATCH,
-                null, null, "You matched with someone new!");
     }
 
     @KafkaListener(topics = KafkaTopics.MESSAGE, groupId = "${spring.kafka.consumer.group-id}")
