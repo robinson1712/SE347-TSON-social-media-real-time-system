@@ -41,6 +41,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -203,6 +204,20 @@ class AuthServiceTest {
         AccessTokenResponse response = authService.refresh(new RefreshRequest("refresh-token"));
 
         assertThat(response.accessToken()).isEqualTo("new-access-token");
+    }
+
+    @Test
+    void refresh_bannedAccount_doesNotIssueAccessToken() {
+        RefreshToken token = RefreshToken.builder()
+                .accountId("acc-1").token("refresh-token").expiresAt(Instant.now().plusSeconds(60)).build();
+        Account account = new Account();
+        account.setStatus(AccountStatus.BANNED);
+        when(refreshTokenRepository.findByToken("refresh-token")).thenReturn(Optional.of(token));
+        when(accountRepository.findById("acc-1")).thenReturn(Optional.of(account));
+
+        assertThatThrownBy(() -> authService.refresh(new RefreshRequest("refresh-token")))
+                .isInstanceOf(UnauthorizedException.class);
+        verifyNoInteractions(jwtTokenProvider);
     }
 
     @Test

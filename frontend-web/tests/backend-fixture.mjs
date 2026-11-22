@@ -237,18 +237,19 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         const accountId = body.email === 'son@example.test' ? own : 'user-2'; entry.status = 200; reply(200, { accountId, email: body.email, accessToken: `access-${accountId}`, refreshToken: `refresh-${accountId}` }); return;
       }
       if (path === '/api/auth/refresh' && method === 'POST') { valid(['refresh-user-1', 'refresh-user-2'].includes(body.refreshToken), 'Invalid refresh token', 401); entry.status = 200; reply(200, { accessToken: body.refreshToken.replace('refresh-', 'access-') }); return; }
-      const token = req.headers.authorization?.replace(/^Bearer /, ''); valid(['access-user-1', 'access-user-2'].includes(token), 'Missing or invalid access token', 401);
       if (path === '/api/auth/logout' && method === 'POST') { entry.status = 200; reply(200, null); return; }
+      const token = req.headers.authorization?.replace(/^Bearer /, ''); valid(['access-user-1', 'access-user-2'].includes(token), 'Missing or invalid access token', 401);
       const data = dispatch(method, path, url.searchParams, body, token.replace('access-', ''));
       entry.status = method === 'POST' && ['/api/posts', '/api/comments', '/api/stories', '/api/reels', '/api/groups', '/api/chat/conversations', '/api/moderation/reports'].includes(path) ? 201 : 200;
       if (/^\/api\/users\/[^/]+\/friend-ids$/.test(path)) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); } else reply(entry.status, data);
     } catch (error) { if (entry) entry.status = error.status || 500; reply(error.status || 500, error.message, false); }
   });
-  const ws = new WebSocketServer({ noServer: true });
+  const ws = new WebSocketServer({ noServer: true, handleProtocols: protocols => protocols.has('v12.stomp') ? 'v12.stomp' : false });
   server.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url, origin), token = url.searchParams.get('token');
+    const url = new URL(req.url, origin);
+    const token = req.headers['sec-websocket-protocol']?.split(',').map(value => value.trim()).find(value => value.startsWith('auth.'))?.slice(5);
     state.wsEvents.push({ event: 'upgrade', endpoint: url.pathname, tokenValid: ['access-user-1', 'access-user-2'].includes(token), at: stamp() });
-    if (!['/ws/websocket', '/ws-notifications/websocket'].includes(url.pathname) || !['access-user-1', 'access-user-2'].includes(token)) { socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n'); return; }
+    if (url.search || !['/ws/websocket', '/ws-notifications/websocket'].includes(url.pathname) || !['access-user-1', 'access-user-2'].includes(token)) { socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n'); return; }
     ws.handleUpgrade(req, socket, head, client => { client.actor = token.replace('access-', ''); client.endpoint = url.pathname; ws.emit('connection', client, req); });
   });
   function frame(socket, command, headers = {}, body = '') { socket.send(`${command}\n${Object.entries(headers).map(([k, v]) => `${k}:${v}`).join('\n')}\n\n${body}\0`); }

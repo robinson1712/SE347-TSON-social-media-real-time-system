@@ -19,20 +19,26 @@ test('native STOMP connects, subscribes and receives server messages; cannot SEN
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => { for (const socket of server.clients) socket.terminate(); server.close(); });
   const frames=[];
-  server.on('connection', socket => socket.on('message', raw => {
+  let upgrade;
+  server.on('connection', (socket, request) => {
+    upgrade = { url: request.url, protocols: request.headers['sec-websocket-protocol'] };
+    socket.on('message', raw => {
     const { frames: incoming } = realtime.parseFrames(raw.toString());
     for (const frame of incoming) {
       frames.push(frame);
       if (frame.command === 'CONNECT') socket.send('CONNECTED\nversion:1.2\nheart-beat:0,0\n\n\0');
       if (frame.command === 'SEND') socket.send(realtime.encodeFrame('MESSAGE', { destination:'/user/queue/messages' }, JSON.stringify({id:'server-message',content:JSON.parse(frame.body).content})));
     }
-  }));
+    });
+  });
   let resolveMessage;
   const message = new Promise(resolve => { resolveMessage=resolve; });
-  const connection = new realtime.StompConnection({ url:()=>`ws://127.0.0.1:${server.address().port}/ws/websocket?token=test`, destination:'/user/queue/messages', onMessage:resolveMessage });
+  const connection = new realtime.StompConnection({ url:()=>`ws://127.0.0.1:${server.address().port}/ws/websocket`, accessToken: () => 'test-token', destination:'/user/queue/messages', onMessage:resolveMessage });
   t.after(() => connection.disconnect());
   assert.throws(()=>connection.send('/app/chat.send',{content:'too early'}), /kết nối|connected/i);
   await connection.connect();
+  assert.equal(upgrade.url, '/ws/websocket');
+  assert.match(upgrade.protocols, /(?:^|,\s*)auth\.test-token(?:,|$)/);
   connection.send('/app/chat.send',{conversationId:'conversation-1',content:'hello'});
   assert.deepEqual(await message,{id:'server-message',content:'hello'});
   assert.equal(frames.filter(f=>f.command==='SUBSCRIBE').length,1);

@@ -19,6 +19,7 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -29,6 +30,8 @@ import java.util.List;
 @Component
 public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
+    private static final String WEBSOCKET_PROTOCOL_HEADER = "Sec-WebSocket-Protocol";
+    private static final String WEBSOCKET_AUTH_PREFIX = "auth.";
     private static final List<String> PUBLIC_PATTERNS = List.of(
             "/api/auth/register",
             "/api/auth/login",
@@ -65,11 +68,20 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         exchange = exchange.mutate().request(request).build();
         String path = request.getURI().getPath();
 
-        if (isPublic(path) || HttpMethod.OPTIONS.equals(request.getMethod())) {
+        // Logout uses the refresh credential in its body even when the access token is expired.
+        if (isPublic(path) || HttpMethod.OPTIONS.equals(request.getMethod())
+                || (HttpMethod.POST.equals(request.getMethod()) && "/api/auth/logout".equals(path))) {
             return chain.filter(exchange);
         }
 
-        String token = resolveToken(request);
+        boolean socketUpgrade = HttpMethod.GET.equals(request.getMethod())
+                && "websocket".equalsIgnoreCase(request.getHeaders().getUpgrade())
+                && ("/ws/websocket".equals(path) || "/ws-notifications/websocket".equals(path));
+        List<String> protocols = socketUpgrade
+                ? request.getHeaders().getOrEmpty(WEBSOCKET_PROTOCOL_HEADER).stream()
+                        .flatMap(value -> Arrays.stream(value.split(","))).map(String::trim).toList()
+                : List.of();
+        String token = resolveToken(request, protocols);
         if (token == null || !jwtTokenProvider.validateAccessToken(token)) {
             return unauthorized(exchange);
         }
@@ -80,6 +92,16 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
         ServerHttpRequest mutatedRequest = request.mutate()
                 .headers(headers -> {
+                    if (socketUpgrade) {
+                        // Keep the credential out of upstream requests and protocol negotiation.
+                        List<String> negotiated = protocols.stream()
+                                .filter(protocol -> !protocol.startsWith(WEBSOCKET_AUTH_PREFIX)).toList();
+                        if (negotiated.isEmpty()) {
+                            headers.remove(WEBSOCKET_PROTOCOL_HEADER);
+                        } else {
+                            headers.set(WEBSOCKET_PROTOCOL_HEADER, String.join(", ", negotiated));
+                        }
+                    }
                     headers.set("X-User-Id", userId);
                     headers.set("X-User-Roles", rolesHeader);
                 })
@@ -92,18 +114,15 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         return PUBLIC_PATTERNS.stream().anyMatch(pattern -> pathMatcher.match(pattern, path));
     }
 
-    private String resolveToken(ServerHttpRequest request) {
+    private String resolveToken(ServerHttpRequest request, List<String> protocols) {
         String header = request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
         if (header != null && header.startsWith("Bearer ")) {
             return header.substring(7);
         }
-        // WebSocket clients (browser STOMP/SockJS) cannot always set custom headers on
-        // the upgrade request, so allow the token as a query parameter too.
-        List<String> tokenParam = request.getQueryParams().get("token");
-        if (tokenParam != null && !tokenParam.isEmpty()) {
-            return tokenParam.get(0);
-        }
-        return null;
+        List<String> tokens = protocols.stream()
+                .filter(protocol -> protocol.startsWith(WEBSOCKET_AUTH_PREFIX))
+                .map(protocol -> protocol.substring(WEBSOCKET_AUTH_PREFIX.length())).toList();
+        return tokens.size() == 1 ? tokens.get(0) : null;
     }
 
     private Mono<Void> unauthorized(ServerWebExchange exchange) {

@@ -1,7 +1,14 @@
 export type Session = { accountId: string; email: string; accessToken: string; refreshToken: string };
 type SessionStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-export type RequestOptions = Omit<RequestInit, "body"> & { body?: unknown; anonymous?: boolean; retryAuth?: boolean };
+export type RequestOptions = Omit<RequestInit, "body"> & {
+  body?: unknown;
+  anonymous?: boolean;
+  retryAuth?: boolean;
+  retryRateLimit?: boolean;
+};
 const SESSION_KEY = "vibesocial.session.v1";
+const SIGN_OUT_PREFIX = "vibesocial.signed-out.";
+const signOutKey = (accountId: string) => SIGN_OUT_PREFIX + accountId;
 
 export class ApiError extends Error {
   status: number;
@@ -18,9 +25,12 @@ export class ApiClient {
   private refreshPromise: Promise<void> | null = null;
   private listeners = new Set<() => void>();
   private storage?: SessionStorage;
-  constructor(options: { baseUrl?: string; storage?: SessionStorage } = {}) {
+  private logoutStorage?: SessionStorage;
+  private logoutMarker: string | null = null;
+  constructor(options: { baseUrl?: string; storage?: SessionStorage; logoutStorage?: SessionStorage } = {}) {
     this.baseUrl = (options.baseUrl ?? "").replace(/\/$/, "");
     this.storage = options.storage;
+    this.logoutStorage = options.logoutStorage;
   }
   getSession() { return this.session; }
   getVersion() { return this.epoch; }
@@ -29,16 +39,41 @@ export class ApiClient {
     if (this.storage) return this.storage;
     try { return typeof window === "undefined" ? undefined : window.sessionStorage; } catch { return undefined; }
   }
+  private sharedStorage() {
+    return this.logoutStorage ?? (typeof window === "undefined" ? undefined : window.localStorage);
+  }
+  private readLogoutMarker(accountId: string) {
+    try { return this.sharedStorage()?.getItem(signOutKey(accountId)); }
+    catch { return undefined; }
+  }
+  checkLogout() {
+    if (!this.session) return;
+    const marker = this.readLogoutMarker(this.session.accountId);
+    if (marker !== undefined && marker !== this.logoutMarker) this.setSession(null);
+  }
+  watchLogout() {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key.startsWith(SIGN_OUT_PREFIX)) this.checkLogout();
+    };
+    const onRestore = () => this.checkLogout();
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("pageshow", onRestore);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("pageshow", onRestore);
+    };
+  }
   private persist() {
     try {
-      if (this.session) this.browserStorage()?.setItem(SESSION_KEY, JSON.stringify(this.session));
+      if (this.session) this.browserStorage()?.setItem(SESSION_KEY, JSON.stringify({ ...this.session, logoutMarker: this.logoutMarker }));
       else this.browserStorage()?.removeItem(SESSION_KEY);
     } catch { /* Session still works in memory when browser storage is unavailable. */ }
     this.listeners.forEach(listener => listener());
   }
-  setSession(session: Session | null) {
+  setSession(session: Session | null, logoutMarker = session ? this.readLogoutMarker(session.accountId) ?? null : null) {
     this.epoch++;
     this.session = session;
+    this.logoutMarker = logoutMarker;
     this.refreshPromise = null;
     this.persist();
   }
@@ -47,13 +82,19 @@ export class ApiClient {
       const raw = this.browserStorage()?.getItem(SESSION_KEY);
       const saved: unknown = raw ? JSON.parse(raw) : null;
       if (saved && typeof saved === "object" && ["accountId", "email", "accessToken", "refreshToken"].every(key => typeof (saved as Record<string, unknown>)[key] === "string" && (saved as Record<string, string>)[key])) {
-        this.setSession(saved as Session);
+        const { logoutMarker, ...session } = saved as Session & { logoutMarker?: unknown };
+        const storedMarker = typeof logoutMarker === "string" ? logoutMarker : null;
+        const currentMarker = this.readLogoutMarker(session.accountId);
+        this.setSession(currentMarker === undefined || currentMarker === storedMarker ? session : null, storedMarker);
+      } else if (raw) {
+        this.setSession(null);
       }
     } catch { this.setSession(null); }
   }
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
     if (!path.startsWith("/api/")) throw new ApiError("Đường dẫn API không hợp lệ.", 0);
-    const { body, anonymous = false, retryAuth = true, ...init } = options;
+    const { body, anonymous = false, retryAuth = true, retryRateLimit = false, ...init } = options;
+    if (!anonymous) this.checkLogout();
     const epoch = this.epoch;
     const accessToken = this.session?.accessToken;
     const headers = new Headers(init.headers);
@@ -79,6 +120,21 @@ export class ApiClient {
       if (epoch !== this.epoch) throw new SessionChangedError();
       return this.request<T>(path, { ...options, retryAuth: false });
     }
+    if (response.status === 401 && !anonymous && accessToken && accessToken === this.session?.accessToken) {
+      this.setSession(null);
+      throw new ApiError("Vui lòng đăng nhập lại.", 401);
+    }
+    if (response.status === 429 && retryRateLimit && (init.method ?? "GET").toUpperCase() === "GET") {
+      const retryAfter = response.headers.get("Retry-After") ?? "1";
+      const seconds = Number(retryAfter);
+      const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter) - Date.now();
+      if (Number.isFinite(delay) && delay <= 5000) {
+        await new Promise(resolve => setTimeout(resolve, Math.max(1000, delay)));
+        if (epoch !== this.epoch) throw new SessionChangedError();
+        init.signal?.throwIfAborted();
+        return this.request<T>(path, { ...options, retryRateLimit: false });
+      }
+    }
     if (response.status === 204) return undefined as T;
     let envelope: { success?: boolean; message?: string; data?: T };
     try { envelope = await response.json(); }
@@ -86,7 +142,6 @@ export class ApiClient {
     if (epoch !== this.epoch) throw new SessionChangedError();
     if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) throw new ApiError("API trả JSON không đúng định dạng.", response.status);
     if (!response.ok || envelope.success !== true) {
-      if (response.status === 401 && !anonymous) this.setSession(null);
       throw new ApiError(envelope.message || `Yêu cầu thất bại (HTTP ${response.status}).`, response.status);
     }
     return envelope.data as T;
@@ -105,7 +160,9 @@ export class ApiClient {
           this.session = { ...this.session, ...tokens };
           this.persist();
         } catch (error) {
-          if (epoch === this.epoch) this.setSession(null);
+          if (epoch === this.epoch && error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+            this.setSession(null);
+          }
           throw error;
         } finally {
           if (epoch === this.epoch) this.refreshPromise = null;
@@ -128,10 +185,12 @@ export class ApiClient {
     const previous = this.session;
     this.setSession(null);
     if (!previous) return;
+    try { this.sharedStorage()?.setItem(signOutKey(previous.accountId), crypto.randomUUID()); }
+    catch { /* The local session is already cleared. */ }
     try {
       await this.request("/api/auth/logout", {
         method: "POST", anonymous: true,
-        headers: { Authorization: `Bearer ${previous.accessToken}` }, body: { refreshToken: previous.refreshToken },
+        body: { refreshToken: previous.refreshToken },
       });
     } catch { /* Local logout must work even when the backend is offline. */ }
   }
