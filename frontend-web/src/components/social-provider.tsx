@@ -218,7 +218,7 @@ function useSocialState(session: Session | null) {
     if (purpose !== "CHAT" && !image && !video) throw new ApiError("Mục này chỉ nhận ảnh JPEG/PNG/GIF/WebP hoặc video MP4/WebM/MOV.", 0);
     const body = new FormData(); body.append("file", file); body.append("purpose", purpose);
     const uploaded = await api.request<{ id: string; url: string }>("/api/media/upload", { method: "POST", body });
-    const attachment: Attachment = { url: uploaded.url, name: file.name, type: image ? "image" : video ? "video" : "document" };
+    const attachment: Attachment = { id: uploaded.id, url: uploaded.url, name: file.name, type: image ? "image" : video ? "video" : "document" };
     const cached = uploadedFiles.current.get(file) || new Map<string, Attachment>();
     cached.set(purpose, attachment); uploadedFiles.current.set(file, cached);
     return attachment;

@@ -104,4 +104,51 @@ class JwtAuthenticationFilterTest {
         filter.filter(exchange, chain).block();
         verify(chain).filter(any());
     }
+
+    @Test
+    void allowsGuestPlaceReadsButStripsSpoofedIdentity() {
+        for (String path : List.of("/api/places/place-1", "/api/places/place-1/posts", "/api/places/place-1/rating")) {
+            var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
+                    .header("X-User-Id", "admin").header("X-User-Roles", "ADMIN").build());
+            filter.filter(exchange, chain).block();
+            var forwarded = org.mockito.ArgumentCaptor.forClass(ServerWebExchange.class);
+            verify(chain).filter(forwarded.capture());
+            var headers = forwarded.getValue().getRequest().getHeaders();
+            assertThat(headers.getFirst("X-User-Id")).isNull();
+            assertThat(headers.getFirst("X-User-Roles")).isNull();
+            org.mockito.Mockito.clearInvocations(chain);
+        }
+    }
+
+    @Test
+    void keepsValidViewerIdentityForPlacePostsAndDoesNotIgnoreAnInvalidToken() {
+        String access = tokenProvider.generateAccessToken("alice", List.of("USER"));
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/places/place-1/posts")
+                .header("Authorization", "Bearer " + access).build());
+        filter.filter(exchange, chain).block();
+        var forwarded = org.mockito.ArgumentCaptor.forClass(ServerWebExchange.class);
+        verify(chain).filter(forwarded.capture());
+        assertThat(forwarded.getValue().getRequest().getHeaders().getFirst("X-User-Id")).isEqualTo("alice");
+
+        org.mockito.Mockito.clearInvocations(chain);
+        var invalid = MockServerWebExchange.from(MockServerHttpRequest.get("/api/places/place-1/posts")
+                .header("Authorization", "Bearer invalid").build());
+        filter.filter(invalid, chain).block();
+        assertThat(invalid.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        verify(chain, never()).filter(any());
+    }
+
+    @Test
+    void requiresAuthenticationForPlaceManagementAndProposalCreation() {
+        for (var request : List.of(MockServerHttpRequest.patch("/api/places/place-1"),
+                MockServerHttpRequest.delete("/api/places/place-1"),
+                MockServerHttpRequest.post("/api/place-proposals"),
+                MockServerHttpRequest.get("/api/places/place-1/private"),
+                MockServerHttpRequest.get("/api/place-proposals"))) {
+            var exchange = MockServerWebExchange.from(request.build());
+            filter.filter(exchange, chain).block();
+            assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+        verify(chain, never()).filter(any());
+    }
 }

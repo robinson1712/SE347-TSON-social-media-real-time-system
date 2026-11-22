@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.dto.PageResponse;
+import com.socialapp.common.exception.ResourceNotFoundException;
 import com.socialapp.common.security.CurrentUserContext;
 import com.socialapp.post.entity.Post;
 import com.socialapp.post.service.PostService;
@@ -49,14 +50,14 @@ public class PlaceProposalController {
 
     @GetMapping("/api/places/{id}")
     public ApiResponse<PlaceProposalService.Place> place(@PathVariable String id) {
-        return ApiResponse.success(proposals.byId(id));
+        return ApiResponse.success(visiblePlace(id));
     }
 
     @GetMapping("/api/places/{id}/posts")
     public ApiResponse<PageResponse<Post>> placePosts(@PathVariable String id,
                                                        @RequestParam(defaultValue = "0") int page,
                                                        @RequestParam(defaultValue = "20") int size) {
-        proposals.byId(id);
+        visiblePlace(id);
         return ApiResponse.success(PageResponse.from(posts.getPublishedPostsAtPlace(id, CurrentUserContext.getUserId(),
                 PageRequest.of(page, size, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))))));
     }
@@ -71,6 +72,12 @@ public class PlaceProposalController {
     public ResponseEntity<Void> unsupportedManagementMethod() {
         PlaceProposalService.requireAdmin();
         return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).header("Allow", "GET, PATCH").build();
+    }
+
+    private PlaceProposalService.Place visiblePlace(String id) {
+        var place = proposals.byId(id);
+        if (!"ACTIVE".equals(place.recordStatus())) throw new ResourceNotFoundException("Place not found");
+        return place;
     }
 
     private JsonNode read(String body) {

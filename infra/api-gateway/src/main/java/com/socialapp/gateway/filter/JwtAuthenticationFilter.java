@@ -74,6 +74,13 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             return chain.filter(exchange);
         }
 
+        // Place detail can be read by guests; a supplied credential still goes through
+        // JWT validation so downstream review visibility keeps its viewer context.
+        if (HttpMethod.GET.equals(request.getMethod()) && !request.getHeaders().containsKey(HttpHeaders.AUTHORIZATION)
+                && isGuestPlaceRead(path)) {
+            return chain.filter(exchange);
+        }
+
         boolean socketUpgrade = HttpMethod.GET.equals(request.getMethod())
                 && "websocket".equalsIgnoreCase(request.getHeaders().getUpgrade())
                 && ("/ws/websocket".equals(path) || "/ws-notifications/websocket".equals(path));
@@ -112,6 +119,12 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
     private boolean isPublic(String path) {
         return PUBLIC_PATTERNS.stream().anyMatch(pattern -> pathMatcher.match(pattern, path));
+    }
+
+    private boolean isGuestPlaceRead(String path) {
+        return pathMatcher.match("/api/places/*", path)
+                || pathMatcher.match("/api/places/*/posts", path)
+                || pathMatcher.match("/api/places/*/rating", path);
     }
 
     private String resolveToken(ServerHttpRequest request, List<String> protocols) {

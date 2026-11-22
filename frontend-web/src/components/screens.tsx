@@ -659,6 +659,9 @@ export function ExploreScreen({ filter = "all" }: { filter?: string }) {
           <p className="page-intro">
             Find your people around the things you love.
           </p>
+          <Button asChild variant="outline" className="mb-4">
+            <Link href="/place-proposals/new" lang="vi">Đề xuất địa điểm</Link>
+          </Button>
           <div className="category-grid">
             {categories.map((category) => (
               <Link

@@ -3,6 +3,9 @@ package com.socialapp.post.place;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.socialapp.common.dto.ApiResponse;
+import com.socialapp.common.enums.Privacy;
+import com.socialapp.post.entity.Post;
+import com.socialapp.post.repository.PostRepository;
 import com.socialapp.post.client.MediaMetadataClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -58,6 +61,7 @@ class PlaceProposalIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper mapper;
+    @Autowired PostRepository posts;
     @MockBean MediaMetadataClient media;
     @MockBean KafkaTemplate<String, Object> kafka;
 
@@ -202,6 +206,26 @@ class PlaceProposalIntegrationTest {
                 .andExpect(jsonPath("$.data.publishStatus").doesNotExist());
         mvc.perform(acting(get("/api/posts/search").param("q", content), "bob", "USER"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.content[0].id").value(postId));
+    }
+
+    @Test
+    void guestReadsOnlyPublishedPublicReviewsForAnActivePlace() throws Exception {
+        String proposal = created(author, "guest-place", WITH_PIN).path("id").asText();
+        String id = data(send(PROPOSALS + "/" + proposal + "/decision", "admin", "ADMIN", "approve",
+                "{\"decision\":\"APPROVE\"}").andExpect(status().isOk())).path("placeId").asText();
+        posts.save(Post.builder().authorId(author).placeId(id).postType("REVIEW").publishStatus("PUBLISHED")
+                .privacy(Privacy.PUBLIC).content("Public app review").build());
+        posts.save(Post.builder().authorId(author).placeId(id).postType("REVIEW").publishStatus("PUBLISHED")
+                .privacy(Privacy.FRIENDS).content("Friends-only review").build());
+        mvc.perform(get("/api/places/" + id)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.location.address").value("Address A"));
+        mvc.perform(get("/api/places/" + id + "/posts")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(1))
+                .andExpect(jsonPath("$.data.content[0].content").value("Public app review"));
+
+        jdbc.update("update places set record_status = 'ARCHIVED' where id = ?", id);
+        mvc.perform(get("/api/places/" + id)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/places/" + id + "/posts")).andExpect(status().isNotFound());
     }
 
     private int countProposals() {

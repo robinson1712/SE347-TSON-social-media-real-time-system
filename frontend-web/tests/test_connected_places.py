@@ -1,0 +1,144 @@
+"""PB-13 browser tests with a deterministic Maps SDK and application HTTP fixture."""
+import base64
+from pathlib import Path
+import tempfile
+
+from test_connected_posts import BASE_URL, control
+from test_next import click, input_text, poll
+
+
+MAPS_DOUBLE = r"""
+(() => {
+  window.pb13MapsLoads = 0;
+  window.pb13GpsReads = 0;
+  Object.defineProperty(navigator, 'geolocation', {
+    configurable: true,
+    get() { window.pb13GpsReads++; throw new Error('Place did not need GPS'); },
+  });
+  const append = HTMLHeadElement.prototype.appendChild;
+  const point = (lat, lng) => ({lat: () => lat, lng: () => lng});
+  HTMLHeadElement.prototype.appendChild = function(node) {
+    if (!(node instanceof HTMLScriptElement) || !node.src.startsWith('https://maps.googleapis.com/maps/api/js?')) {
+      return append.call(this, node);
+    }
+    window.pb13MapsLoads++;
+    const callback = new URL(node.src).searchParams.get('callback');
+    queueMicrotask(() => {
+      if (sessionStorage.getItem('pb13-maps-mode') === 'invalid') {
+        window.gm_authFailure();
+        return;
+      }
+      class MapDouble {
+        constructor(element) {
+          this.listeners = {};
+          for (const [id, text, action] of [
+            ['pb13-test-map', 'Chọn vị trí thử', () => this.listeners.click?.({latLng: point(10.71, 106.61)})],
+            ['pb13-test-drag', 'Kéo ghim thử', () => {
+              const marker = window.pb13Marker;
+              if (!marker?.map || !marker.gmpDraggable) throw new Error('Expected a draggable marker on the map');
+              marker.position = point(10.77351234, 106.65987654);
+              marker.dispatchEvent(new Event('gmp-dragend'));
+            }],
+          ]) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.id = id;
+            button.textContent = text;
+            button.addEventListener('click', action);
+            element.appendChild(button);
+          }
+        }
+        addListener(name, listener) {
+          this.listeners[name] = listener;
+          if (name === 'tilesloaded') queueMicrotask(() => this.listeners[name]?.({}));
+          return { remove: () => delete this.listeners[name] };
+        }
+        getCenter() { return point(10.7, 106.6); }
+        getMapCapabilities() { return {isAdvancedMarkersAvailable: true}; }
+      }
+      class MarkerDouble extends EventTarget {
+        constructor(options) { super(); Object.assign(this, options); window.pb13Marker = this; }
+      }
+      window.google = { maps: { Map: MapDouble, marker: { AdvancedMarkerElement: MarkerDouble } } };
+      window[callback]();
+    });
+    return node;
+  };
+})();
+"""
+
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aNioAAAAASUVORK5CYII="
+
+
+async def fill(browser, name, image, address=""):
+    await poll(browser, "document.querySelector('#proposal-name')", "proposal form")
+    await input_text(browser, "#proposal-name", name)
+    await browser.evaluate("document.querySelector('#proposal-category').value = 'cafe'")
+    if address:
+        await input_text(browser, "#proposal-address", address)
+    doc = await browser.send("DOM.getDocument")
+    chosen = await browser.send("DOM.querySelector", {"nodeId": doc["root"]["nodeId"], "selector": "#proposal-images"})
+    await browser.send("DOM.setFileInputFiles", {"nodeId": chosen["nodeId"], "files": [str(image)]})
+    await poll(browser, "document.querySelector('#proposal-images').files.length === 1", "one actual upload file is selected")
+
+
+async def check_place(browser):
+    await poll(browser,
+               "document.querySelector('#place-name')?.textContent === 'Café từ SE347'"
+               " && document.querySelector('#place-address')?.textContent.includes('268 Lý Thường Kiệt')"
+               " && document.querySelector('#place-rating')?.textContent.includes('4,25/5')"
+               " && document.querySelector('#place-reviews')?.textContent.includes('Đánh giá từ dữ liệu ứng dụng')",
+               "Place shows application name, address, R and Review", 20)
+    assert await browser.evaluate("window.pb13MapsLoads === 0 && window.pb13GpsReads === 0")
+
+
+async def run(browser):
+    await browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": MAPS_DOUBLE})
+    await browser.send("Page.navigate", {"url": BASE_URL + "/places/place-test"})
+    await check_place(browser)
+    reads = [r for r in control("/__test/state")["requests"] if r["path"].startswith("/api/places/")]
+    assert len(reads) == 3 and all(r["viewer"] == "guest" for r in reads)
+    print("PASS guest reads Place and app ratings without loading Maps or requesting GPS", flush=True)
+
+    await browser.send("Page.navigate", {"url": BASE_URL + "/login"})
+    await poll(browser, "document.querySelector('#login-email')", "login form")
+    await input_text(browser, "#login-email", "son@example.test")
+    await input_text(browser, "#login-password", "Passw0rd!test")
+    await click(browser, ".login-submit")
+    await poll(browser, "document.querySelector('.profile-name')", "authenticated shell", 30)
+    await browser.send("Page.navigate", {"url": BASE_URL + "/explore"})
+    await poll(browser, "document.querySelector('a[href=\"/place-proposals/new\"]')", "proposal entry point from Explore")
+    await click(browser, 'a[href="/place-proposals/new"]')
+
+    with tempfile.TemporaryDirectory(prefix="pb13-photo-") as folder:
+        image = Path(folder) / "place.png"
+        image.write_bytes(base64.b64decode(PNG))
+        await fill(browser, "Café đã kéo ghim", image)
+        await poll(browser, "document.querySelector('#pb13-test-map') && document.querySelector('[aria-label=\"Bản đồ chọn vị trí\"]').getAttribute('aria-busy') === 'false'", "Maps script and draggable marker loaded")
+        await click(browser, "#pb13-test-map")
+        await poll(browser, "document.querySelector('#proposal-selected-pin')?.textContent.includes('10.710000')", "click selects initial pin")
+        await click(browser, "#pb13-test-drag")
+        await poll(browser, "document.querySelector('#proposal-selected-pin')?.textContent.includes('10.773512')", "drag updates pin")
+        control("/__test/fail-next", {"path": "/api/place-proposals", "method": "POST", "message": "Đường truyền gián đoạn"})
+        await click(browser, '#place-proposal-form button[type=submit]')
+        await poll(browser, "document.querySelector('#proposal-error')?.textContent.includes('Đường truyền gián đoạn')", "retryable proposal failure")
+        await click(browser, '#place-proposal-form button[type=submit]')
+        await poll(browser, "document.querySelector('#proposal-saved')", "retry sends the proposal", 20)
+        state = control("/__test/state")
+        writes = [r for r in state["requests"] if r["path"] == "/api/place-proposals"]
+        assert len(writes) == 2 and writes[0]["idempotencyKey"] == writes[1]["idempotencyKey"]
+        assert len(state["uploads"]) == 1 and len(state["proposals"]) == 1
+        assert writes[1]["body"]["latitude"] == 10.77351234 and writes[1]["body"]["longitude"] == 106.65987654
+        print("PASS final drag coordinates, uploaded image ID and identical retry key", flush=True)
+
+        await browser.evaluate("sessionStorage.setItem('pb13-maps-mode', 'invalid')")
+        await browser.send("Page.navigate", {"url": BASE_URL + "/places/place-test"})
+        await check_place(browser)
+        await browser.send("Page.navigate", {"url": BASE_URL + "/place-proposals/new"})
+        await poll(browser, "document.querySelector('#proposal-map-fallback') && window.pb13MapsLoads === 1", "an invalid Maps key shows the address fallback")
+        await fill(browser, "Café chỉ có địa chỉ", image, address="123 Nguyễn Huệ")
+        await click(browser, '#place-proposal-form button[type=submit]')
+        await poll(browser, "document.querySelector('#proposal-saved')", "address-only proposal is accepted", 20)
+        body = control("/__test/state")["proposals"][-1]["body"]
+        assert body["address"] == "123 Nguyễn Huệ" and "latitude" not in body and "longitude" not in body
+        print("PASS Maps authentication failure preserves Place content and address-only submission", flush=True)

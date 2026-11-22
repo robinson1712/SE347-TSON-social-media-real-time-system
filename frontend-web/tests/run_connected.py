@@ -1,7 +1,9 @@
 """Run production Next against the test HTTP/STOMP fixture, never a cloud service.
 
 Build first with GATEWAY_UPSTREAM=http://127.0.0.1:3399 and
-NEXT_PUBLIC_WS_BASE_URL=http://127.0.0.1:3399, then run this file.
+NEXT_PUBLIC_WS_BASE_URL=http://127.0.0.1:3399,
+NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=test-only-maps-key and
+NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID=test-only-map-id, then run this file.
 These tests validate browser integration contracts, not the live Java runtime.
 """
 import asyncio
@@ -156,8 +158,8 @@ async def main():
                 owned.append((name, process, logfile))
                 await wait_http(url, process)
             print(f'Connected fixture regressions: {BASE_URL}; fixture {FIXTURE_URL} (not live Java)', flush=True)
-            modules = sys.argv[1:] or ['test_connected_posts', 'test_connected_screens', 'test_connected_chat']
-            assert set(modules) <= {'test_connected_posts', 'test_connected_screens', 'test_connected_chat'}, 'Unknown connected test module'
+            modules = sys.argv[1:] or ['test_connected_posts', 'test_connected_screens', 'test_connected_chat', 'test_connected_places']
+            assert set(modules) <= {'test_connected_posts', 'test_connected_screens', 'test_connected_chat', 'test_connected_places'}, 'Unknown connected test module'
             for name in modules:
                 control('/__test/reset', {})
                 start = time.monotonic()
