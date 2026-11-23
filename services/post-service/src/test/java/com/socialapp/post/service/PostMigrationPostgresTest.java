@@ -47,7 +47,7 @@ class PostMigrationPostgresTest {
     void cleanDatabaseRunsBothMigrationsAndEnforcesConstraints() throws Exception {
         inSchema(schema -> {
             var flyway = flyway(schema, false);
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(4);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(5);
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             var seedJdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
             assertThat(seedJdbc.queryForList("select id from " + schema + ".categories order by id", String.class))
@@ -107,7 +107,7 @@ class PostMigrationPostgresTest {
                 tx.commit();
             }
             assertThatThrownBy(() -> flyway(schema, false).migrate()).isInstanceOf(FlywayException.class);
-            assertThat(flyway(schema, true).migrate().migrationsExecuted).isEqualTo(3);
+            assertThat(flyway(schema, true).migrate().migrationsExecuted).isEqualTo(4);
             assertThat(flyway(schema, false).migrate().migrationsExecuted).isZero();
 
             try (var factory = hibernate(schema, "validate"); var session = factory.openSession()) {
@@ -310,6 +310,155 @@ class PostMigrationPostgresTest {
                 session.clear();
                 assertThat(repository.findById("typed").orElseThrow().getContent()).isNull();
             }
+        });
+    }
+
+    @Test
+    void repeatedApprovalCannotCreateSecondPlaceForOneProposal() throws Exception {
+        inSchema(schema -> {
+            flyway(schema, false).migrate();
+            execute(schema, "insert into place_proposals(id,proposer_id,name,primary_category_id) values ('p1','alice','Cafe','cafe'),('p2','bob','Cafe','cafe')");
+            execute(schema, "insert into places(id,name,primary_category_id,source_proposal_id) values ('place-1','Cafe','cafe','p1')");
+            // A replayed approval of p1 must not produce a second Place.
+            assertRejected(schema, "23505", "insert into places(id,name,primary_category_id,source_proposal_id) values ('place-2','Cafe','cafe','p1')");
+            assertRejected(schema, "23503", "insert into places(id,name,primary_category_id,source_proposal_id) values ('place-3','Cafe','cafe','missing')");
+            execute(schema, "update place_proposals set status='APPROVED', place_id='place-1' where id='p1'");
+            // Another proposal cannot be approved onto the same Place row.
+            assertRejected(schema, "23505", "update place_proposals set status='APPROVED', place_id='place-1' where id='p2'");
+            // APPROVED always carries a Place, PENDING never does.
+            assertRejected(schema, "23514", "update place_proposals set status='APPROVED' where id='p2'");
+            // Branches of the same chain stay separate rows.
+            execute(schema, "insert into places(id,name,primary_category_id,address) values ('branch-2','Cafe','cafe','Other street')");
+
+            var jdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
+            assertThat(jdbc.queryForList("select indexname from pg_indexes where schemaname = ?", String.class, schema))
+                    .contains("uq_places_source_proposal", "uq_place_proposals_place", "idx_places_active_name",
+                            "idx_places_active_category", "idx_place_secondary_categories_category",
+                            "idx_place_proposals_pending", "idx_place_proposals_proposer", "idx_community_ratings_rater",
+                            "idx_review_attribute_answers_attribute", "idx_posts_place_status", "idx_posts_proposal_status");
+        });
+    }
+
+    @Test
+    void integrityUpgradeKeepsExistingPlaceDataAndLinksApprovedProposals() throws Exception {
+        inSchema(schema -> {
+            assertThat(Flyway.configure().dataSource(url, user, password).defaultSchema(schema).target("4").load()
+                    .migrate().migrationsExecuted).isEqualTo(4);
+            execute(schema, "insert into places(id,name,primary_category_id,address) values ('approved','Cafe','cafe','A'),('manual','Cafe','cafe','B')");
+            execute(schema, "insert into place_proposals(id,proposer_id,name,primary_category_id,status,place_id) values ('p1','alice','Cafe','cafe','APPROVED','approved')");
+            execute(schema, "insert into place_proposals(id,proposer_id,name,primary_category_id) values ('p2','bob','Cafe','cafe')");
+            execute(schema, "insert into posts(id,author_id,privacy,post_type,place_proposal_id,publish_status,version,edit_count) values ('pending','bob','PUBLIC','SHARE','p2','PENDING_PLACE',1,0)");
+            assertThat(flyway(schema, false).migrate().migrationsExecuted).isOne();
+            var jdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
+            assertThat(jdbc.queryForList("select id || ':' || coalesce(source_proposal_id,'-') from " + schema + ".places order by id", String.class))
+                    .containsExactly("approved:p1", "manual:-");
+            assertThat(jdbc.queryForObject("select publish_status from " + schema + ".posts where id='pending'", String.class))
+                    .isEqualTo("PENDING_PLACE");
+        });
+    }
+
+    @Test
+    void concurrentRatingsKeepOneEffectiveScorePerRaterAndReview() throws Exception {
+        inSchema(schema -> {
+            flyway(schema, false).migrate();
+            execute(schema, "insert into places(id,name,primary_category_id) values ('place','Cafe','cafe')");
+            execute(schema, "insert into posts(id,author_id,privacy,post_type,place_id,publish_status,published_at,version) values ('review','author','PUBLIC','REVIEW','place','PUBLISHED',now(),1)");
+            execute(schema, "insert into review_data(post_id,author_score) values ('review',4)");
+            var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+            var ready = new java.util.concurrent.CountDownLatch(2);
+            var start = new java.util.concurrent.CountDownLatch(1);
+            try {
+                java.util.function.IntFunction<java.util.concurrent.Callable<String>> rate = score -> () -> {
+                    ready.countDown();
+                    start.await();
+                    try {
+                        execute(schema, "insert into community_ratings(review_post_id,rater_id,score) values ('review','viewer'," + score + ")");
+                        return "ok";
+                    } catch (SQLException e) {
+                        return e.getSQLState();
+                    }
+                };
+                var a = executor.submit(rate.apply(4));
+                var b = executor.submit(rate.apply(5));
+                assertThat(ready.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                start.countDown();
+                assertThat(List.of(a.get(10, java.util.concurrent.TimeUnit.SECONDS), b.get(10, java.util.concurrent.TimeUnit.SECONDS)))
+                        .containsExactlyInAnyOrder("ok", "23505");
+            } finally {
+                start.countDown();
+                executor.shutdownNow();
+            }
+            var jdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
+            assertThat(jdbc.queryForObject("select count(*) from " + schema + ".community_ratings", Integer.class)).isOne();
+            assertRejected(schema, "23503", "insert into community_ratings(review_post_id,rater_id,score) values ('missing','viewer',3)");
+        });
+    }
+
+    @Test
+    void brokenRelationRollsBackWholeReviewWrite() throws Exception {
+        inSchema(schema -> {
+            flyway(schema, false).migrate();
+            execute(schema, "insert into places(id,name,primary_category_id) values ('place','Cafe','cafe')");
+            try (var connection = DriverManager.getConnection(url, user, password)) {
+                connection.setSchema(schema);
+                connection.setAutoCommit(false);
+                try (var statement = connection.createStatement()) {
+                    statement.execute("insert into posts(id,author_id,privacy,post_type,place_id,publish_status,published_at,version) values ('review','author','PUBLIC','REVIEW','place','PUBLISHED',now(),1)");
+                    statement.execute("insert into review_data(post_id,author_score) values ('review',5)");
+                    assertThatThrownBy(() -> statement.execute(
+                            "insert into review_attribute_answers(review_post_id,attribute_id,score) values ('review','unknown-attribute',4)"))
+                            .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("23503"));
+                }
+                connection.rollback();
+            }
+            var jdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
+            assertThat(jdbc.queryForObject("select count(*) from " + schema + ".posts", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from " + schema + ".review_data", Integer.class)).isZero();
+            // A typed post that points at no Place/Proposal is rejected outright.
+            assertRejected(schema, "23514", "insert into posts(id,author_id,privacy,post_type,publish_status,version,edit_count) values ('orphan','author','PUBLIC','SHARE','PUBLISHING',1,0)");
+            assertRejected(schema, "23503", "insert into posts(id,author_id,privacy,post_type,place_id,publish_status,version,edit_count) values ('ghost','author','PUBLIC','SHARE','missing','PUBLISHING',1,0)");
+        });
+    }
+
+    @Test
+    void failedMigrationLeavesNoPartialChangeAndKeepsHistory() throws Exception {
+        inSchema(schema -> {
+            try (var factory = hibernate(schema, "update"); var session = factory.openSession()) {
+                var tx = session.beginTransaction();
+                session.persist(Post.builder().id("legacy").authorId("author").content("old post").privacy(Privacy.PUBLIC).build());
+                tx.commit();
+            }
+            assertThat(flyway(schema, true).migrate().migrationsExecuted).isEqualTo(4);
+            var jdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
+            String history = "select count(*) from " + schema + ".flyway_schema_history";
+            int historyBefore = jdbc.queryForObject(history, Integer.class);
+
+            var broken = java.nio.file.Files.createTempDirectory("post-broken-migration");
+            try {
+                java.nio.file.Files.writeString(broken.resolve("V900__broken_midway.sql"), """
+                        create table half_done(id int primary key);
+                        alter table posts add column half_done_flag boolean;
+                        update posts set content = 'overwritten';
+                        insert into places(id,name,primary_category_id) values ('x','X','missing-category');
+                        """);
+                var failing = Flyway.configure().dataSource(url, user, password).defaultSchema(schema)
+                        .locations("classpath:db/migration", "filesystem:" + broken.toAbsolutePath()).load();
+                assertThatThrownBy(failing::migrate).isInstanceOf(FlywayException.class);
+            } finally {
+                try (var files = java.nio.file.Files.list(broken)) {
+                    for (var file : files.toList()) java.nio.file.Files.delete(file);
+                }
+                java.nio.file.Files.delete(broken);
+            }
+
+            assertThat(jdbc.queryForObject("select count(*) from information_schema.tables where table_schema=? and table_name='half_done'", Integer.class, schema)).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from information_schema.columns where table_schema=? and table_name='posts' and column_name='half_done_flag'", Integer.class, schema)).isZero();
+            assertThat(jdbc.queryForObject("select content from " + schema + ".posts where id='legacy'", String.class)).isEqualTo("old post");
+            assertThat(jdbc.queryForObject(history, Integer.class)).isEqualTo(historyBefore);
+            assertThat(jdbc.queryForObject("select count(*) from " + schema + ".flyway_schema_history where version='900'", Integer.class)).isZero();
+            // After the faulty script is removed the schema is already current; nothing reruns or is lost.
+            assertThat(flyway(schema, false).migrate().migrationsExecuted).isZero();
+            assertThat(flyway(schema, false).validateWithResult().validationSuccessful).isTrue();
         });
     }
 

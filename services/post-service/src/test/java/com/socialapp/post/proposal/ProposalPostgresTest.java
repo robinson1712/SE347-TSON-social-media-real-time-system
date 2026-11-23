@@ -85,6 +85,29 @@ class ProposalPostgresTest extends ProposalApiTest {
         } finally { start.countDown(); executor.shutdownNow(); }
     }
 
+    @Test void concurrentApprovalsWithDifferentKeysCreateOnePlace() throws Exception {
+        image("alice","image/jpeg");
+        var proposal=create(request("Địa chỉ",10.7,106.6,List.of("img")));
+        var executor=java.util.concurrent.Executors.newFixedThreadPool(2);
+        var ready=new java.util.concurrent.CountDownLatch(2);
+        var start=new java.util.concurrent.CountDownLatch(1);
+        try {
+            java.util.function.Function<String,java.util.concurrent.Callable<String>> approve=key->()-> {
+                com.socialapp.common.security.CurrentUserContext.setForTests("admin",List.of("ADMIN"));
+                try { ready.countDown(); start.await();
+                    return service.approve(proposal.id(),new ProposalRequest.Decision("APPROVE",null),key).status();
+                } catch (ProposalFailure e) { return e.code;
+                } finally { com.socialapp.common.security.CurrentUserContext.clearForTests(); }
+            };
+            var a=executor.submit(approve.apply("approve-a")); var b=executor.submit(approve.apply("approve-b"));
+            assertThat(ready.await(5,java.util.concurrent.TimeUnit.SECONDS)).isTrue(); start.countDown();
+            assertThat(List.of(a.get(10,java.util.concurrent.TimeUnit.SECONDS),b.get(10,java.util.concurrent.TimeUnit.SECONDS)))
+                .containsExactlyInAnyOrder("APPROVED","PROPOSAL_ALREADY_DECIDED");
+        } finally { start.countDown(); executor.shutdownNow(); }
+        assertThat(jdbc.queryForObject("select count(*) from places",Integer.class)).isOne();
+        assertThat(jdbc.queryForObject("select source_proposal_id from places",String.class)).isEqualTo(proposal.id());
+    }
+
     @Test void committedReplayAndPayloadConflictDoNotDependOnMediaAvailability() {
         image("alice","image/jpeg");
         var req=request("X",null,null,List.of("img"));
