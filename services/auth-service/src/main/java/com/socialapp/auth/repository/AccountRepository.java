@@ -13,6 +13,8 @@ public interface AccountRepository extends JpaRepository<Account, String> {
     // Lock only the account row; eager roles must not cause FOR UPDATE on an outer join.
     @Query(value="select * from accounts where email=:email for update",nativeQuery=true)
     Optional<Account> findByEmailForUpdate(@Param("email") String email);
+    @Query(value="select * from accounts where id=:id for update",nativeQuery=true)
+    Optional<Account> findByIdForUpdate(@Param("id") String id);
     boolean existsByEmail(String email);
     boolean existsByPhoneAndStatus(String phone, AccountStatus status);
 

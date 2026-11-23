@@ -145,7 +145,9 @@ public class AuthService {
 
     @Transactional
     public AuthResponse login(LoginRequest request) {
-        Account account = accountRepository.findByEmail(request.email())
+        // Same row lock as password change/reset: a login racing a change either finishes first
+        // (its refresh token is then revoked by the change) or waits and verifies the new hash.
+        Account account = accountRepository.findByEmailForUpdate(request.email())
                 .orElseThrow(() -> new UnauthorizedException("Invalid credentials"));
 
         if (!passwordEncoder.matches(request.password(), account.getPasswordHash())) {
@@ -192,6 +194,11 @@ public class AuthService {
         Account account = accountRepository.findById(accountId)
                 .orElseThrow(() -> new ResourceNotFoundException("Account not found"));
         return new AccountResponse(account.getId(), account.getEmail(), account.getRoles(), account.getStatus());
+    }
+
+    /** New token pair for an account whose credentials the caller has just verified. */
+    public AuthResponse startSession(Account account) {
+        return issueTokens(account);
     }
 
     private AuthResponse issueTokens(Account account) {

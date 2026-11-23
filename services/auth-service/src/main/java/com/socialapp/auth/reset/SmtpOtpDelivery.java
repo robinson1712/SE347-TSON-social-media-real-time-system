@@ -26,7 +26,7 @@ public class SmtpOtpDelivery {
         if (!ready()) throw unavailable();
         var message=new SimpleMailMessage();
         message.setFrom(from); message.setTo(email);
-        message.setSubject("Mã đặt lại mật khẩu SE214");
+        message.setSubject("Mã đặt lại mật khẩu VibeSocial");
         message.setText("Mã OTP: "+otp+"\nHết hạn lúc: "+EXPIRY.format(expiresAt)+" (giờ Việt Nam, UTC+7)\nKhông chia sẻ mã này với người khác.");
         try { sender.getObject().send(message); }
         catch (RuntimeException ex) { throw unavailable(); }
