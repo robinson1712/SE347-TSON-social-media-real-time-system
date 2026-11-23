@@ -12,7 +12,9 @@ const signOutKey = (accountId: string) => SIGN_OUT_PREFIX + accountId;
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) { super(message); this.status = status; this.name = "ApiError"; }
+  /** Machine-readable backend error code (e.g. INVALID_REVIEW_SCORE), when the API sent one. */
+  code?: string;
+  constructor(message: string, status: number, code?: string) { super(message); this.status = status; this.code = code; this.name = "ApiError"; }
 }
 export class SessionChangedError extends Error {
   constructor() { super("Phiên đăng nhập đã thay đổi. Vui lòng thử lại."); this.name = "SessionChangedError"; }
@@ -191,13 +193,14 @@ export class ApiClient {
       }
     }
     if (response.status === 204) return undefined as T;
-    let envelope: { success?: boolean; message?: string; data?: T };
+    let envelope: { success?: boolean; message?: string; code?: unknown; data?: T };
     try { envelope = await response.json(); }
     catch { throw new ApiError(`API không trả JSON (HTTP ${response.status}). Kiểm tra gateway/proxy.`, response.status); }
     if (epoch !== this.epoch) throw new SessionChangedError();
     if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) throw new ApiError("API trả JSON không đúng định dạng.", response.status);
     if (!response.ok || envelope.success !== true) {
-      throw new ApiError(envelope.message || `Yêu cầu thất bại (HTTP ${response.status}).`, response.status);
+      throw new ApiError(envelope.message || `Yêu cầu thất bại (HTTP ${response.status}).`, response.status,
+        typeof envelope.code === "string" ? envelope.code : undefined);
     }
     return envelope.data as T;
   }
