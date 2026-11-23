@@ -38,6 +38,9 @@ public class PasswordChangeService {
         var account = accounts.findByIdForUpdate(accountId)
                 .filter(found -> found.getStatus() == AccountStatus.ACTIVE)
                 .orElseThrow(() -> new UnauthorizedException("Not authenticated"));
+        // Concurrent requests can all pass the check above; failures recorded while they
+        // waited for the row lock must still stop them before the password is compared.
+        if (limiter.blocked(accountId)) throw limited();
         if (currentPassword == null || !encoder.matches(currentPassword, account.getPasswordHash())) {
             // Same budget as OTP: maxAttempts wrong answers are rejected, later attempts are throttled.
             limiter.recordFailure(accountId);

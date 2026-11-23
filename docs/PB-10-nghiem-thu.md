@@ -40,6 +40,7 @@ Khi vượt ngưỡng thử sai, response có dạng `{"success":false,"code":"R
 - Trang **Settings** có form "Đổi mật khẩu" (mật khẩu hiện tại, mật khẩu mới, nhập lại). Form kiểm tra khớp xác nhận trước khi gọi API, xóa các ô mật khẩu sau khi thành công, không lưu mật khẩu vào browser storage.
 - Chỉ thành công khi mật khẩu hiện tại đúng và mật khẩu mới đạt chính sách: 8 ký tự trở lên, tối đa 72 byte UTF-8, khác mật khẩu hiện tại. Sai mật khẩu hiện tại trả `400` và không đăng xuất người dùng.
 - Mật khẩu hiện tại sai quá 5 lần trong 10 phút (dùng cùng ngưỡng với OTP) thì lần thứ 6 trả `429 RATE_LIMITED`, kể cả khi lần đó nhập đúng.
+- Ngưỡng được kiểm tra lại sau khi lấy khóa dòng tài khoản, nên nhiều yêu cầu sai gửi đồng thời cũng không vượt quá 5 lần đối chiếu mật khẩu.
 - Request DTO che dữ liệu khi `toString()`; lỗi parse JSON hoặc lỗi không mong đợi của các endpoint mật khẩu trả thông báo cố định, không lặp lại nội dung request.
 
 ## AC4 — Phiên và đăng nhập sau khi đổi
@@ -52,6 +53,8 @@ Chính sách thu hồi, áp dụng giống nhau cho đặt lại bằng OTP và 
 - Đặt lại bằng OTP không cấp token; người dùng đăng nhập lại bằng mật khẩu mới. Mã đã dùng không cấp được token hay đổi mật khẩu lần nữa.
 - Đổi mật khẩu trong phiên cũng vô hiệu hóa OTP đặt lại đang chờ.
 - Mật khẩu cũ không đăng nhập được; mật khẩu mới đăng nhập bình thường.
+- Login dùng cùng khóa dòng tài khoản (`FOR UPDATE`) với đổi/đặt lại mật khẩu: login chạy song song hoặc chờ thao tác đổi xong rồi đối chiếu với mật khẩu mới, hoặc hoàn tất trước và refresh token của nó bị thao tác đổi thu hồi.
+- Ở client, kết quả refresh gửi bằng refresh token đã được thay (sau khi đổi mật khẩu) bị bỏ qua: `401` từ token cũ không xóa phiên mới, yêu cầu gốc được gửi lại bằng token mới.
 
 ## AC5 — Thời hạn OTP và giới hạn thử lại
 
@@ -65,9 +68,9 @@ Chính sách thu hồi, áp dụng giống nhau cho đặt lại bằng OTP và 
 |---|---|
 | `PasswordResetApiTest` | AC1, AC2, AC5: không lộ email, hash OTP, mốc 10 phút, lần sai thứ 6 trả `RATE_LIMITED`, mã đã dùng, thu hồi phiên |
 | `PasswordChangeApiTest` | AC3, AC4: sai/đúng mật khẩu hiện tại, chính sách mật khẩu, giới hạn thử sai, thu hồi refresh token, không lộ mật khẩu |
-| `PasswordResetPostgresTest`, `PasswordChangePostgresTest` | Chạy lại các bộ trên với PostgreSQL thật, thêm kiểm tra yêu cầu đồng thời |
+| `PasswordResetPostgresTest`, `PasswordChangePostgresTest` | Chạy lại các bộ trên với PostgreSQL thật, thêm kiểm tra đồng thời: xác nhận OTP, đổi mật khẩu, login trong lúc đổi mật khẩu (hai thứ tự), nhiều lần nhập sai mật khẩu hiện tại cùng lúc |
 | `JwtAuthenticationFilterTest` | Reset là public; đổi mật khẩu bắt buộc JWT và chỉ chuyển tiếp danh tính từ token |
-| `frontend-web/tests/api.test.mjs` | API client: đổi mật khẩu có Bearer, giữ phiên khi lỗi, bỏ qua kết quả nếu đã đăng xuất |
+| `frontend-web/tests/api.test.mjs` | API client: đổi mật khẩu có Bearer, giữ phiên khi lỗi, bỏ qua kết quả nếu đã đăng xuất, refresh bằng token cũ không đăng xuất tab vừa đổi mật khẩu |
 | `test_connected_password_reset.py`, `test_connected_password_change.py` | Luồng trình duyệt trên fixture: lỗi cấu hình, OTP sai, `429`, thành công, xóa dữ liệu nhạy cảm, đăng nhập lại bằng mật khẩu mới |
 
 Chạy test PostgreSQL: đặt `RUN_NATIVE_POSTGRES_TESTS=true`, `AUTH_TEST_POSTGRES_URL`, `DB_USER`, `DB_PASSWORD`.
