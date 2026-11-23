@@ -1,0 +1,92 @@
+name: Publish staging bootstrap bundle
+
+# The repository is private, so the VM cannot download startup scripts from GitHub.
+# This workflow packs the files apply-startup-fix.sh needs at one reviewed SHA and stores
+# them in the private release container, where the VM reads them with its managed identity.
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Full 40-character commit SHA reviewed for staging
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: staging-bootstrap-${{ inputs.revision }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: vars.STAGING_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: staging
+    env:
+      REVISION: ${{ inputs.revision }}
+    steps:
+      - name: Require a full commit SHA
+        run: |
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo 'revision must be a full 40-character commit SHA'; exit 1; }
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+
+      - name: Confirm the checkout is exactly that SHA
+        run: test "$(git rev-parse HEAD)" = "$REVISION"
+
+      - name: Pack bootstrap files reproducibly
+        run: |
+          printf '%s\n' "$REVISION" > REVISION
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner --mode='u+rw,go+r,go-w' -cf - \
+            REVISION \
+            infra/azure/install-auto-update.sh \
+            infra/azure/deploy_agent.py \
+            infra/no-docker/linux/start.sh \
+            infra/no-docker/linux/wait-health.sh \
+            infra/azure/install-native-redis.sh \
+            infra/azure/configure_native_redis.py \
+            | gzip -n > "$RUNNER_TEMP/bootstrap.tar.gz"
+          sha256sum "$RUNNER_TEMP/bootstrap.tar.gz" | cut -d ' ' -f 1 > "$RUNNER_TEMP/bootstrap.sha256"
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_BACKEND_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Upload immutable bundle to the private release container
+        env:
+          AZURE_STORAGE_ACCOUNT: ${{ vars.AZURE_RELEASE_STORAGE_ACCOUNT }}
+        run: |
+          checksum=$(cat "$RUNNER_TEMP/bootstrap.sha256")
+          exists=$(az storage blob exists --account-name "$AZURE_STORAGE_ACCOUNT" --container-name releases \
+            --name "bootstrap/$REVISION.sha256" --auth-mode login --only-show-errors --query exists -o tsv)
+          if [ "${exists,,}" = "true" ]; then
+            az storage blob download --account-name "$AZURE_STORAGE_ACCOUNT" --container-name releases \
+              --name "bootstrap/$REVISION.sha256" --file "$RUNNER_TEMP/existing.sha256" \
+              --auth-mode login --only-show-errors --output none
+            if [ "$(tr -d '[:space:]' < "$RUNNER_TEMP/existing.sha256")" != "$checksum" ]; then
+              echo "A different bootstrap bundle is already published for $REVISION."
+              exit 1
+            fi
+            echo "Bootstrap bundle for $REVISION already published with the same checksum."
+          elif [ "${exists,,}" = "false" ]; then
+            az storage blob upload --account-name "$AZURE_STORAGE_ACCOUNT" --container-name releases \
+              --name "bootstrap/$REVISION.tar.gz" --file "$RUNNER_TEMP/bootstrap.tar.gz" \
+              --auth-mode login --overwrite false --only-show-errors --output none
+            # The checksum is written last: the VM treats a bundle without it as not published.
+            az storage blob upload --account-name "$AZURE_STORAGE_ACCOUNT" --container-name releases \
+              --name "bootstrap/$REVISION.sha256" --file "$RUNNER_TEMP/bootstrap.sha256" \
+              --auth-mode login --overwrite false --only-show-errors --output none
+          else
+            echo "Cannot determine whether the bootstrap bundle exists."
+            exit 1
+          fi
+          echo "### Staging bootstrap bundle" >> "$GITHUB_STEP_SUMMARY"
+          echo "Revision \`$REVISION\`, sha256 \`$checksum\`. Run apply-startup-fix.sh on the VM with this SHA." >> "$GITHUB_STEP_SUMMARY"

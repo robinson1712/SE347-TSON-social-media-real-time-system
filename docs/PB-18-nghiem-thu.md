@@ -24,7 +24,8 @@ Tài liệu đối chiếu tiêu chí chấp nhận của PB-18 với mã nguồ
 |---|---|
 | URL | `/api/media/{uuid}/content/media.<đuôi>`; không chứa userId, tên tệp gốc hay endpoint của kho lưu trữ |
 | Object key | `POST/{uuid}`; không chứa userId hay tên tệp gốc |
-| Metadata trong ảnh | `ImageMetadataStripper` gỡ EXIF (GPS, tên máy, Artist…), XMP, IPTC, comment, text chunk PNG, `tIME`, chunk EXIF/XMP của WebP, comment/XMP của GIF trước khi lưu. JPEG chỉ giữ giá trị hướng xoay để ảnh không bị lật. Dữ liệu điểm ảnh được giữ nguyên byte, không nén lại |
+| API metadata | `GET /api/media/{id}` trả `ownerId = null` cho người xem không phải chủ sở hữu (kể cả người có quyền đọc ảnh). Quyền đọc ảnh không đổi; chủ sở hữu và lời gọi nội bộ giữa service (không có người xem) vẫn nhận `ownerId` để kiểm tra quyền sở hữu |
+| Metadata trong ảnh | `ImageMetadataStripper` gỡ EXIF (GPS, tên máy, Artist…), XMP, IPTC, comment, text chunk PNG, `tIME`, chunk EXIF/XMP của WebP, comment/XMP của GIF trước khi lưu. JPEG được lọc đến hết ảnh: với JPEG progressive/nhiều scan, các segment APPn/COM nằm giữa các scan cũng bị gỡ, dữ liệu nối sau `EOI` bị bỏ. JPEG chỉ giữ giá trị hướng xoay để ảnh không bị lật. Dữ liệu điểm ảnh được giữ nguyên byte, không nén lại |
 | Cache | `private, no-store`, `Vary: Authorization`; Blob URL chỉ tồn tại trong phiên đang mở |
 
 Giới hạn còn lại: metadata bên trong file video (MP4/WebM/MOV) chưa được gỡ. Media cũ tải lên trước thay đổi này vẫn giữ URL và object key cũ.
@@ -51,7 +52,7 @@ Gói backend được build từ đúng SHA đã kiểm tra, upload `packages/<S
 - Cấu hình runtime đến từ GitHub **environment secret** `BACKEND_ENV_PS1` của environment `staging` và Azure OIDC; repository không chứa khóa dịch vụ. Package chứa cấu hình chỉ nằm trong Blob private.
 - Sau khi publish, receipt ở trạng thái `PENDING_VM_VERIFICATION`. `infra/azure/release_evidence.py` chỉ ghi `PASS` khi `active_revision` trên VM khớp SHA và health của **tất cả** service là `UP`.
 - Rollback: deploy agent giữ `previous_revision` và tự phục hồi khi promote lỗi; rollback thủ công bằng cách trỏ `latest.json` về package cũ (không ghi đè package), rồi thu lại state/health và lưu receipt riêng. Migration DB không tự đảo ngược.
-- Script `infra/azure/apply-startup-fix.sh` tải script khởi động từ chính repository này theo commit SHA đã review.
+- Repository là private nên VM không tải script trực tiếp từ GitHub. Workflow `.github/workflows/staging-bootstrap.yml` (chạy tay, environment `staging`, OIDC) đóng gói các file khởi động tại đúng SHA đã review thành `bootstrap/<SHA>.tar.gz` kèm checksum trong container private `releases`. `infra/azure/apply-startup-fix.sh` chạy qua Azure Run Command, tải gói bằng managed identity của VM và kiểm checksum, danh sách file, `REVISION` trước khi cài (chi tiết ở `infra/azure/RELIABLE_STARTUP_VI.md`).
 - Frontend production (Cloudflare Workers) chỉ deploy khi bật biến `CLOUDFLARE_DEPLOY_ENABLED=true`.
 
 ## 5. Đối chiếu tiêu chí chấp nhận
@@ -61,7 +62,7 @@ Gói backend được build từ đúng SHA đã kiểm tra, upload `packages/<S
 | AC1 | `MediaServiceTest`, `PrivateMediaTest`, `S3PrivateWireTest`, `S3ObjectStorageClientTest`, `PrivateBucketInitializerTest`; browser `test_connected_private_media` | Tạo bucket private và đặt biến `STORAGE_PRIVATE_BUCKET` |
 | AC2 | `PrivateMediaTest` (người lạ/ẩn danh/đổi quyền/fail closed/tên trung tính/gỡ metadata), `ImageMetadataStripperTest`, `PostServiceTest`, `PostMigrationPostgresTest`, `JwtAuthenticationFilterTest`; unit `api.test.mjs`, `shared-post.test.mjs` | Chuyển media bài viết cũ sang bucket private nếu có dữ liệu thật |
 | AC3 | Job CI tách bước; `test_release_gate.py`, `test_release_package_check.py` | Cấu hình environment `staging`, OIDC, secret |
-| AC4 | `test_release_evidence.py`, `test_release_environment.py`, `test_reliable_startup.py`, `test_auto_deploy.py` | Bật hai biến deploy, thu state/health VM và lưu receipt `PASS` |
+| AC4 | `test_release_evidence.py`, `test_release_environment.py`, `test_reliable_startup.py` (gói bootstrap private: managed identity, checksum, danh sách file, revision), `test_auto_deploy.py` | Chạy workflow bootstrap cho SHA đã review, chạy script trên VM, bật hai biến deploy, thu state/health VM và lưu receipt `PASS`; xác nhận ảnh vẫn đọc được sau khi tải lại trang |
 | AC5 | Publisher chỉ nhận `workflow_run` thành công; `test_release_gate.py` chặn CI lỗi, sai nhánh, sai SHA, push trực tiếp, thiếu approval | Chạy thử một nhánh cố ý làm test lỗi và chụp lại Actions |
 
 ## 6. Chạy kiểm thử local

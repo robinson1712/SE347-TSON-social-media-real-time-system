@@ -1,4 +1,5 @@
 import configparser
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -92,56 +93,125 @@ class BinaryReleaseTests(unittest.TestCase):
 
 
 class NativeBootTests(unittest.TestCase):
-    def test_bootstrap_fetches_only_the_pinned_revision_and_uses_existing_account(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'bin').mkdir()
-            fake_curl = root / 'bin/curl'
-            fake_curl.write_text('''#!/usr/bin/env bash
+    BUNDLED = ['infra/azure/install-auto-update.sh', 'infra/azure/deploy_agent.py', 'infra/no-docker/linux/start.sh',
+               'infra/no-docker/linux/wait-health.sh', 'infra/azure/install-native-redis.sh',
+               'infra/azure/configure_native_redis.py']
+
+    @staticmethod
+    def bootstrap_bundle(path, revision, extra=None, revision_text=None):
+        contents = {name: b'fixture file' for name in NativeBootTests.BUNDLED}
+        contents['infra/azure/install-auto-update.sh'] = (
+            b'#!/usr/bin/env bash\nprintf "%s" "$1" > "$RECEIPT"\nprintf "boot " >> "$ORDER_LOG"\n')
+        contents['infra/azure/install-native-redis.sh'] = b'#!/usr/bin/env bash\nprintf "redis " >> "$ORDER_LOG"\n'
+        contents['REVISION'] = ((revision_text or revision) + '\n').encode()
+        contents.update(extra or {})
+        with tarfile.open(path, 'w:gz') as archive:
+            for name, data in contents.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def bootstrap_fixture(self, root):
+        (root / 'bin').mkdir()
+        (root / 'blobs/bootstrap').mkdir(parents=True)
+        fake_curl = root / 'bin/curl'
+        fake_curl.write_text(r'''#!/usr/bin/env bash
 set -eu
 url=''
 output=''
+headers=''
 while (( $# )); do
   case "$1" in
-    https://*) url="$1" ;;
+    http://*|https://*) url="$1" ;;
     --output) shift; output="$1" ;;
+    --header) shift; headers+="$1;" ;;
   esac
   shift
 done
-[[ "$url" == "https://raw.githubusercontent.com/robinson1712/SE347-TSON-social-media-real-time-system/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"* ]] || exit 10
-printf '%s\\n' "$url" >> "$DOWNLOAD_LOG"
-if [[ "$url" == */install-auto-update.sh ]]; then
-  printf '#!/usr/bin/env bash\\nprintf "%%s" "$1" > "$RECEIPT"\\nprintf "boot " >> "$ORDER_LOG"\\n' > "$output"
-elif [[ "$url" == */install-native-redis.sh ]]; then
-  printf '#!/usr/bin/env bash\\nprintf "redis " >> "$ORDER_LOG"\\n' > "$output"
-else
-  printf 'fixture file' > "$output"
+printf '%s\n' "$url" >> "$DOWNLOAD_LOG"
+if [[ "$url" == http://169.254.169.254/metadata/identity/oauth2/token* ]]; then
+  [[ "$headers" == *"Metadata: true"* ]] || exit 11
+  printf '{"access_token":"fixture-token","token_type":"Bearer"}'
+  exit 0
 fi
+prefix="https://fixturestorage.blob.core.windows.net/releases/bootstrap/"
+[[ "$url" == "$prefix"* ]] || exit 10
+[[ "$headers" == @* ]] || exit 12
+header_file="${headers:1:${#headers}-2}"
+grep -q '^Authorization: Bearer fixture-token$' "$header_file" || exit 13
+blob="./blobs/bootstrap/${url#"$prefix"}"
+[[ -f "$blob" ]] || exit 22
+cp "$blob" "$output"
 ''', newline='\n')
-            fake_curl.chmod(0o755)
-            fake_python = root / 'bin/python3'
-            fake_python.write_text('#!/usr/bin/env bash\necho fixturestorage\n', newline='\n')
-            fake_python.chmod(0o755)
-            (root / 'config.json').write_text('{"account":"fixturestorage"}')
-            script = (REPO / 'infra/azure/apply-startup-fix.sh').read_text()
-            script = 'export PATH="$PWD/bin:$PATH"\n' + script
-            script = script.replace('[[ "$EUID" -eq 0 ]]', 'true')
-            script = script.replace('/opt/doan/deploy-agent/config.json', './config.json')
-            (root / 'bootstrap.sh').write_text(script, newline='\n')
-            env = dict(os.environ, PATH=str(root / 'bin') + os.pathsep + os.environ['PATH'],
-                       DOWNLOAD_LOG='./downloads.log', RECEIPT='./receipt', ORDER_LOG='./order.log')
+        fake_curl.chmod(0o755)
+        fake_python = root / 'bin/python3'
+        fake_python.write_text('#!/usr/bin/env bash\necho fixturestorage releases\n', newline='\n')
+        fake_python.chmod(0o755)
+        (root / 'config.json').write_text('{"account":"fixturestorage","container":"releases"}')
+        script = (REPO / 'infra/azure/apply-startup-fix.sh').read_text()
+        script = 'export PATH="$PWD/bin:$PATH"\n' + script
+        script = script.replace('[[ "$EUID" -eq 0 ]]', 'true')
+        script = script.replace('/opt/doan/deploy-agent/config.json', './config.json')
+        (root / 'bootstrap.sh').write_text(script, newline='\n')
+        return dict(os.environ, PATH=str(root / 'bin') + os.pathsep + os.environ['PATH'],
+                    DOWNLOAD_LOG='./downloads.log', RECEIPT='./receipt', ORDER_LOG='./order.log')
+
+    def publish(self, root, revision, **options):
+        checksum = self.bootstrap_bundle(root / f'blobs/bootstrap/{revision}.tar.gz', revision, **options)
+        (root / f'blobs/bootstrap/{revision}.sha256').write_text(checksum + '\n')
+
+    def test_bootstrap_reads_the_pinned_private_bundle_with_the_vm_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = self.bootstrap_fixture(root)
+            revision = 'a' * 40
             invalid = subprocess.run([BASH, 'bootstrap.sh', 'main'], cwd=root, env=env, capture_output=True, text=True)
             self.assertNotEqual(invalid.returncode, 0)
             self.assertFalse((root / 'downloads.log').exists())
-            result = subprocess.run([BASH, 'bootstrap.sh', 'a' * 40], cwd=root, env=env, capture_output=True, text=True)
+            missing = subprocess.run([BASH, 'bootstrap.sh', revision], cwd=root, env=env, capture_output=True, text=True)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn('staging bootstrap workflow', missing.stderr)
+            self.publish(root, revision)
+            result = subprocess.run([BASH, 'bootstrap.sh', revision], cwd=root, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual((root / 'receipt').read_text(), 'fixturestorage')
-            self.assertEqual(len((root / 'downloads.log').read_text().splitlines()), 4)
             self.assertEqual((root / 'order.log').read_text(), 'boot ')
-            native = subprocess.run([BASH, 'bootstrap.sh', 'a' * 40, '--native-redis'], cwd=root, env=env, capture_output=True, text=True)
+            urls = (root / 'downloads.log').read_text().splitlines()
+            self.assertFalse(any('github' in url for url in urls), urls)
+            self.assertIn(f'https://fixturestorage.blob.core.windows.net/releases/bootstrap/{revision}.tar.gz', urls)
+            self.assertNotIn('fixture-token', result.stdout + result.stderr)
+            native = subprocess.run([BASH, 'bootstrap.sh', revision, '--native-redis'], cwd=root, env=env, capture_output=True, text=True)
             self.assertEqual(native.returncode, 0, native.stdout + native.stderr)
-            self.assertEqual(len((root / 'downloads.log').read_text().splitlines()), 10)
             self.assertEqual((root / 'order.log').read_text(), 'boot redis boot ')
+
+    def test_bootstrap_rejects_tampered_foreign_or_unexpected_bundles(self):
+        cases = {
+            'checksum': {},
+            'revision': {'revision_text': 'b' * 40},
+            'contents': {'extra': {'infra/azure/extra.sh': b'echo injected'}},
+        }
+        for case, options in cases.items():
+            with self.subTest(case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                env = self.bootstrap_fixture(root)
+                revision = 'c' * 40
+                self.publish(root, revision, **options)
+                if case == 'checksum':
+                    (root / f'blobs/bootstrap/{revision}.sha256').write_text('0' * 64 + '\n')
+                result = subprocess.run([BASH, 'bootstrap.sh', revision], cwd=root, env=env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((root / 'receipt').exists())
+
+    def test_bootstrap_workflow_packs_exactly_the_files_the_script_accepts(self):
+        workflow = (REPO / '.github/workflows/staging-bootstrap.yml').read_text(encoding='utf-8')
+        script = (REPO / 'infra/azure/apply-startup-fix.sh').read_text(encoding='utf-8')
+        for name in self.BUNDLED:
+            self.assertIn(name, workflow)
+            self.assertIn(name, script)
+        self.assertIn('environment: staging', workflow)
+        self.assertIn('--overwrite false', workflow)
+        self.assertNotIn('raw.githubusercontent.com', script)
 
     def test_installer_orders_updates_after_boot_and_removes_incident_override(self):
         with tempfile.TemporaryDirectory() as directory:
