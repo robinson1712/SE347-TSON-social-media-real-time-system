@@ -45,10 +45,27 @@ class AuthControllerErrorTest {
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.errors.phone").exists());
-        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"email\":\"a@b.vn\"}"))
-                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.errors.password").exists());
         verify(service, never()).register(any());
+    }
+
+    @Test
+    void loginRefreshAndLogoutKeepTheExisting400ValidationContract() throws Exception {
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"email\":\"a@b.vn\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.startsWith("password:")))
+                .andExpect(jsonPath("$.code").doesNotExist())
+                .andExpect(jsonPath("$.errors").doesNotExist());
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"secret-pass-1\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(result -> assertThat(result.getResponse().getContentAsString()).doesNotContain("secret-pass-1"));
+        mvc.perform(post("/api/auth/refresh").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/auth/logout").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
         verify(service, never()).login(any());
+        verify(service, never()).refresh(any());
+        verify(service, never()).logout(any());
     }
 
     @Test

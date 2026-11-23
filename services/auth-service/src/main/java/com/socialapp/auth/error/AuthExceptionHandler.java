@@ -2,6 +2,8 @@ package com.socialapp.auth.error;
 
 import com.socialapp.auth.controller.AuthController;
 import com.socialapp.auth.controller.InternalAuthController;
+import com.socialapp.auth.dto.RegisterRequest;
+import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.exception.ApiException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.Ordered;
@@ -15,6 +17,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 /**
  * Mã lỗi ổn định cho đăng ký/đăng nhập/phiên. Body lỗi không chứa mật khẩu, token, OTP hay giá trị
@@ -28,7 +31,14 @@ public class AuthExceptionHandler {
     public static final String MALFORMED_REQUEST = "MALFORMED_REQUEST";
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<AuthErrorResponse> invalid(MethodArgumentNotValidException ex) {
+    public ResponseEntity<?> invalid(MethodArgumentNotValidException ex) {
+        if (ex.getParameter().getParameterType() != RegisterRequest.class) {
+            // Login/refresh/logout giữ hợp đồng cũ: 400 với envelope ApiResponse. 422 VALIDATION_ERROR chỉ dành cho đăng ký.
+            String message = ex.getBindingResult().getFieldErrors().stream()
+                    .map(error -> error.getField() + ": " + error.getDefaultMessage())
+                    .collect(Collectors.joining(", "));
+            return ResponseEntity.badRequest().body(ApiResponse.error(message));
+        }
         Map<String, String> errors = new TreeMap<>();
         ex.getBindingResult().getFieldErrors()
                 .forEach(error -> errors.merge(error.getField(), String.valueOf(error.getDefaultMessage()),
