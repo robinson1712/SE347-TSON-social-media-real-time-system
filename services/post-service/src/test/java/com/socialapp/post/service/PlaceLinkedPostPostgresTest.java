@@ -325,6 +325,101 @@ class PlaceLinkedPostPostgresTest {
         verify(kafka, times(2)).send(anyString(), anyString(), any());
     }
 
+    // ---- PB-16: SHARE/REVIEW must reference a Place or a pending Proposal ----
+
+    private org.springframework.test.web.servlet.ResultActions send(String key, String json) throws Exception {
+        return mvc.perform(post("/api/posts").header("Idempotency-Key", key).contentType("application/json").content(json));
+    }
+
+    @Test
+    void pb16Ac1EveryNewPostReferencesExactlyOnePlaceOrProposalAndNoOrphanIsCreated() throws Exception {
+        send("no-link", "{\"postType\":\"SHARE\",\"visibility\":\"PUBLIC\",\"content\":\"Orphan\"}")
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("INVALID_PLACE_REFERENCE"));
+        send("both", "{\"postType\":\"SHARE\",\"visibility\":\"PUBLIC\",\"content\":\"Both\",\"placeId\":\"place\",\"placeProposalId\":\"proposal\"}")
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("INVALID_PLACE_REFERENCE"));
+        mvc.perform(post("/api/posts").contentType("application/json").content("{\"content\":\"Legacy orphan\",\"privacy\":\"PUBLIC\"}"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("INVALID_PLACE_REFERENCE"));
+        assertThat(count("posts")).isZero();
+        assertThat(count("post_idempotency")).isZero();
+
+        send("to-place", body("SHARE", false).toString()).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.placeId").value("place")).andExpect(jsonPath("$.data.placeProposalId").doesNotExist());
+        send("to-proposal", body("SHARE", true).toString()).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.placeProposalId").value("proposal")).andExpect(jsonPath("$.data.placeId").doesNotExist());
+        assertThat(jdbc.queryForObject("select count(*) from posts where (place_id is null) = (place_proposal_id is null)", Long.class)).isZero();
+        assertThat(count("posts")).isEqualTo(2);
+    }
+
+    @Test
+    void pb16Ac2ShareAndReviewAreDistinguishedAndPostTypeIsImmutable() throws Exception {
+        // (a) SHARE carrying an author score is rejected and nothing is created.
+        send("share-score", "{\"postType\":\"SHARE\",\"visibility\":\"PUBLIC\",\"placeId\":\"place\",\"content\":\"x\",\"review\":{\"authorScore\":4}}")
+                .andExpect(status().isUnprocessableEntity());
+        send("share-top-score", "{\"postType\":\"SHARE\",\"visibility\":\"PUBLIC\",\"placeId\":\"place\",\"content\":\"x\",\"authorScore\":4}")
+                .andExpect(status().isUnprocessableEntity());
+        // (b) REVIEW without an author score.
+        send("review-no-score", "{\"postType\":\"REVIEW\",\"visibility\":\"PUBLIC\",\"placeId\":\"place\",\"content\":\"x\"}")
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("INVALID_REVIEW_SCORE"));
+        send("review-empty-score", "{\"postType\":\"REVIEW\",\"visibility\":\"PUBLIC\",\"placeId\":\"place\",\"content\":\"x\",\"review\":{}}")
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("INVALID_REVIEW_SCORE"));
+        assertThat(count("posts")).isZero();
+        assertThat(count("review_data")).isZero();
+
+        // (c) REVIEW with A=4.
+        String id = mapper.readTree(send("review-4", "{\"postType\":\"REVIEW\",\"visibility\":\"PUBLIC\",\"placeId\":\"place\",\"content\":\"Good\",\"review\":{\"authorScore\":4}}")
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.postType").value("REVIEW"))
+                .andReturn().getResponse().getContentAsString()).path("data").path("postId").asText();
+        assertThat(jdbc.queryForObject("select author_score from review_data where post_id=?", Integer.class, id)).isEqualTo(4);
+
+        // (d) The type cannot be switched, neither through the API nor directly in the database.
+        for (String type : new String[]{"SHARE", "REVIEW"}) {
+            mvc.perform(put("/api/posts/" + id).contentType("application/json").content("{\"postType\":\"" + type + "\"}"))
+                    .andExpect(status().isBadRequest());
+        }
+        assertThat(jdbc.queryForObject("select post_type from posts where id=?", String.class, id)).isEqualTo("REVIEW");
+        assertThatThrownBy(() -> jdbc.update("update posts set post_type='SHARE' where id=?", id))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        mvc.perform(get("/api/posts/" + id)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.postType").value("REVIEW"))
+                .andExpect(jsonPath("$.data.review.authorScore").value(4));
+    }
+
+    @Test
+    void pb16Ac3ReviewOnPendingProposalStaysHiddenFromEveryoneButTheAuthor() throws Exception {
+        String id = mapper.readTree(send("pending-review", body("REVIEW", true).toString())
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.publishStatus").value("PENDING_PLACE"))
+                .andReturn().getResponse().getContentAsString()).path("data").path("postId").asText();
+        assertThat(jdbc.queryForObject("select publish_status from posts where id=?", String.class, id)).isEqualTo("PENDING_PLACE");
+        assertThat(jdbc.queryForObject("select published_at from posts where id=?", java.sql.Timestamp.class, id)).isNull();
+        assertThat(count("post_outbox")).as("no feed fan-out event").isZero();
+        mvc.perform(get("/api/posts/" + id)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.publishStatus").value("PENDING_PLACE"));
+        CurrentUserContext.setForTests("friend", List.of("USER"));
+        mvc.perform(get("/api/posts/" + id)).andExpect(status().isNotFound());
+        CurrentUserContext.clearForTests();
+        mvc.perform(get("/api/posts/" + id)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void pb16Ac5ShareHasNoCooldownWhileReviewKeepsIt() throws Exception {
+        send("share-1", body("SHARE", false).toString()).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.publishStatus").value("PUBLISHED"));
+        send("share-2", body("SHARE", false).toString()).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.publishStatus").value("PUBLISHED"));
+        assertThat(jdbc.queryForObject("select count(*) from posts where post_type='SHARE' and place_id='place'", Long.class)).isEqualTo(2);
+        assertThat(count("review_creation_ledger")).isZero();
+        assertThat(count("review_data")).as("SHARE never stores an author score").isZero();
+
+        send("review-1", body("REVIEW", false).toString()).andExpect(status().isCreated());
+        send("review-2", body("REVIEW", false).toString()).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REVIEW_COOLDOWN"));
+        send("share-3", body("SHARE", false).toString()).andExpect(status().isCreated());
+        for (int score : new int[]{0, 6}) {
+            send("review-score-" + score, "{\"postType\":\"REVIEW\",\"visibility\":\"PUBLIC\",\"placeId\":\"place\",\"content\":\"x\",\"review\":{\"authorScore\":" + score + "}}")
+                    .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("INVALID_REVIEW_SCORE"));
+        }
+    }
+
     private long count(String table) { return jdbc.queryForObject("select count(*) from " + table, Long.class); }
 
     private void assertCode(org.assertj.core.api.ThrowableAssert.ThrowingCallable action, String code) {

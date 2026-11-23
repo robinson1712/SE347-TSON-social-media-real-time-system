@@ -1,6 +1,7 @@
 """Browser contract for protected Post media; local HTTP fixture, not live Java."""
 import base64
 import json
+import urllib.error
 import urllib.request
 
 from test_next import BASE_URL, click, escape, input_text, poll
@@ -29,7 +30,13 @@ async def login(browser, email):
 async def run(browser):
     token = control('/api/auth/login', {'email': 'son@example.test', 'password': 'Passw0rd!test'})['data']['accessToken']
     path = upload_image(token)
-    post = control('/api/posts', {'content': 'Protected media regression', 'mediaUrls': [path], 'privacy': 'PRIVATE'}, token)['data']
+    # PB-16: new Posts must be place-linked (PUBLIC/FRIENDS only), so PRIVATE media lives on legacy rows.
+    try:
+        control('/api/posts', {'content': 'Unlinked post', 'mediaUrls': [path], 'privacy': 'PRIVATE'}, token)
+        raise AssertionError('an unlinked legacy create must be rejected')
+    except urllib.error.HTTPError as error:
+        assert error.code == 422 and json.load(error)['code'] == 'INVALID_PLACE_REFERENCE', error.code
+    post = control('/__test/seed-legacy-post', {'authorId': 'user-1', 'content': 'Protected media regression', 'mediaUrls': [path], 'privacy': 'PRIVATE'})['data']
     selector = f'#post{post["id"]} .post-photo-row img'
     # Observe native resource lifecycle without touching React or injecting a session.
     await browser.send('Page.addScriptToEvaluateOnNewDocument', {'source': """

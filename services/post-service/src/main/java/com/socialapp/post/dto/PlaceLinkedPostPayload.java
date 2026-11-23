@@ -37,6 +37,8 @@ public final class PlaceLinkedPostPayload {
         if (share) return Optional.empty();
 
         JsonNode review = body.path("review");
+        // A REVIEW without an author score is a scoring error, not a shape error (AC2b).
+        if (review.isMissingNode() || review.isNull()) return Optional.of("INVALID_REVIEW_SCORE");
         if (!review.isObject() || !onlyFields(review, Set.of("authorScore", "attributes"))) {
             return Optional.of("INVALID_POST_PAYLOAD");
         }

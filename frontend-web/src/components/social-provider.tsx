@@ -2,9 +2,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { MotionConfig } from "motion/react";
 import { api, ApiError, SessionChangedError, type Session } from "@/lib/api-client";
-import { privacyToApi, toComment, toMessage, toPerson, toPost } from "@/lib/adapters";
+import { normalizePostDto, toComment, toMessage, toPerson, toPost } from "@/lib/adapters";
+import { buildPlaceLinkedPost, placeLinkedErrorMessage, type PlaceLinkedCreated, type PlaceTarget, type PostKind } from "@/lib/place-post";
 import { StompConnection } from "@/lib/realtime";
-import type { CommentDto, ConversationDto, FriendshipDto, MessageDto, NotificationDto, PageDto, PostDto, ProfileDto } from "@/lib/backend";
+import type { CommentDto, ConversationDto, FriendshipDto, MessageDto, NotificationDto, PageDto, PlaceDto, PlaceLinkedPostDto, PostDto, ProfileDto } from "@/lib/backend";
 import type { Attachment, ComposerDraft, Conversation, Message, Person, Post, Preview } from "@/lib/types";
 
 const emptySelf: Person = { id: "", name: "", avatar: "share_avatar_circle.png", bio: "", location: "" };
@@ -55,6 +56,8 @@ function useSocialState(session: Session | null) {
   const chatSocket = useRef<StompConnection | null>(null), notificationSocket = useRef<StompConnection | null>(null);
   const pendingSends = useRef(new Map<string, PendingSend>()), objectURLs = useRef(new Map<string, Blob>());
   const uploadedFiles = useRef(new WeakMap<File, Map<string, Attachment>>());
+  const placeNames = useRef(new Map<string, Promise<string | undefined>>());
+  const createAttempt = useRef<{ signature: string; key: string } | null>(null);
   const refreshPending = useRef<{ version: number; promise: Promise<void> } | null>(null);
   const setToast = useCallback((message: string, always = false) => { if (always || preferences.notifications) writeToast(message); }, [preferences.notifications]);
   const perform = useCallback(async <T,>(operation: () => Promise<T>) => {
@@ -77,18 +80,30 @@ function useSocialState(session: Session | null) {
     if (version !== api.getVersion()) throw new SessionChangedError();
     syncPeople(); return [...profileCache.current.values()];
   }, [syncPeople]);
-  const hydratePosts = useCallback(async (data: PostDto[]) => {
+  const placeName = useCallback((id: string) => {
+    let pending = placeNames.current.get(id);
+    if (!pending) {
+      pending = api.request<PlaceDto>(`/api/places/${encodeURIComponent(id)}`, { retryRateLimit: true }).then(place => place.name, failure => {
+        placeNames.current.delete(id); if (failure instanceof SessionChangedError) throw failure; return undefined;
+      });
+      placeNames.current.set(id, pending);
+    }
+    return pending;
+  }, []);
+  const hydratePosts = useCallback(async (input: (PostDto | PlaceLinkedPostDto)[]) => {
+    const data = input.map(normalizePostDto);
     const version = api.getVersion(), selfId = api.getSession()?.accountId || "", profiles = await ensureProfiles(data.map(post => post.authorId));
     const mapped = await Promise.all(data.map(async dto => {
       const post = toPost(dto, profiles, selfId);
       try { const reaction = await api.request<{ type: string } | undefined>(`/api/reactions/me?${query({ targetType: "POST", targetId: dto.id })}`); post.reaction = reaction?.type.toLowerCase(); }
       catch (failure) { if (failure instanceof SessionChangedError) throw failure; }
+      if (dto.placeId) post.location = await placeName(dto.placeId);
       return post;
     }));
     if (version !== api.getVersion()) throw new SessionChangedError();
     setPosts(current => { const next = new Map(current.map(post => [post.id, post])); for (const post of mapped) next.set(post.id, { ...post, comments: next.get(post.id)?.comments || [] }); return [...next.values()]; });
     return mapped;
-  }, [ensureProfiles]);
+  }, [ensureProfiles, placeName]);
   const loadComments = useCallback((postId: string) => perform(async () => {
     const all = await pages<CommentDto>(`/api/comments?${query({ targetType: "POST", targetId: postId })}`);
     let level = [...all];
@@ -196,11 +211,27 @@ function useSocialState(session: Session | null) {
     cached.set(purpose, attachment); uploadedFiles.current.set(file, cached);
     return attachment;
   }), [perform]);
-  const createPost = useCallback((input: { text: string; attachment: Attachment | null; location?: string; audience?: string }) => perform(async () => {
+  /** PB-16: every new Post is a SHARE/REVIEW linked to one Place or one of the author's pending Proposals. */
+  const createPost = useCallback((input: { text: string; attachment: Attachment | null; audience?: string; postType: PostKind; target?: PlaceTarget; score?: number }) => perform(async () => {
     const attachment = input.attachment?.file ? await uploadMedia(input.attachment.file, "POST") : input.attachment;
-    if (attachment?.url.startsWith("blob:")) throw new ApiError("Tệp chưa được upload lên server.", 0);
-    const dto = await api.request<PostDto>("/api/posts", { method: "POST", body: { content: input.text.trim(), mediaUrls: attachment ? [attachment.url] : [], privacy: privacyToApi(input.audience) } });
-    const [post] = await hydratePosts([dto]); setFeedIds(current => [post.id, ...current.filter(id => id !== post.id)]); return post;
+    if (attachment && (!attachment.id || attachment.url.startsWith("blob:"))) throw new ApiError("Tệp chưa được upload lên server.", 0);
+    const body = buildPlaceLinkedPost({ ...input, mediaIds: attachment?.id ? [attachment.id] : [] });
+    // A retry of the same draft reuses its key so a lost response can never create a second Post.
+    const signature = JSON.stringify(body);
+    if (createAttempt.current?.signature !== signature) createAttempt.current = { signature, key: crypto.randomUUID() };
+    let created: PlaceLinkedCreated;
+    try {
+      created = await api.request<PlaceLinkedCreated>("/api/posts", { method: "POST", headers: { "Idempotency-Key": createAttempt.current.key }, body });
+    } catch (failure) {
+      const message = failure instanceof ApiError ? placeLinkedErrorMessage(failure.code) : undefined;
+      throw message ? new ApiError(message, (failure as ApiError).status, (failure as ApiError).code) : failure;
+    }
+    // Pending-place Posts are owner-only and stay out of the feed until the Proposal is approved (AC3).
+    if (created.publishStatus !== "PUBLISHED") { createAttempt.current = null; return { pending: true as const }; }
+    const dto = await api.request<PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(created.postId)}`);
+    createAttempt.current = null;
+    const [post] = await hydratePosts([dto]); setFeedIds(current => [post.id, ...current.filter(id => id !== post.id)]);
+    return { pending: false as const, post };
   }), [perform, uploadMedia, hydratePosts]);
   const editPost = useCallback((id: string, text: string) => perform(async () => {
     const dto = await api.request<PostDto>(`/api/posts/${encodeURIComponent(id)}`, { method: "PUT", body: { content: text.trim() } }); await hydratePosts([dto]); return true;
