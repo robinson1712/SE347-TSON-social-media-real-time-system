@@ -8,7 +8,9 @@ import java.util.List;
 import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.*;
 @AutoConfigureTestDatabase(replace=AutoConfigureTestDatabase.Replace.NONE)
-@TestPropertySource(properties={"spring.datasource.url=${AUTH_TEST_POSTGRES_URL:jdbc:postgresql://127.0.0.1:5432/auth_bootstrap_test}"})
+// create-drop builds tables without the migrations' partial indexes: keep them out of the schema other Postgres tests validate.
+@TestPropertySource(properties={"spring.datasource.url=${AUTH_TEST_POSTGRES_URL:jdbc:postgresql://127.0.0.1:5432/auth_bootstrap_test}?currentSchema=password_change_test",
+    "spring.jpa.properties.hibernate.default_schema=password_change_test","spring.jpa.properties.hibernate.hbm2ddl.create_namespaces=true"})
 @EnabledIfEnvironmentVariable(named="RUN_NATIVE_POSTGRES_TESTS",matches="true")
 class PasswordChangePostgresTest extends PasswordChangeApiTest {
     @Test void simultaneousChangesWithTheSameCurrentPasswordSucceedOnlyOnce() throws Exception {
