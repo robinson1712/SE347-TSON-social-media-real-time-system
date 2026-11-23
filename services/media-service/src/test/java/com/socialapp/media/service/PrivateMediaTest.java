@@ -26,10 +26,34 @@ class PrivateMediaTest {
         .url("/api/media/media-1/content/image.png").storageBucket("post-private").objectKey("POST/key").contentType("image/png").sizeBytes(3).build();}
     @Test void postUploadUsesPrivateBucketAndDoesNotExposeStorageUrl() throws Exception {
         when(repository.save(any())).thenAnswer(i->i.getArgument(0));
-        var response=service.upload("alice",new MockMultipartFile("file","image.png","image/png",new byte[]{1}),"POST");
-        assertThat(response.url()).startsWith("/api/media/").endsWith("/content/image.png").doesNotContain("storage.test","alice");
+        var response=service.upload("alice",new MockMultipartFile("file","image.png","image/png",ImageMetadataStripperTest.png(false)),"POST");
+        assertThat(response.url()).startsWith("/api/media/").endsWith("/content/media.png").doesNotContain("storage.test","alice");
         var captured=org.mockito.ArgumentCaptor.forClass(MediaFile.class);verify(repository).save(captured.capture());
         assertThat(captured.getValue().getStorageBucket()).isEqualTo("post-private");
+    }
+    @Test void postMediaNamesAndBytesDoNotRevealTheUploader() throws Exception {
+        when(repository.save(any())).thenAnswer(i->i.getArgument(0));
+        byte[] original=ImageMetadataStripperTest.png(true);
+        var stored=new java.util.concurrent.atomic.AtomicReference<byte[]>();
+        doAnswer(i->{stored.set(((java.io.InputStream)i.getArgument(2)).readAllBytes());return null;})
+            .when(storage).putObject(anyString(),anyString(),any(),anyLong(),anyString());
+        var response=service.upload("alice-review",new MockMultipartFile("file","Nguyen_Van_A_review.png","image/png",original),"POST");
+
+        var key=org.mockito.ArgumentCaptor.forClass(String.class);var size=org.mockito.ArgumentCaptor.forClass(Long.class);
+        verify(storage).putObject(eq("post-private"),key.capture(),any(),size.capture(),eq("image/png"));
+        var saved=org.mockito.ArgumentCaptor.forClass(MediaFile.class);verify(repository).save(saved.capture());
+        assertThat(response.url()).matches("/api/media/[0-9a-f-]{36}/content/media\\.png");
+        assertThat(key.getValue()).matches("POST/[0-9a-f-]{36}").doesNotContain("alice","Nguyen");
+        assertThat(new String(stored.get(),java.nio.charset.StandardCharsets.ISO_8859_1)).doesNotContain("Nguyen Van A","tEXt");
+        assertThat(stored.get().length).isLessThan(original.length);
+        assertThat(size.getValue()).isEqualTo(stored.get().length);
+        assertThat(saved.getValue().getSizeBytes()).isEqualTo(stored.get().length);
+        assertThat(javax.imageio.ImageIO.read(new ByteArrayInputStream(stored.get()))).isNotNull();
+    }
+    @Test void postImageWhoseBytesDoNotMatchTheDeclaredTypeIsRejected() {
+        assertThatThrownBy(()->service.upload("alice",new MockMultipartFile("file","x.png","image/png","<script>".getBytes()),"POST"))
+            .isInstanceOf(com.socialapp.common.exception.BadRequestException.class);
+        verifyNoInteractions(storage,repository);
     }
     @Test void rejectsUnconfiguredPrivateBucketInsteadOfFallingBackToPublic() {
         ReflectionTestUtils.setField(service,"privateBucket","");

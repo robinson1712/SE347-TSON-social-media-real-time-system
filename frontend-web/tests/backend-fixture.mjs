@@ -178,7 +178,9 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       if (['AVATAR', 'COVER', 'PAGE'].includes(purpose)) { valid(images.includes(body.contentType), `${purpose} must be an image, not a video`); valid(body.sizeBytes <= 10 * 1024 * 1024, `${purpose} image must be 10MB or smaller`); }
       const filename = body.file.replace(/[^a-zA-Z0-9._-]/g, '_');
       const mediaId = id('media');
-      const upload = { id: mediaId, url: purpose === 'POST' ? `/api/media/${mediaId}/content/${filename}` : `${origin}/media/${purpose}/${actor}/${id('upload')}-${filename}`, purpose, ownerId: actor, contentType: body.contentType, sizeBytes: body.sizeBytes, createdAt: stamp() };
+      // Post media gets a neutral name so the URL never carries the uploader's original file name.
+      const neutral = `media.${{ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' }[body.contentType] || 'bin'}`;
+      const upload = { id: mediaId, url: purpose === 'POST' ? `/api/media/${mediaId}/content/${neutral}` : `${origin}/media/${purpose}/${actor}/${id('upload')}-${filename}`, purpose, ownerId: actor, contentType: body.contentType, sizeBytes: body.sizeBytes, createdAt: stamp() };
       state.uploads.push(upload); return { id: upload.id, url: upload.url };
     }
     if ((match = path.match(/^\/api\/media\/([^/]+)$/))) { const upload = find('uploads', match[1]); if (method === 'GET') return upload; if (method === 'DELETE') { valid(upload.ownerId === actor, 'Owner required', 403); state.uploads = state.uploads.filter(u => u !== upload); return null; } }

@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.time.Instant;
 import java.util.EnumSet;
@@ -62,7 +63,7 @@ public class MediaService {
     // Voice clips and file attachments only make sense as chat messages —
     // posts stay image-or-video, same as before this change.
     private static final Set<MediaPurpose> ATTACHMENT_PURPOSES = EnumSet.of(MediaPurpose.CHAT);
-    // Stories, Reels and Groups were removed from the SE214 P0 scope. The enum
+    // Stories, Reels and Groups are outside the P0 scope. The enum
     // values stay so existing media rows still load; new uploads are refused.
     private static final Set<MediaPurpose> RETIRED_PURPOSES =
             EnumSet.of(MediaPurpose.STORY, MediaPurpose.REEL, MediaPurpose.GROUP);
@@ -98,16 +99,23 @@ public class MediaService {
         }
         String id = UUID.randomUUID().toString();
         String targetBucket = protectedPost ? privateBucket : bucket;
-        String originalFilename = sanitize(file.getOriginalFilename());
-        String objectKey = "%s/%s/%s-%s".formatted(purpose.name(), currentUserId, UUID.randomUUID(), originalFilename);
+        // Post media (including friends-only reviews) must not reveal the uploader through the
+        // URL, object key, file name or embedded metadata, so it gets neutral names and still
+        // images are stored without EXIF/XMP/IPTC/text metadata.
+        String storedFilename = protectedPost ? neutralFilename(file.getContentType()) : sanitize(file.getOriginalFilename());
+        String objectKey = protectedPost ? "%s/%s".formatted(purpose.name(), UUID.randomUUID())
+                : "%s/%s/%s-%s".formatted(purpose.name(), currentUserId, UUID.randomUUID(), storedFilename);
 
-        try (InputStream inputStream = file.getInputStream()) {
-            objectStorageClient.putObject(targetBucket, objectKey, inputStream, file.getSize(), file.getContentType());
+        byte[] cleaned = protectedPost && ImageMetadataStripper.supports(file.getContentType())
+                ? ImageMetadataStripper.strip(readBytes(file), file.getContentType()) : null;
+        long storedSize = cleaned != null ? cleaned.length : file.getSize();
+        try (InputStream inputStream = cleaned != null ? new ByteArrayInputStream(cleaned) : file.getInputStream()) {
+            objectStorageClient.putObject(targetBucket, objectKey, inputStream, storedSize, file.getContentType());
         } catch (Exception e) {
             throw new BadRequestException("Failed to upload file");
         }
 
-        String url = protectedPost ? "/api/media/" + id + "/content/" + originalFilename
+        String url = protectedPost ? "/api/media/" + id + "/content/" + storedFilename
                 : publicEndpoint + "/" + bucket + "/" + objectKey;
 
         MediaFile mediaFile = MediaFile.builder()
@@ -118,7 +126,7 @@ public class MediaService {
                 .url(url)
                 .contentType(file.getContentType())
                 .purpose(purpose)
-                .sizeBytes(file.getSize())
+                .sizeBytes(storedSize)
                 .createdAt(Instant.now())
                 .build();
         mediaFile = mediaFileRepository.save(mediaFile);
@@ -211,6 +219,27 @@ public class MediaService {
                 throw new BadRequestException(purpose + " image must be 10MB or smaller");
             }
         }
+    }
+
+    private static byte[] readBytes(MultipartFile file) {
+        try {
+            return file.getBytes();
+        } catch (java.io.IOException e) {
+            throw new BadRequestException("Failed to read uploaded file");
+        }
+    }
+
+    private static String neutralFilename(String contentType) {
+        return "media." + switch (contentType) {
+            case "image/jpeg" -> "jpg";
+            case "image/png" -> "png";
+            case "image/gif" -> "gif";
+            case "image/webp" -> "webp";
+            case "video/mp4" -> "mp4";
+            case "video/webm" -> "webm";
+            case "video/quicktime" -> "mov";
+            default -> "bin";
+        };
     }
 
     private String sanitize(String filename) {

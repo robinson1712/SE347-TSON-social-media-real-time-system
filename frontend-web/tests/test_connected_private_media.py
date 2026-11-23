@@ -29,6 +29,7 @@ async def login(browser, email):
 async def run(browser):
     token = control('/api/auth/login', {'email': 'son@example.test', 'password': 'Passw0rd!test'})['data']['accessToken']
     path = upload_image(token)
+    assert path.endswith('/content/media.png') and 'private-photo' not in path, 'Post media URL must not carry the original file name'
     post = control('/api/posts', {'content': 'Protected media regression', 'mediaUrls': [path], 'privacy': 'PRIVATE'}, token)['data']
     selector = f'#post{post["id"]} .post-photo-row img'
     # Observe native resource lifecycle without touching React or injecting a session.
