@@ -22,10 +22,10 @@ Mật khẩu Redis native được sinh trên VM và lưu tại `/opt/doan/env/n
 ```bash
 set -e
 revision='FULL_REVIEWED_COMMIT_SHA'
-bootstrap=$(mktemp /tmp/se214-bootstrap.XXXXXXXX)
+bootstrap=$(mktemp /tmp/doan-bootstrap.XXXXXXXX)
 trap 'rm -f -- "$bootstrap"' EXIT
 curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
-  "https://raw.githubusercontent.com/robinson1712/SE214.R11_Social_Media_Real_Time_Multi_Platform/$revision/infra/azure/apply-startup-fix.sh" \
+  "https://raw.githubusercontent.com/robinson1712/SE347-TSON-social-media-real-time-system/$revision/infra/azure/apply-startup-fix.sh" \
   --output "$bootstrap"
 bash "$bootstrap" "$revision" --native-redis
 ```

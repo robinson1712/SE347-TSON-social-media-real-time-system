@@ -92,7 +92,7 @@ class DiscoveryTests(unittest.TestCase):
             if any(node.text=='spring-boot-maven-plugin' for node in child.findall('m:build/m:plugins/m:plugin/m:artifactId',package.NS)):
                 expected.add(module.text)
         self.assertEqual(expected,{service['module'] for service in services})
-        # SE214 P0: 3 infra apps (Eureka, Config Server, Gateway) + 11 business services.
+        # P0: 3 infra apps (Eureka, Config Server, Gateway) + 11 business services.
         self.assertEqual(14,len(services))
         self.assertEqual(len(services),len({service['port'] for service in services}))
 

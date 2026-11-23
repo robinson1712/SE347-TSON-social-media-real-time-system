@@ -108,7 +108,7 @@ while (( $# )); do
   esac
   shift
 done
-[[ "$url" == "https://raw.githubusercontent.com/robinson1712/SE214.R11_Social_Media_Real_Time_Multi_Platform/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"* ]] || exit 10
+[[ "$url" == "https://raw.githubusercontent.com/robinson1712/SE347-TSON-social-media-real-time-system/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"* ]] || exit 10
 printf '%s\\n' "$url" >> "$DOWNLOAD_LOG"
 if [[ "$url" == */install-auto-update.sh ]]; then
   printf '#!/usr/bin/env bash\\nprintf "%%s" "$1" > "$RECEIPT"\\nprintf "boot " >> "$ORDER_LOG"\\n' > "$output"
