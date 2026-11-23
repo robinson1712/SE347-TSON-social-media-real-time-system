@@ -86,3 +86,8 @@ resilience4j:
     instances:
       user-service:
         base-config: default
+
+# PB-16 cutover: new Posts must reference a Place or a pending Proposal.
+# Set POSTS_LEGACY_CREATE_ENABLED=true only to roll back to unlinked legacy creation.
+posts:
+  legacy-create-enabled: ${POSTS_LEGACY_CREATE_ENABLED:false}
