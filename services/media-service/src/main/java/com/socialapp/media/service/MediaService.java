@@ -157,8 +157,12 @@ public class MediaService {
         // Existing internal Feign callers read metadata without a viewer on the loopback network.
         // The public gateway always authenticates /api/media and injects viewer identity.
         // This exception never returns bytes, object keys or a storage URL for new Post media.
-        if (file.getPurpose() == MediaPurpose.POST && viewer != null) authorize(file, viewer);
-        return MediaFileResponse.from(file);
+        if (file.getPurpose() != MediaPurpose.POST || viewer == null) return MediaFileResponse.from(file);
+        authorize(file, viewer);
+        // Post media (including friends-only reviews) is shown without its author: a viewer who
+        // may read the image still must not learn who uploaded it. Only the owner sees ownerId;
+        // internal callers (no viewer) keep it for their ownership checks.
+        return viewer.equals(file.getOwnerId()) ? MediaFileResponse.from(file) : MediaFileResponse.anonymous(file);
     }
 
     public record Content(InputStream stream, String contentType, long size) {}

@@ -98,5 +98,21 @@ class PrivateMediaTest {
         assertThatThrownBy(()->service.get("media-1")).isInstanceOf(com.socialapp.common.exception.ResourceNotFoundException.class);
         verifyNoInteractions(storage);
     }
+    @Test void metadataHidesTheAuthorFromAuthorizedViewersButNotFromOwnerOrInternalCallers() throws Exception {
+        var file=file();when(repository.findById("media-1")).thenReturn(Optional.of(file));
+        when(access.canRead(file.getUrl(),"alice","friend")).thenReturn(true);
+        CurrentUserContext.setForTests("friend",List.of("USER"));
+        var seenByFriend=service.get("media-1");
+        assertThat(seenByFriend.ownerId()).isNull();
+        assertThat(seenByFriend.url()).isEqualTo(file.getUrl());
+        assertThat(seenByFriend.contentType()).isEqualTo("image/png");
+        CurrentUserContext.setForTests("alice",List.of("USER"));
+        assertThat(service.get("media-1").ownerId()).isEqualTo("alice");
+        CurrentUserContext.clearForTests();
+        assertThat(service.get("media-1").ownerId()).isEqualTo("alice");
+        // Read rights on the image itself are unchanged.
+        when(storage.getObject("post-private","POST/key")).thenAnswer(i->new ByteArrayInputStream(new byte[]{1,2,3}));
+        assertThat(service.content("media-1","friend").size()).isEqualTo(3);
+    }
 
 }
