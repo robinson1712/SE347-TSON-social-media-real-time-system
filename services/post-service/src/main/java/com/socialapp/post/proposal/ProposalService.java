@@ -97,8 +97,8 @@ public class ProposalService {
         }
 
         String placeId = UUID.randomUUID().toString();
-        jdbc.update("insert into places(id,name,primary_category_id,address,latitude,longitude) values (?,?,?,?,?,?)",
-                placeId, proposal.name(), proposal.primaryCategoryId(), address.strip(), latitude, longitude);
+        jdbc.update("insert into places(id,name,primary_category_id,address,latitude,longitude,source_proposal_id) values (?,?,?,?,?,?,?)",
+                placeId, proposal.name(), proposal.primaryCategoryId(), address.strip(), latitude, longitude, id);
         jdbc.update("insert into place_secondary_categories(place_id,category_id) select ?,category_id "
                 + "from place_proposal_secondary_categories where proposal_id=?", placeId, id);
         jdbc.update("update place_proposals set status='APPROVED',place_id=?,address=?,latitude=?,longitude=?,decided_at=current_timestamp where id=?",
