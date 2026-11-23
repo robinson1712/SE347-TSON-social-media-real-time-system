@@ -222,9 +222,19 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         const otp = resetRequests.get(body.email);
         valid(otp && !otp.used, 'OTP không hợp lệ');
         valid(otp.attempts < 5, 'OTP không hợp lệ', 429);
-        if (body.otp !== '246810') { otp.attempts++; valid(false, 'OTP không hợp lệ', otp.attempts >= 5 ? 429 : 400); }
+        if (body.otp !== '246810') { otp.attempts++; valid(false, 'OTP không hợp lệ', 400); }
         fixturePasswords.set(body.email, body.newPassword); otp.used = true;
         entry.status = 200; reply(200, null); return;
+      }
+      if (path === '/api/auth/password/change' && method === 'POST') {
+        const caller = req.headers.authorization?.replace(/^Bearer /, '');
+        valid(['access-user-1', 'access-user-2'].includes(caller), 'Missing or invalid access token', 401);
+        const accountId = caller.replace('access-', ''), email = accountId === own ? 'son@example.test' : 'friend@example.test';
+        valid(typeof body.newPassword === 'string' && body.newPassword.length >= 8, 'Mật khẩu cần ít nhất 8 ký tự và tối đa 72 byte UTF-8');
+        valid(body.currentPassword === fixturePasswords.get(email), 'Mật khẩu hiện tại không đúng');
+        valid(body.newPassword !== body.currentPassword, 'Mật khẩu mới phải khác mật khẩu hiện tại');
+        fixturePasswords.set(email, body.newPassword);
+        entry.status = 200; reply(200, { accountId, email, accessToken: caller, refreshToken: `refresh-${accountId}` }); return;
       }
       if (path === '/api/auth/login' && method === 'POST') {
         valid(fixturePasswords.has(body.email) && body.password === fixturePasswords.get(body.email), 'Email hoặc mật khẩu không đúng', 401);

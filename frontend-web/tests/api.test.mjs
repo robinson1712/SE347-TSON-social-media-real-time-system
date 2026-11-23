@@ -301,3 +301,36 @@ test('wrong or exhausted OTP stays an error without an auth refresh', async t =>
   assert.equal(calls.length, 1);
   assert.equal(client.getSession(), null);
 });
+test('password change is authenticated and switches this tab to the new session', async t => {
+  const renewed = { ...session, accessToken: 'access-new', refreshToken: 'refresh-new' };
+  const { client, calls } = await fixture(t, () => ({ body: { success: true, data: renewed } }));
+  client.setSession(session);
+  const version = client.getVersion();
+  assert.deepEqual(await client.changePassword('old-password', 'new-password'), renewed);
+  assert.equal(client.getVersion(), version, 'rotating tokens for the same account must not remount the signed-in UI');
+  assert.equal(calls[0].path, '/api/auth/password/change');
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].authorization, 'Bearer access-old');
+  assert.deepEqual(calls[0].body, { currentPassword: 'old-password', newPassword: 'new-password' });
+  assert.deepEqual(client.getSession(), renewed);
+});
+test('wrong current password or throttling keeps the existing session', async t => {
+  for (const status of [400, 429]) {
+    const { client } = await fixture(t, () => ({ status, body: { success: false, code: status === 429 ? 'RATE_LIMITED' : undefined, message: 'Mật khẩu hiện tại không đúng' } }));
+    client.setSession(session);
+    await assert.rejects(client.changePassword('wrong', 'new-password'), e => e instanceof ApiError && e.status === status);
+    assert.deepEqual(client.getSession(), session);
+  }
+});
+test('password change response is ignored when the user signed out meanwhile', async t => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const { client } = await fixture(t, async () => { await gate; return { body: { success: true, data: { ...session, refreshToken: 'refresh-new' } } }; });
+  client.setSession(session);
+  const pending = client.changePassword('old-password', 'new-password');
+  await new Promise(resolve => setTimeout(resolve, 50));
+  client.setSession(null);
+  release();
+  await assert.rejects(pending, e => e instanceof SessionChangedError);
+  assert.equal(client.getSession(), null);
+});

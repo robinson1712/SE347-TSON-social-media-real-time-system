@@ -232,6 +232,17 @@ export class ApiClient {
   async confirmPasswordReset(email: string, otp: string, newPassword: string) {
     return this.request<void>("/api/auth/password-reset/confirm", { method: "POST", anonymous: true, body: { email, otp, newPassword } });
   }
+  /** Backend revokes every earlier refresh token; this tab continues on the tokens it returns. */
+  async changePassword(currentPassword: string, newPassword: string) {
+    const epoch = this.epoch;
+    const tokens = await this.request<Session>("/api/auth/password/change", { method: "POST", body: { currentPassword, newPassword } });
+    if (epoch !== this.epoch || !this.session || this.session.accountId !== tokens.accountId) throw new SessionChangedError();
+    // Same account with rotated credentials: like refresh(), keep the epoch so the signed-in UI is not remounted.
+    this.session = { ...this.session, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
+    this.refreshPromise = null;
+    this.persist();
+    return this.session;
+  }
   async login(email: string, password: string) {
     const session = await this.request<Session>("/api/auth/login", { method: "POST", body: { email, password }, anonymous: true });
     this.setSession(session);
