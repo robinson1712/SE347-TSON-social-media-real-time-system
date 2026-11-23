@@ -55,7 +55,7 @@ public class PasswordResetService {
     }
 
     private Delivery issue(String email) {
-        var account=accounts.findByEmailForUpdate(email);
+        var account=accounts.findByEmailForSignInForUpdate(email);
         if (account.isEmpty() || account.get().getStatus()!=AccountStatus.ACTIVE) return null;
         String id=account.get().getId();
         var previous=otps.findById(id);
@@ -79,7 +79,7 @@ public class PasswordResetService {
         configured();
         if (newPassword==null || newPassword.isBlank() || newPassword.length()<8 || newPassword.getBytes(StandardCharsets.UTF_8).length>72)
             throw new ApiException(HttpStatus.BAD_REQUEST,"Mật khẩu cần ít nhất 8 ký tự và tối đa 72 byte UTF-8");
-        var account=accounts.findByEmailForUpdate(email.trim());
+        var account=accounts.findByEmailForSignInForUpdate(email);
         if (account.isEmpty() || account.get().getStatus()!=AccountStatus.ACTIVE) throw invalid();
         var row=otps.findById(account.get().getId()).orElseThrow(this::invalid);
         if (row.isUsed() || !row.getExpiresAt().isAfter(passwordResetClock.instant())) throw invalid();

@@ -154,9 +154,8 @@ public class AuthService {
 
     @Transactional
     public AuthResponse login(LoginRequest request) {
-        // Tài khoản mới lưu email chữ thường; giữ đường tìm chính xác cho bản ghi cũ còn chữ hoa.
-        Account account = accountRepository.findByEmail(request.email())
-                .or(() -> accountRepository.findByEmail(request.email().toLowerCase(java.util.Locale.ROOT)))
+        // Cùng cách tra email với quên mật khẩu: chính xác trước, sau đó không phân biệt hoa/thường.
+        Account account = accountRepository.findByEmailForSignIn(request.email())
                 .orElseThrow(() -> new UnauthorizedException("Invalid credentials"));
 
         if (!passwordEncoder.matches(request.password(), account.getPasswordHash())) {

@@ -221,7 +221,7 @@ class AuthServiceTest {
     void login_correctCredentials_issuesTokens() {
         Account account = activeAccount("acc-1", "alice@social.app", "hashed");
         LoginRequest request = new LoginRequest("alice@social.app", "P@ssw0rd");
-        when(accountRepository.findByEmail("alice@social.app")).thenReturn(Optional.of(account));
+        when(accountRepository.findByEmailForSignIn("alice@social.app")).thenReturn(Optional.of(account));
         when(passwordEncoder.matches("P@ssw0rd", "hashed")).thenReturn(true);
         when(jwtTokenProvider.generateAccessToken(eq("acc-1"), anyList())).thenReturn("access-token");
         when(jwtTokenProvider.generateRefreshToken("acc-1")).thenReturn("refresh-token");
@@ -236,7 +236,7 @@ class AuthServiceTest {
     @Test
     void login_wrongPassword_throwsUnauthorized() {
         Account account = activeAccount("acc-1", "alice@social.app", "hashed");
-        when(accountRepository.findByEmail("alice@social.app")).thenReturn(Optional.of(account));
+        when(accountRepository.findByEmailForSignIn("alice@social.app")).thenReturn(Optional.of(account));
         when(passwordEncoder.matches("wrong", "hashed")).thenReturn(false);
 
         assertThatThrownBy(() -> authService.login(new LoginRequest("alice@social.app", "wrong")))
@@ -245,7 +245,7 @@ class AuthServiceTest {
 
     @Test
     void login_unknownEmail_throwsUnauthorized() {
-        when(accountRepository.findByEmail("ghost@social.app")).thenReturn(Optional.empty());
+        when(accountRepository.findByEmailForSignIn("ghost@social.app")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> authService.login(new LoginRequest("ghost@social.app", "whatever")))
                 .isInstanceOf(UnauthorizedException.class);
@@ -255,7 +255,7 @@ class AuthServiceTest {
     void login_bannedAccount_throwsUnauthorizedEvenWithCorrectPassword() {
         Account account = activeAccount("acc-1", "banned@social.app", "hashed");
         account.setStatus(AccountStatus.BANNED);
-        when(accountRepository.findByEmail("banned@social.app")).thenReturn(Optional.of(account));
+        when(accountRepository.findByEmailForSignIn("banned@social.app")).thenReturn(Optional.of(account));
         when(passwordEncoder.matches("P@ssw0rd", "hashed")).thenReturn(true);
 
         assertThatThrownBy(() -> authService.login(new LoginRequest("banned@social.app", "P@ssw0rd")))
