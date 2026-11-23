@@ -334,3 +334,60 @@ test('password change response is ignored when the user signed out meanwhile', a
   await assert.rejects(pending, e => e instanceof SessionChangedError);
   assert.equal(client.getSession(), null);
 });
+test('a refresh sent with the token replaced by a password change cannot sign this tab out', async t => {
+  let releaseRefresh;
+  const refreshGate = new Promise(resolve => { releaseRefresh = resolve; });
+  let refreshArrived;
+  const refreshSeen = new Promise(resolve => { refreshArrived = resolve; });
+  const { client, calls } = await fixture(t, async c => {
+    if (c.path === '/api/auth/refresh') {
+      refreshArrived();
+      await refreshGate;
+      // The change revoked every earlier refresh token.
+      return { status: 401, body: { success: false, message: 'Refresh token expired or revoked' } };
+    }
+    if (c.path === '/api/auth/password/change') {
+      return { body: { success: true, data: { ...session, accessToken: 'access-new', refreshToken: 'refresh-new' } } };
+    }
+    return c.authorization === 'Bearer access-new'
+      ? { body: { success: true, data: c.path } }
+      : { status: 401, body: { success: false, message: 'expired' } };
+  });
+  client.setSession(session);
+  const version = client.getVersion();
+  const feed = client.request('/api/feed/me');
+  await refreshSeen;
+  await client.changePassword('old-password', 'new-password');
+  releaseRefresh();
+  assert.equal(await feed, '/api/feed/me', 'the original request is retried with the new token');
+  assert.equal(client.getSession()?.refreshToken, 'refresh-new');
+  assert.equal(client.getSession()?.accessToken, 'access-new');
+  assert.equal(client.getVersion(), version);
+  assert.equal(calls.at(-1).authorization, 'Bearer access-new');
+});
+test('a successful refresh with the replaced token does not overwrite the new session', async t => {
+  let releaseRefresh;
+  const refreshGate = new Promise(resolve => { releaseRefresh = resolve; });
+  let refreshArrived;
+  const refreshSeen = new Promise(resolve => { refreshArrived = resolve; });
+  const { client } = await fixture(t, async c => {
+    if (c.path === '/api/auth/refresh') {
+      refreshArrived();
+      await refreshGate;
+      return { body: { success: true, data: { accessToken: 'access-from-old-refresh' } } };
+    }
+    if (c.path === '/api/auth/password/change') {
+      return { body: { success: true, data: { ...session, accessToken: 'access-new', refreshToken: 'refresh-new' } } };
+    }
+    return c.authorization === 'Bearer access-new'
+      ? { body: { success: true, data: c.path } }
+      : { status: 401, body: { success: false, message: 'expired' } };
+  });
+  client.setSession(session);
+  const feed = client.request('/api/feed/me');
+  await refreshSeen;
+  await client.changePassword('old-password', 'new-password');
+  releaseRefresh();
+  assert.equal(await feed, '/api/feed/me');
+  assert.deepEqual(client.getSession(), { ...session, accessToken: 'access-new', refreshToken: 'refresh-new' });
+});

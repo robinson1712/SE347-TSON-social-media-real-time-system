@@ -205,24 +205,32 @@ export class ApiClient {
     if (!this.refreshPromise) {
       const epoch = this.epoch;
       const refreshToken = this.session?.refreshToken;
-      this.refreshPromise = (async () => {
+      // changePassword() rotates tokens without a new epoch. A refresh sent with the replaced
+      // token is stale: its result (even a 401 from revocation) must not touch the new session;
+      // the caller simply retries with the current tokens.
+      const superseded = () => epoch === this.epoch && !!this.session && this.session.refreshToken !== refreshToken;
+      let promise: Promise<void> | null = null;
+      promise = (async () => {
         try {
           if (!refreshToken) throw new ApiError("Vui lòng đăng nhập lại.", 401);
           const tokens = await this.request<{ accessToken: string; refreshToken?: string }>("/api/auth/refresh", {
             method: "POST", body: { refreshToken }, anonymous: true,
           });
           if (epoch !== this.epoch || !this.session) throw new SessionChangedError();
+          if (superseded()) return;
           this.session = { ...this.session, ...tokens };
           this.persist();
         } catch (error) {
+          if (superseded()) return;
           if (epoch === this.epoch && error instanceof ApiError && (error.status === 401 || error.status === 403)) {
             this.setSession(null);
           }
           throw error;
         } finally {
-          if (epoch === this.epoch) this.refreshPromise = null;
+          if (this.refreshPromise === promise) this.refreshPromise = null;
         }
       })();
+      this.refreshPromise = promise;
     }
     return this.refreshPromise;
   }
