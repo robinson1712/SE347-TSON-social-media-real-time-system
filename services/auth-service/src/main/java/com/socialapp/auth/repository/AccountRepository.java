@@ -14,6 +14,7 @@ public interface AccountRepository extends JpaRepository<Account, String> {
     @Query(value="select * from accounts where email=:email for update",nativeQuery=true)
     Optional<Account> findByEmailForUpdate(@Param("email") String email);
     boolean existsByEmail(String email);
+    boolean existsByEmailIgnoreCase(String email);
     boolean existsByPhoneAndStatus(String phone, AccountStatus status);
 
     @Query("select count(a) from Account a join a.roles accountRole where accountRole = :role")

@@ -7,7 +7,11 @@ import org.springframework.test.context.TestPropertySource;
 import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.*;
 @AutoConfigureTestDatabase(replace=AutoConfigureTestDatabase.Replace.NONE)
-@TestPropertySource(properties={"spring.datasource.url=${AUTH_TEST_POSTGRES_URL:jdbc:postgresql://127.0.0.1:5432/auth_bootstrap_test}"})
+// create-drop không dùng Flyway nên chạy trong schema riêng; nếu dùng public, bảng do Hibernate tạo sẽ thiếu
+// unique index SĐT và làm hỏng các test PostgreSQL khác dùng chung database.
+@TestPropertySource(properties={
+    "spring.datasource.url=${AUTH_TEST_POSTGRES_URL:jdbc:postgresql://127.0.0.1:5432/auth_bootstrap_test}?currentSchema=auth_password_reset_test",
+    "spring.datasource.hikari.connection-init-sql=create schema if not exists auth_password_reset_test"})
 @EnabledIfEnvironmentVariable(named="RUN_NATIVE_POSTGRES_TESTS",matches="true")
 class PasswordResetPostgresTest extends PasswordResetApiTest {
     @Test void simultaneousConfirmConsumesOtpOnlyOnce() throws Exception {

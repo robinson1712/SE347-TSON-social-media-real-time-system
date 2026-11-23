@@ -12,7 +12,28 @@ const signOutKey = (accountId: string) => SIGN_OUT_PREFIX + accountId;
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) { super(message); this.status = status; this.name = "ApiError"; }
+  /** Mã lỗi ổn định từ backend (ví dụ PHONE_ALREADY_IN_USE); không có khi backend không gửi. */
+  code?: string;
+  /** Lỗi theo trường từ backend: tên trường → lý do. */
+  fieldErrors?: Record<string, string>;
+  constructor(message: string, status: number, code?: string, fieldErrors?: Record<string, string>) {
+    super(message); this.status = status; this.name = "ApiError"; this.code = code; this.fieldErrors = fieldErrors;
+  }
+}
+
+/** Thông báo tiếng Việt cho lỗi đăng ký/đăng nhập theo mã lỗi của backend. */
+export function authErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) return error instanceof Error ? error.message : "Không thể kết nối. Hãy thử lại.";
+  if (error.code === "PHONE_ALREADY_IN_USE") return "Số điện thoại này đã gắn với một tài khoản đang hoạt động.";
+  if (error.code === "EMAIL_ALREADY_IN_USE") return "Email này đã được dùng cho một tài khoản khác.";
+  if (error.code === "VALIDATION_ERROR") {
+    const fields = Object.keys(error.fieldErrors ?? {});
+    const labels: Record<string, string> = { email: "email", phone: "số điện thoại", password: "mật khẩu", fullName: "họ và tên" };
+    const named = fields.map(field => labels[field]).filter(Boolean);
+    return named.length ? `Vui lòng kiểm tra lại ${named.join(", ")}.` : "Thông tin chưa hợp lệ. Vui lòng kiểm tra lại.";
+  }
+  if (error.code === "UNAUTHORIZED" && error.status === 401) return "Email hoặc mật khẩu không đúng, hoặc tài khoản đang bị hạn chế.";
+  return error.message;
 }
 export class SessionChangedError extends Error {
   constructor() { super("Phiên đăng nhập đã thay đổi. Vui lòng thử lại."); this.name = "SessionChangedError"; }
@@ -191,13 +212,17 @@ export class ApiClient {
       }
     }
     if (response.status === 204) return undefined as T;
-    let envelope: { success?: boolean; message?: string; data?: T };
+    let envelope: { success?: boolean; message?: string; data?: T; code?: unknown; errors?: unknown };
     try { envelope = await response.json(); }
     catch { throw new ApiError(`API không trả JSON (HTTP ${response.status}). Kiểm tra gateway/proxy.`, response.status); }
     if (epoch !== this.epoch) throw new SessionChangedError();
     if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) throw new ApiError("API trả JSON không đúng định dạng.", response.status);
     if (!response.ok || envelope.success !== true) {
-      throw new ApiError(envelope.message || `Yêu cầu thất bại (HTTP ${response.status}).`, response.status);
+      const code = typeof envelope.code === "string" ? envelope.code : undefined;
+      const errors = envelope.errors && typeof envelope.errors === "object" && !Array.isArray(envelope.errors)
+        ? Object.fromEntries(Object.entries(envelope.errors).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+        : undefined;
+      throw new ApiError(envelope.message || `Yêu cầu thất bại (HTTP ${response.status}).`, response.status, code, errors);
     }
     return envelope.data as T;
   }

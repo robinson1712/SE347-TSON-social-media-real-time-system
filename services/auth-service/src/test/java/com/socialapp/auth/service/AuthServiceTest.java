@@ -14,7 +14,6 @@ import com.socialapp.auth.repository.AccountRepository;
 import com.socialapp.auth.repository.RefreshTokenRepository;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.event.UserRegisteredEvent;
-import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.ConflictException;
 import com.socialapp.common.exception.ResourceNotFoundException;
 import com.socialapp.common.exception.UnauthorizedException;
@@ -90,7 +89,7 @@ class AuthServiceTest {
     @Test
     void register_createsAccountIssuesTokensAndPublishesEvent() {
         RegisterRequest request = new RegisterRequest("new@social.app", "P@ssw0rd", "New User", "0901234567", null, null);
-        when(accountRepository.existsByEmail("new@social.app")).thenReturn(false);
+        when(accountRepository.existsByEmailIgnoreCase("new@social.app")).thenReturn(false);
         when(passwordEncoder.encode("P@ssw0rd")).thenReturn("hashed");
         // Account.id is only assigned by @PrePersist on a real save — simulate that here.
         when(accountRepository.saveAndFlush(any(Account.class))).thenAnswer(inv -> {
@@ -121,7 +120,7 @@ class AuthServiceTest {
     @Test
     void register_emailThatUsedToBeAllowlisted_getsUserRoleOnly() {
         RegisterRequest request = new RegisterRequest("admin@social.app", "P@ssw0rd", "Site Admin", "0901234567", null, null);
-        when(accountRepository.existsByEmail("admin@social.app")).thenReturn(false);
+        when(accountRepository.existsByEmailIgnoreCase("admin@social.app")).thenReturn(false);
         when(passwordEncoder.encode("P@ssw0rd")).thenReturn("hashed");
         when(accountRepository.saveAndFlush(any(Account.class))).thenAnswer(inv -> inv.getArgument(0));
         when(jwtTokenProvider.generateAccessToken(any(), anyList())).thenReturn("access-token");
@@ -138,10 +137,11 @@ class AuthServiceTest {
     @Test
     void register_duplicateEmail_throwsConflictAndNeverSaves() {
         RegisterRequest request = new RegisterRequest("taken@social.app", "P@ssw0rd", "Someone", "0901234567", null, null);
-        when(accountRepository.existsByEmail("taken@social.app")).thenReturn(true);
+        when(accountRepository.existsByEmailIgnoreCase("taken@social.app")).thenReturn(true);
 
         assertThatThrownBy(() -> authService.register(request))
-                .isInstanceOf(ConflictException.class);
+                .isInstanceOf(ConflictException.class)
+                .hasFieldOrPropertyWithValue("code", "EMAIL_ALREADY_IN_USE");
 
         verify(accountRepository, never()).saveAndFlush(any());
         verify(kafkaTemplate, never()).send(anyString(), any());
@@ -150,12 +150,13 @@ class AuthServiceTest {
     @Test
     void register_phoneOfActiveAccount_throwsConflictAndNeverSaves() {
         RegisterRequest request = new RegisterRequest("new@social.app", "P@ssw0rd", "New User", "090 123-4567", null, null);
-        when(accountRepository.existsByEmail("new@social.app")).thenReturn(false);
+        when(accountRepository.existsByEmailIgnoreCase("new@social.app")).thenReturn(false);
         when(accountRepository.existsByPhoneAndStatus("+84901234567", AccountStatus.ACTIVE)).thenReturn(true);
 
         assertThatThrownBy(() -> authService.register(request))
                 .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("Phone");
+                .hasMessageContaining("Phone")
+                .hasFieldOrPropertyWithValue("code", "PHONE_ALREADY_IN_USE");
 
         verify(accountRepository, never()).saveAndFlush(any());
         verify(kafkaTemplate, never()).send(anyString(), any());
@@ -165,11 +166,11 @@ class AuthServiceTest {
     void register_missingOrInvalidPhone_throwsBadRequestAndNeverSaves() {
         for (String phone : new String[]{null, "", "   ", "abc", "123", "901234567", "+8490123", "+840901234567"}) {
             RegisterRequest request = new RegisterRequest("new@social.app", "P@ssw0rd", "New User", phone, null, null);
-            when(accountRepository.existsByEmail("new@social.app")).thenReturn(false);
+            when(accountRepository.existsByEmailIgnoreCase("new@social.app")).thenReturn(false);
 
             assertThatThrownBy(() -> authService.register(request))
                     .as("phone=%s", phone)
-                    .isInstanceOf(BadRequestException.class);
+                    .isInstanceOf(com.socialapp.auth.error.InvalidPhoneException.class);
         }
         verify(accountRepository, never()).saveAndFlush(any());
     }
@@ -177,7 +178,7 @@ class AuthServiceTest {
     @Test
     void register_phoneOfBannedAccountOnly_isAllowedAndStoredNormalized() {
         RegisterRequest request = new RegisterRequest("new@social.app", "P@ssw0rd", "New User", "+84 90-123 4567", null, null);
-        when(accountRepository.existsByEmail("new@social.app")).thenReturn(false);
+        when(accountRepository.existsByEmailIgnoreCase("new@social.app")).thenReturn(false);
         when(accountRepository.existsByPhoneAndStatus("+84901234567", AccountStatus.ACTIVE)).thenReturn(false);
         when(passwordEncoder.encode("P@ssw0rd")).thenReturn("hashed");
         when(accountRepository.saveAndFlush(any(Account.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -204,14 +205,15 @@ class AuthServiceTest {
     @Test
     void register_concurrentDuplicateCaughtByUniqueIndex_throwsConflictNotServerError() {
         RegisterRequest request = new RegisterRequest("new@social.app", "P@ssw0rd", "New User", "0901234567", null, null);
-        when(accountRepository.existsByEmail("new@social.app")).thenReturn(false);
+        when(accountRepository.existsByEmailIgnoreCase("new@social.app")).thenReturn(false);
         when(passwordEncoder.encode("P@ssw0rd")).thenReturn("hashed");
         when(accountRepository.saveAndFlush(any(Account.class))).thenThrow(new org.springframework.dao.DataIntegrityViolationException(
                 "duplicate", new RuntimeException("duplicate key value violates unique constraint \"uk_accounts_active_phone\"")));
 
         assertThatThrownBy(() -> authService.register(request))
                 .isInstanceOf(ConflictException.class)
-                .hasMessage("Phone number already in use");
+                .hasMessage("Phone number already in use")
+                .hasFieldOrPropertyWithValue("code", "PHONE_ALREADY_IN_USE");
         verify(kafkaTemplate, never()).send(anyString(), any());
     }
 

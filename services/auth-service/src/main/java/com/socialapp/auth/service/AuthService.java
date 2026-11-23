@@ -10,11 +10,12 @@ import com.socialapp.auth.dto.RegisterRequest;
 import com.socialapp.auth.entity.Account;
 import com.socialapp.auth.entity.AccountStatus;
 import com.socialapp.auth.entity.RefreshToken;
+import com.socialapp.auth.error.AuthConflictException;
+import com.socialapp.auth.error.InvalidPhoneException;
 import com.socialapp.auth.repository.AccountRepository;
 import com.socialapp.auth.repository.RefreshTokenRepository;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.event.UserRegisteredEvent;
-import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.ConflictException;
 import com.socialapp.common.exception.ResourceNotFoundException;
 import com.socialapp.common.exception.UnauthorizedException;
@@ -71,12 +72,13 @@ public class AuthService {
     }
 
     private AuthResponse createAccount(RegisterRequest request, List<String> roles) {
-        if (accountRepository.existsByEmail(request.email())) {
-            throw new ConflictException("Email already in use");
+        // RegisterRequest đã trim + lowercase email; so khớp không phân biệt hoa/thường để chặn cả bản ghi cũ.
+        if (accountRepository.existsByEmailIgnoreCase(request.email())) {
+            throw emailInUse();
         }
         String phone = normalizePhone(request.phone());
         if (accountRepository.existsByPhoneAndStatus(phone, AccountStatus.ACTIVE)) {
-            throw new ConflictException("Phone number already in use");
+            throw phoneInUse();
         }
 
         Account account = Account.builder()
@@ -93,8 +95,7 @@ public class AuthService {
             account = accountRepository.saveAndFlush(account);
         } catch (DataIntegrityViolationException duplicate) {
             String detail = String.valueOf(duplicate.getMostSpecificCause().getMessage());
-            throw new ConflictException(detail.contains(ACTIVE_PHONE_UNIQUE_INDEX)
-                    ? "Phone number already in use" : "Email already in use");
+            throw detail.contains(ACTIVE_PHONE_UNIQUE_INDEX) ? phoneInUse() : emailInUse();
         }
 
         UserRegisteredEvent event = new UserRegisteredEvent(account.getId(), account.getEmail(), account.getFullName(),
@@ -123,9 +124,17 @@ public class AuthService {
                 ? phone.matches("\\+84[1-9][0-9]{8}")      // Vietnam: 9 digits after the country code
                 : phone.matches("\\+[1-9][0-9]{7,14}");    // other countries: E.164 length
         if (!valid) {
-            throw new BadRequestException("Phone number is required and must be valid");
+            throw new InvalidPhoneException();
         }
         return phone;
+    }
+
+    private static AuthConflictException phoneInUse() {
+        return new AuthConflictException(AuthConflictException.PHONE_ALREADY_IN_USE, "Phone number already in use");
+    }
+
+    private static AuthConflictException emailInUse() {
+        return new AuthConflictException(AuthConflictException.EMAIL_ALREADY_IN_USE, "Email already in use");
     }
 
     // A failed SERIALIZABLE commit must not publish a user that never existed.
@@ -145,7 +154,9 @@ public class AuthService {
 
     @Transactional
     public AuthResponse login(LoginRequest request) {
+        // Tài khoản mới lưu email chữ thường; giữ đường tìm chính xác cho bản ghi cũ còn chữ hoa.
         Account account = accountRepository.findByEmail(request.email())
+                .or(() -> accountRepository.findByEmail(request.email().toLowerCase(java.util.Locale.ROOT)))
                 .orElseThrow(() -> new UnauthorizedException("Invalid credentials"));
 
         if (!passwordEncoder.matches(request.password(), account.getPasswordHash())) {
