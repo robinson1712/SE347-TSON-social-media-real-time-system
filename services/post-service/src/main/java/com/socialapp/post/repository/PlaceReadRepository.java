@@ -1,5 +1,6 @@
 package com.socialapp.post.repository;
 
+import com.socialapp.post.dto.CategoryResponse;
 import com.socialapp.post.dto.PlaceResponse;
 import com.socialapp.post.dto.PlaceRatingResponse;
 import org.springframework.beans.factory.annotation.Value;
@@ -54,6 +55,11 @@ public class PlaceReadRepository {
                     order by p.author_id, p.published_at desc, p.id desc
                 ) latest
                 """.formatted(quotedSchema, quotedSchema);
+    }
+
+    public List<CategoryResponse> categories() {
+        return jdbc.query("select id, name from " + categoriesTable + " order by id",
+                (rs, row) -> new CategoryResponse(rs.getString("id"), rs.getString("name")));
     }
 
     public Optional<PlaceResponse> findVisibleById(String id) {
