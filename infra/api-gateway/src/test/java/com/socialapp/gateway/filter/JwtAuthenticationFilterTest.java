@@ -114,6 +114,23 @@ class JwtAuthenticationFilterTest {
         assertThat(exchange.getResponse().getStatusCode()).isNotEqualTo(HttpStatus.UNAUTHORIZED);
     }
 
+    @Test
+    void passwordChangeRequiresAccessTokenAndForwardsOnlyTheTokenIdentity() {
+        var anonymous = MockServerWebExchange.from(MockServerHttpRequest.post("/api/auth/password/change")
+                .header("X-User-Id", "victim").build());
+        filter.filter(anonymous, chain).block();
+        assertThat(anonymous.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        verify(chain, never()).filter(any());
+
+        String access = tokenProvider.generateAccessToken("alice", List.of("USER"));
+        var signedIn = MockServerWebExchange.from(MockServerHttpRequest.post("/api/auth/password/change")
+                .header("Authorization", "Bearer " + access).header("X-User-Id", "victim").build());
+        filter.filter(signedIn, chain).block();
+        var forwarded = org.mockito.ArgumentCaptor.forClass(ServerWebExchange.class);
+        verify(chain).filter(forwarded.capture());
+        assertThat(forwarded.getValue().getRequest().getHeaders().getFirst("X-User-Id")).isEqualTo("alice");
+    }
+
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {

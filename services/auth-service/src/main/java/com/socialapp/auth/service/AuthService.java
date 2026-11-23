@@ -194,6 +194,11 @@ public class AuthService {
         return new AccountResponse(account.getId(), account.getEmail(), account.getRoles(), account.getStatus());
     }
 
+    /** New token pair for an account whose credentials the caller has just verified. */
+    public AuthResponse startSession(Account account) {
+        return issueTokens(account);
+    }
+
     private AuthResponse issueTokens(Account account) {
         String accessToken = jwtTokenProvider.generateAccessToken(account.getId(), account.getRoles());
         String refreshToken = jwtTokenProvider.generateRefreshToken(account.getId());
