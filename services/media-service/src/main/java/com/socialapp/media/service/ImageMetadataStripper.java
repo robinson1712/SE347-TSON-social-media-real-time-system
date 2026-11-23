@@ -64,7 +64,7 @@ public final class ImageMetadataStripper {
                 pos++;
                 continue;
             }
-            if (marker == 0xD9) { // EOI without a scan
+            if (marker == 0xD9) { // EOI: anything appended after the image is dropped
                 out.write(in, pos, 2);
                 return out.toByteArray();
             }
@@ -85,10 +85,17 @@ public final class ImageMetadataStripper {
             boolean app = marker >= 0xE0 && marker <= 0xEF;
             boolean keep = marker != 0xFE && (!app || marker == 0xE0 || marker == 0xE2 || marker == 0xEE);
             if (marker == 0xDA) {
-                if (orientation > 1 && !orientationWritten) out.writeBytes(minimalExif(orientation));
-                // Start of scan: the entropy-coded data and everything after are copied verbatim.
-                out.write(in, pos, in.length - pos);
-                return out.toByteArray();
+                if (orientation > 1 && !orientationWritten) {
+                    out.writeBytes(minimalExif(orientation));
+                    orientationWritten = true;
+                }
+                // Start of scan: copy the header and its entropy-coded data, then keep parsing.
+                // Progressive/multi-scan JPEGs carry more segments between scans (DHT, APPn,
+                // COM...), so metadata is filtered all the way to EOI, not only before scan one.
+                int dataEnd = entropyDataEnd(in, segmentEnd);
+                out.write(in, pos, dataEnd - pos);
+                pos = dataEnd;
+                continue;
             }
             if (keep) {
                 // Put the rebuilt orientation right after JFIF (APP0) or before the first other segment.
@@ -99,6 +106,28 @@ public final class ImageMetadataStripper {
                 out.write(in, pos, 2 + length);
             }
             pos = segmentEnd;
+        }
+    }
+
+    /**
+     * Returns the position of the first real marker after entropy-coded data: 0xFF followed by
+     * anything other than a stuffed zero (0xFF00) or a restart marker (RST0-RST7).
+     */
+    private static int entropyDataEnd(byte[] in, int pos) {
+        while (true) {
+            require(pos + 1 < in.length, "truncated JPEG scan");
+            if (u8(in, pos) != 0xFF) {
+                pos++;
+                continue;
+            }
+            int next = u8(in, pos + 1);
+            if (next == 0x00 || (next >= 0xD0 && next <= 0xD7)) {
+                pos += 2;
+            } else if (next == 0xFF) {
+                pos++; // fill byte before a marker
+            } else {
+                return pos;
+            }
         }
     }
 

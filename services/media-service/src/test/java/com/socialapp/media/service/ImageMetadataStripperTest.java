@@ -162,6 +162,85 @@ class ImageMetadataStripperTest {
         assertThat(stripped).isEqualTo(encode("jpg"));
     }
 
+    /** Progressive JPEG: several SOS scans with DHT/other segments between them. */
+    private static byte[] progressiveJpeg() throws IOException {
+        BufferedImage image = new BufferedImage(32, 24, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < 24; y++) for (int x = 0; x < 32; x++) image.setRGB(x, y, (x * 8) << 16 | (y * 10) << 8 | 0x40);
+        javax.imageio.ImageWriter writer = ImageIO.getImageWritersByFormatName("jpeg").next();
+        javax.imageio.ImageWriteParam param = writer.getDefaultWriteParam();
+        param.setProgressiveMode(javax.imageio.ImageWriteParam.MODE_DEFAULT);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (var stream = ImageIO.createImageOutputStream(out)) {
+            writer.setOutput(stream);
+            writer.write(null, new javax.imageio.IIOImage(image, null, null), param);
+        } finally {
+            writer.dispose();
+        }
+        return out.toByteArray();
+    }
+
+    private static java.util.List<Integer> sosPositions(byte[] jpeg) {
+        java.util.List<Integer> positions = new java.util.ArrayList<>();
+        // 0xFF 0xDA cannot occur inside entropy-coded data (0xFF is always stuffed), so a plain search is exact.
+        for (int i = 0; i + 1 < jpeg.length; i++) if ((jpeg[i] & 0xFF) == 0xFF && (jpeg[i + 1] & 0xFF) == 0xDA) positions.add(i);
+        return positions;
+    }
+
+    @Test
+    void multiScanJpegHasMetadataRemovedBetweenEveryScanAndAfterTheImage() throws IOException {
+        byte[] plain = progressiveJpeg();
+        java.util.List<Integer> scans = sosPositions(plain);
+        assertThat(scans).hasSizeGreaterThan(2);
+        byte[] xmp = ("http://ns.adobe.com/xap/1.0/\0<x:xmpmeta>" + SECRET + "</x:xmpmeta>").getBytes(StandardCharsets.UTF_8);
+        byte[] iptc = ("Photoshop 3.0\0" + SECRET).getBytes(StandardCharsets.ISO_8859_1);
+        byte[] comment = SECRET.getBytes(StandardCharsets.ISO_8859_1);
+        int second = scans.get(1);
+        int last = scans.get(scans.size() - 1);
+        byte[] original = concat(
+                java.util.Arrays.copyOfRange(plain, 0, second),
+                segment(0xFE, comment), segment(0xE1, xmp),
+                java.util.Arrays.copyOfRange(plain, second, last),
+                segment(0xED, iptc),
+                java.util.Arrays.copyOfRange(plain, last, plain.length),
+                ("trailing " + SECRET).getBytes(StandardCharsets.ISO_8859_1));
+
+        byte[] stripped = ImageMetadataStripper.strip(original, "image/jpeg");
+
+        assertThat(latin1(original)).contains(SECRET);
+        assertThat(latin1(stripped)).doesNotContain(SECRET, "xmpmeta", "Photoshop");
+        // Only metadata was removed: every scan and coding segment is kept byte for byte.
+        assertThat(stripped).isEqualTo(plain);
+        BufferedImage expected = ImageIO.read(new ByteArrayInputStream(plain));
+        BufferedImage decoded = ImageIO.read(new ByteArrayInputStream(stripped));
+        assertThat(decoded.getRGB(17, 9)).isEqualTo(expected.getRGB(17, 9));
+    }
+
+    @Test
+    void jpegWithRestartMarkersAndStuffedBytesInTheScanIsCopiedIntact() throws IOException {
+        byte[] plain = encode("jpg");
+        int sos = sosPositions(plain).get(0);
+        int sosLength = (plain[sos + 2] & 0xFF) << 8 | plain[sos + 3] & 0xFF;
+        int dataStart = sos + 2 + sosLength;
+        // Scan data containing a stuffed 0xFF00 and an RST marker must not be mistaken for a segment.
+        byte[] scan = {0x11, (byte) 0xFF, 0x00, 0x22, (byte) 0xFF, (byte) 0xD3, 0x33};
+        byte[] crafted = concat(java.util.Arrays.copyOfRange(plain, 0, dataStart), scan,
+                segment(0xFE, SECRET.getBytes(StandardCharsets.ISO_8859_1)), new byte[]{(byte) 0xFF, (byte) 0xD9});
+
+        byte[] stripped = ImageMetadataStripper.strip(crafted, "image/jpeg");
+
+        assertThat(stripped).isEqualTo(concat(java.util.Arrays.copyOfRange(plain, 0, dataStart), scan,
+                new byte[]{(byte) 0xFF, (byte) 0xD9}));
+    }
+
+    @Test
+    void jpegWhoseScanNeverEndsIsRejected() throws IOException {
+        byte[] plain = encode("jpg");
+        int eoi = plain.length - 2;
+
+        assertThatThrownBy(() -> ImageMetadataStripper.strip(java.util.Arrays.copyOf(plain, eoi), "image/jpeg"))
+                .isInstanceOf(BadRequestException.class);
+    }
+
     @Test
     void gifCommentAndXmpAreRemovedButAnimationLoopIsKept() throws IOException {
         byte[] stripped = ImageMetadataStripper.strip(gifWithMetadata(), "image/gif");
