@@ -36,7 +36,7 @@ const fixtureCategoryAttributes = {
     { id: 'value-for-money', name: 'Tương xứng giá – chất lượng' },
   ],
 };
-const validTokens = ['access-user-1', 'access-user-2', 'access-user-3'];
+const validTokens = ['access-user-1', 'access-user-2', 'access-user-3', 'access-admin-1'];
 const valid = (condition, message, status = 400) => { if (!condition) throw Object.assign(new Error(message), { status }); };
 export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399), host = '127.0.0.1' } = {}) {
   const origin = `http://${host}:${port}`;
@@ -52,7 +52,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
   function reset() {
     for (const socket of sockets) socket.close();
     sequence = 10; failures = [];
-    fixturePasswords = new Map([["son@example.test", "Passw0rd!test"], ["friend@example.test", "Passw0rd!test"], ["stranger@example.test", "Passw0rd!test"]]);
+    fixturePasswords = new Map([["son@example.test", "Passw0rd!test"], ["friend@example.test", "Passw0rd!test"], ["stranger@example.test", "Passw0rd!test"], ["admin@example.test", "Passw0rd!test"]]);
     resetRequests = new Map();
     const now = stamp();
     const profile = (uid, name) => ({ id: uid, fullName: name, avatarUrl: `${origin}/media/avatar.png`, coverUrl: `${origin}/media/cover.png`, bio: 'Hồ sơ từ backend', location: 'TP. Hồ Chí Minh', workplace: 'UIT', dob: '2000-01-01', gender: 'OTHER', readReceiptsEnabled: true, createdAt: now, updatedAt: now });
@@ -60,7 +60,8 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
     state = {
       requests: [], wsEvents: [], profiles: [profile(own, 'Thiên Sơn'), profile('user-2', 'Bạn Kiểm Thử'), profile('user-3', 'Người gửi lời mời')],
       posts: [post('post-1', 'user-2', 'Bài viết từ backend'), post('post-2', own, 'Bài viết của Thiên Sơn')],
-      comments: [], reactions: [], saved: [], reports: [], uploads: [], proposals: [], postKeys: [], visibilityKeys: [],
+      comments: [], reactions: [], saved: [], reports: [], uploads: [], proposals: [], postKeys: [], visibilityKeys: [], decisionKeys: [], reviewLedger: [],
+      places: [{ id: 'place-test', name: 'Café từ SE347', primaryCategoryId: 'cafe', secondaryCategoryIds: [], businessStatus: 'ACTIVE', recordStatus: 'ACTIVE', location: { address: '268 Lý Thường Kiệt', latitude: 10.7735, longitude: 106.659 } }],
       friendships: [{ id: 'friendship-1', requesterId: 'user-3', addresseeId: own, status: 'PENDING', createdAt: now, respondedAt: null }, { id: 'friendship-2', requesterId: 'user-2', addresseeId: own, status: 'ACCEPTED', createdAt: now, respondedAt: now }],
       follows: [{ followerId: own, followeeId: 'user-2' }, { followerId: 'user-2', followeeId: own }], blocks: [], dismissed: [],
       conversations: [{ id: 'conversation-1', type: 'PRIVATE', participantIds: [own, 'user-2'], lastMessagePreview: 'Tin nhắn từ backend', lastMessageAt: now, createdAt: now }],
@@ -85,7 +86,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
   function dispatch(method, path, query, body, actor) {
     let match;
     const pair = item => item.targetType === (body.targetType || query.get('targetType')) && item.targetId === (body.targetId || query.get('targetId')) && item.userId === actor;
-    if (path === '/api/auth/me' && method === 'GET') return { id: actor, email: actor === own ? 'son@example.test' : 'friend@example.test', roles: ['USER'], status: 'ACTIVE' };
+    if (path === '/api/auth/me' && method === 'GET') return { id: actor, email: actor === own ? 'son@example.test' : actor === 'admin-1' ? 'admin@example.test' : 'friend@example.test', roles: actor === 'admin-1' ? ['ADMIN'] : ['USER'], status: 'ACTIVE' };
     if (path === '/api/users/me' && method === 'GET') return find('profiles', actor);
     if (path === '/api/users/me' && method === 'PUT') {
       const item = find('profiles', actor);
@@ -141,7 +142,11 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
           valid(friends(post.authorId).includes(actor), 'Post not found', 404);
         }
         return { postId: post.id, postType: post.postType, author: { id: post.authorId }, visibility: post.privacy, placeId: post.placeId || undefined,
-          placeProposalId: post.placeProposalId || undefined, publishStatus: post.publishStatus, publishedAt: post.createdAt, version: post.version || 1,
+          placeProposalId: post.placeProposalId || undefined, publishStatus: post.publishStatus,
+          ...(post.publishStatus === 'PUBLISHED' ? { publishedAt: post.publishedAt || post.createdAt, accessMode: 'FULL' } : { accessMode: 'OWNER_STATE' }),
+          ...(post.discardReason ? { discardReason: post.discardReason } : {}),
+          ...(post.discardRetryAt ? { retryAt: post.discardRetryAt } : {}),
+          version: post.version || 1,
           content: post.content || undefined, mediaUrls: post.mediaUrls,
           ...(post.postType === 'REVIEW' ? { review: { authorScore: post.authorScore, attributes: post.reviewAttributes || [] } } : {}) };
       }
@@ -258,7 +263,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       if (path === '/__test/state' && method === 'GET') { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(state)); return; }
       if (path.startsWith('/media/') && method === 'GET') { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(png); return; }
       entry = { method, path, query: Object.fromEntries(url.searchParams), body, status: 0 };
-      if (path === '/api/place-proposals' || path === '/api/posts' || /^\/api\/posts\/[^/]+\/visibility$/.test(path)) entry.idempotencyKey = req.headers['idempotency-key'];
+      if (path === '/api/place-proposals' || /^\/api\/place-proposals\/[^/]+\/decision$/.test(path) || path === '/api/posts' || /^\/api\/posts\/[^/]+\/visibility$/.test(path)) entry.idempotencyKey = req.headers['idempotency-key'];
       state.requests.push(entry);
       const failIndex = failures.findIndex(f => f.method === method && f.path === path);
       if (failIndex !== -1) { const failure = failures.splice(failIndex, 1)[0]; throw Object.assign(new Error(failure.message || 'Lỗi backend kiểm thử'), { status: failure.status || 500, code: failure.code, details: failure.details }); }
@@ -286,9 +291,9 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       }
       if (path === '/api/auth/login' && method === 'POST') {
         valid(fixturePasswords.has(body.email) && body.password === fixturePasswords.get(body.email), 'Email hoặc mật khẩu không đúng', 401);
-        const accountId = body.email === 'son@example.test' ? own : body.email === 'friend@example.test' ? 'user-2' : 'user-3'; entry.status = 200; reply(200, { accountId, email: body.email, accessToken: `access-${accountId}`, refreshToken: `refresh-${accountId}` }); return;
+        const accountId = body.email === 'son@example.test' ? own : body.email === 'friend@example.test' ? 'user-2' : body.email === 'admin@example.test' ? 'admin-1' : 'user-3'; entry.status = 200; reply(200, { accountId, email: body.email, accessToken: `access-${accountId}`, refreshToken: `refresh-${accountId}` }); return;
       }
-      if (path === '/api/auth/refresh' && method === 'POST') { valid(['refresh-user-1', 'refresh-user-2', 'refresh-user-3'].includes(body.refreshToken), 'Invalid refresh token', 401); entry.status = 200; reply(200, { accessToken: body.refreshToken.replace('refresh-', 'access-') }); return; }
+      if (path === '/api/auth/refresh' && method === 'POST') { valid(['refresh-user-1', 'refresh-user-2', 'refresh-user-3', 'refresh-admin-1'].includes(body.refreshToken), 'Invalid refresh token', 401); entry.status = 200; reply(200, { accessToken: body.refreshToken.replace('refresh-', 'access-') }); return; }
       if (path === '/api/auth/logout' && method === 'POST') { entry.status = 200; reply(200, null); return; }
       const token = req.headers.authorization?.replace(/^Bearer /, '');
       if (method === 'GET' && path === '/api/categories') {
@@ -304,26 +309,51 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       }
       if (method === 'GET' && path === '/api/places') {
         const q = (url.searchParams.get('q') || '').toLowerCase();
-        const all = [{ id: 'place-test', name: 'Café từ SE347', primaryCategoryId: 'cafe', businessStatus: 'ACTIVE', recordStatus: 'ACTIVE', location: { address: '268 Lý Thường Kiệt', latitude: 10.7735, longitude: 106.659 } }];
-        entry.status = 200; reply(200, page(all.filter(p => !q || p.name.toLowerCase().includes(q)), url.searchParams)); return;
+        const all = state.places.filter(p => p.recordStatus === 'ACTIVE');
+        entry.status = 200; reply(200, page(all.filter(p => !q || p.name.toLowerCase().includes(q) || (p.location?.address || '').toLowerCase().includes(q)), url.searchParams)); return;
       }
       const publicPlace = method === 'GET' && path.match(/^\/api\/places\/([^/]+)(?:\/(posts|rating))?$/);
       if (publicPlace) {
         valid(!token || validTokens.includes(token), 'Invalid access token', 401);
-        valid(publicPlace[1] === 'place-test', 'Place not found', 404);
-        entry.viewer = token ? token.replace('access-', '') : 'guest';
-        entry.status = 200;
-        const detail = { id: 'place-test', name: 'Café từ SE347', primaryCategoryId: 'cafe', secondaryCategoryIds: [], businessStatus: 'ACTIVE', recordStatus: 'ACTIVE', location: { address: '268 Lý Thường Kiệt', latitude: 10.7735, longitude: 106.659 } };
-        const review = { postId: 'review-test', postType: 'REVIEW', content: 'Đánh giá từ dữ liệu ứng dụng' };
+        const placeId = publicPlace[1];
+        const viewer = token ? token.replace('access-', '') : 'guest';
+        entry.viewer = viewer;
         const placeRead = publicPlace[2];
-        const shares = Array.from({ length: 20 }, (_, i) => ({ postId: String(i), postType: 'SHARE' }));
-        const reviews = [review, ...Array.from({ length: 20 }, (_, i) => ({
-          postId: 'older-review-' + i, postType: 'REVIEW', content: 'Đánh giá cũ ' + (i + 1),
-        }))];
-        const items = url.searchParams.get('postType') === 'REVIEW' ? reviews : [...shares, ...reviews];
-        reply(200, placeRead === 'posts' ? page(items, url.searchParams)
-          : placeRead === 'rating' ? { placeId: 'place-test', rating: 4.25, nReview: 1, summaryVersion: 1 } : detail);
-        return;
+        if (placeId === 'place-test') {
+          entry.status = 200;
+          const detail = state.places.find(p => p.id === 'place-test');
+          const review = { postId: 'review-test', postType: 'REVIEW', content: 'Đánh giá từ dữ liệu ứng dụng' };
+          const shares = Array.from({ length: 20 }, (_, i) => ({ postId: String(i), postType: 'SHARE' }));
+          const reviews = [review, ...Array.from({ length: 20 }, (_, i) => ({
+            postId: 'older-review-' + i, postType: 'REVIEW', content: 'Đánh giá cũ ' + (i + 1),
+          }))];
+          const items = url.searchParams.get('postType') === 'REVIEW' ? reviews : [...shares, ...reviews];
+          reply(200, placeRead === 'posts' ? page(items, url.searchParams)
+            : placeRead === 'rating' ? { placeId: 'place-test', rating: 4.25, nReview: 1, summaryVersion: 1 } : detail);
+          return;
+        }
+        const detail = state.places.find(p => p.id === placeId && p.recordStatus === 'ACTIVE');
+        valid(Boolean(detail), 'Place not found', 404);
+        entry.status = 200;
+        const placePosts = state.posts.filter(p => p.placeId === placeId && p.publishStatus === 'PUBLISHED'
+          && (p.privacy === 'PUBLIC' || p.authorId === viewer || (p.privacy === 'FRIENDS' && friends(p.authorId).includes(viewer))));
+        if (placeRead === 'posts') {
+          const wantedType = url.searchParams.get('postType');
+          const filtered = wantedType ? placePosts.filter(p => p.postType === wantedType) : placePosts;
+          reply(200, page(filtered.map(p => ({ id: p.id, postId: p.id, postType: p.postType, content: p.content, authorId: p.authorId, privacy: p.privacy })), url.searchParams));
+          return;
+        }
+        if (placeRead === 'rating') {
+          const latestByAuthor = new Map();
+          for (const p of state.posts.filter(item => item.placeId === placeId && item.publishStatus === 'PUBLISHED' && item.postType === 'REVIEW')) {
+            if (!latestByAuthor.has(p.authorId)) latestByAuthor.set(p.authorId, p.authorScore);
+          }
+          const scores = [...latestByAuthor.values()];
+          const avg = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
+          reply(200, { placeId, rating: avg, nReview: scores.length, summaryVersion: 1 });
+          return;
+        }
+        reply(200, detail); return;
       }
       valid(validTokens.includes(token), 'Missing or invalid access token', 401);
       const actor = token.replace('access-', '');
@@ -345,6 +375,92 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         const proposal = { ...body, id: id('proposal'), status: 'PENDING', createdAt: stamp() };
         state.proposals.push({ actor, key, body, proposal });
         entry.status = 201; reply(201, proposal); return;
+      }
+      const proposalDecisionMatch = method === 'POST' && path.match(/^\/api\/place-proposals\/([^/]+)\/decision$/);
+      if (proposalDecisionMatch) {
+        if (actor !== 'admin-1') throw Object.assign(new Error('Chỉ Admin được quyết định đề xuất'), { status: 403, code: 'FORBIDDEN' });
+        const key = entry.idempotencyKey;
+        valid(typeof key === 'string' && key.length > 0 && key.length <= 128, 'Idempotency-Key is required');
+        const proposalId = proposalDecisionMatch[1];
+        const previous = state.decisionKeys.find(item => item.actor === actor && item.proposalId === proposalId && item.key === key);
+        if (previous) {
+          if (JSON.stringify(previous.body) !== JSON.stringify(body)) {
+            throw Object.assign(new Error('Khóa đã dùng cho dữ liệu khác'), { status: 409, code: 'IDEMPOTENCY_CONFLICT' });
+          }
+          entry.status = 200; reply(200, previous.response); return;
+        }
+        const record = state.proposals.find(item => item.proposal.id === proposalId);
+        if (!record) throw Object.assign(new Error('Không tìm thấy đề xuất'), { status: 404, code: 'PROPOSAL_NOT_FOUND' });
+        if (record.proposal.status !== 'PENDING') {
+          throw Object.assign(new Error('Đề xuất đã được xử lý'), { status: 409, code: 'PROPOSAL_ALREADY_DECIDED' });
+        }
+        const nowIso = stamp();
+        const nowMs = Date.parse(nowIso);
+        const pendingPosts = [...state.posts].reverse().filter(p => p.placeProposalId === proposalId && p.publishStatus === 'PENDING_PLACE');
+        if (body.decision === 'APPROVE') {
+          let targetPlace;
+          if (body.targetPlaceId) {
+            targetPlace = state.places.find(p => p.id === body.targetPlaceId && p.recordStatus === 'ACTIVE');
+            if (!targetPlace) throw Object.assign(new Error('Không tìm thấy địa điểm đích'), { status: 404, code: 'PLACE_NOT_FOUND' });
+          } else {
+            const loc = body.location || { address: record.proposal.address, latitude: record.proposal.latitude, longitude: record.proposal.longitude };
+            if (!loc.address || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)) {
+              throw Object.assign(new Error('Cần địa chỉ và tọa độ đã xác nhận'), { status: 422, code: 'INVALID_LOCATION' });
+            }
+            targetPlace = {
+              id: id('place'),
+              name: record.proposal.name,
+              primaryCategoryId: record.proposal.primaryCategoryId,
+              secondaryCategoryIds: record.proposal.secondaryCategoryIds || [],
+              businessStatus: 'ACTIVE',
+              recordStatus: 'ACTIVE',
+              sourceProposalId: proposalId,
+              location: { address: loc.address, latitude: loc.latitude, longitude: loc.longitude },
+            };
+            state.places.push(targetPlace);
+          }
+          record.proposal.status = 'APPROVED';
+          record.proposal.placeId = targetPlace.id;
+          for (const post of pendingPosts) {
+            if (post.postType === 'REVIEW') {
+              const last = state.reviewLedger.filter(l => l.authorId === post.authorId && l.placeId === targetPlace.id)
+                .map(l => Date.parse(l.createdAt)).sort((a, b) => b - a)[0];
+              if (last !== undefined && nowMs < last + 30 * 86400 * 1000) {
+                const retryAt = new Date(last + 30 * 86400 * 1000).toISOString();
+                post.publishStatus = 'DISCARDED';
+                post.discardReason = 'REVIEW_COOLDOWN';
+                post.discardRetryAt = retryAt;
+                post.version = (post.version || 1) + 1;
+                state.notifications.unshift({ id: id('notification'), recipientId: post.authorId, actorId: actor, type: 'PENDING_POST_DISCARDED', targetType: 'POST', targetId: post.id, reasonCode: 'REVIEW_COOLDOWN', retryAt, message: 'Bài REVIEW bị hủy do cooldown 30 ngày', read: false, createdAt: nowIso });
+                continue;
+              }
+              state.reviewLedger.push({ authorId: post.authorId, placeId: targetPlace.id, postId: post.id, createdAt: nowIso });
+            }
+            post.placeId = targetPlace.id;
+            post.placeProposalId = null;
+            post.publishStatus = 'PUBLISHED';
+            post.publishedAt = nowIso;
+            post.version = (post.version || 1) + 1;
+            state.notifications.unshift({ id: id('notification'), recipientId: post.authorId, actorId: actor, type: 'PENDING_POST_PUBLISHED', targetType: 'POST', targetId: post.id, message: 'Bài chờ đã được xuất bản', read: false, createdAt: nowIso });
+          }
+          state.notifications.unshift({ id: id('notification'), recipientId: record.actor, actorId: actor, type: 'PLACE_PROPOSAL_APPROVED', targetType: 'PLACE', targetId: targetPlace.id, message: 'Đề xuất địa điểm đã được phê duyệt', read: false, createdAt: nowIso });
+        } else if (body.decision === 'REJECT') {
+          if (!body.reason || !String(body.reason).trim()) throw Object.assign(new Error('Cần lý do từ chối'), { status: 422, code: 'VALIDATION_ERROR' });
+          record.proposal.status = 'REJECTED';
+          record.proposal.rejectionReason = String(body.reason).trim();
+          for (const post of pendingPosts) {
+            post.publishStatus = 'DISCARDED';
+            post.discardReason = 'PROPOSAL_REJECTED';
+            post.version = (post.version || 1) + 1;
+            state.notifications.unshift({ id: id('notification'), recipientId: post.authorId, actorId: actor, type: 'PENDING_POST_DISCARDED', targetType: 'POST', targetId: post.id, reasonCode: 'PROPOSAL_REJECTED', message: `Bài chờ bị hủy: ${record.proposal.rejectionReason}`, read: false, createdAt: nowIso });
+          }
+          state.notifications.unshift({ id: id('notification'), recipientId: record.actor, actorId: actor, type: 'PLACE_PROPOSAL_REJECTED', targetType: 'PLACE_PROPOSAL', targetId: proposalId, reasonCode: 'PROPOSAL_REJECTED', message: `Đề xuất bị từ chối: ${record.proposal.rejectionReason}`, read: false, createdAt: nowIso });
+        } else {
+          throw Object.assign(new Error('Quyết định chỉ chấp nhận APPROVE hoặc REJECT'), { status: 422, code: 'VALIDATION_ERROR' });
+        }
+        const snapshot = { ...record.proposal };
+        state.decisionKeys.push({ actor, proposalId, key, body, response: snapshot });
+        entry.status = 200; reply(200, snapshot); return;
       }
       if (method === 'POST' && path === '/api/posts' && ['postType', 'placeId', 'placeProposalId', 'visibility', 'review', 'mediaIds'].some(field => Object.hasOwn(body, field))) {
         const reject = (code, status = 422) => { throw Object.assign(new Error(`Invalid place-linked Post payload: ${code}`), { status, code }); };
@@ -369,7 +485,18 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
           return upload.url;
         });
         let targetCategory = 'cafe';
-        if (body.placeId && body.placeId !== 'place-test') reject('PLACE_NOT_FOUND', 404);
+        if (body.placeId) {
+          const targetPlace = state.places.find(p => p.id === body.placeId && p.recordStatus === 'ACTIVE');
+          if (!targetPlace) reject('PLACE_NOT_FOUND', 404);
+          targetCategory = targetPlace.primaryCategoryId || 'cafe';
+          if (body.postType === 'REVIEW') {
+            const last = state.reviewLedger.filter(l => l.authorId === actor && l.placeId === body.placeId)
+              .map(l => Date.parse(l.createdAt)).sort((a, b) => b - a)[0];
+            if (last !== undefined && Date.now() < last + 30 * 86400 * 1000) {
+              throw Object.assign(new Error('REVIEW cooldown active'), { status: 409, code: 'REVIEW_COOLDOWN', details: { retryAt: new Date(last + 30 * 86400 * 1000).toISOString() } });
+            }
+          }
+        }
         if (body.placeProposalId) {
           const proposal = state.proposals.find(item => item.proposal.id === body.placeProposalId);
           if (!proposal) reject('RESOURCE_NOT_FOUND', 404);
@@ -396,6 +523,9 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         const post = { id: id('post'), authorId: actor, content: body.content || '', mediaUrls, privacy: body.visibility, customAudienceUserIds: [], taggedUserIds: [], groupId: null, pageId: null, sharedPostId: null, sharedReelId: null, pinned: false, commentCount: 0, reactionCount: 0, shareCount: 0, createdAt: now, updatedAt: now,
           postType: body.postType, placeId: body.placeId || null, placeProposalId: body.placeProposalId || null, publishStatus: pending ? 'PENDING_PLACE' : 'PUBLISHED', version: 1, authorScore: score ?? null, reviewAttributes };
         state.posts.unshift(post);
+        if (!pending && body.postType === 'REVIEW') {
+          state.reviewLedger.push({ authorId: actor, placeId: body.placeId, postId: post.id, createdAt: now });
+        }
         const response = { postId: post.id, postType: post.postType, ...(pending ? { placeProposalId: post.placeProposalId } : { placeId: post.placeId }), visibility: post.privacy, publishStatus: post.publishStatus, editCount: 0, version: 1 };
         state.postKeys.push({ actor, key, body, response });
         entry.status = 201; reply(201, response); return;
