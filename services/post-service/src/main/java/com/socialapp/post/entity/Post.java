@@ -47,6 +47,10 @@ public class Post {
     @com.fasterxml.jackson.annotation.JsonIgnore
     private Instant publishedAt;
 
+    @org.hibernate.annotations.Formula("version")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Long version;
+
     @Id
     @Builder.Default
     private String id = UUID.randomUUID().toString();

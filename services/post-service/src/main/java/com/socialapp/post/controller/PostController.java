@@ -24,6 +24,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -98,6 +99,24 @@ public class PostController {
         rejectActorFields(body);
         if (PlaceLinkedPostPayload.isTyped(body)) throw new BadRequestException("Legacy PUT cannot change place-linked Post fields");
         return ResponseEntity.ok(ApiResponse.success("Post updated", postService.updatePost(id, bindLegacy(body, UpdatePostRequest.class))));
+    }
+
+    @PatchMapping("/{id}/visibility")
+    public ResponseEntity<?> updateVisibility(@PathVariable String id,
+                                              @RequestBody JsonNode body,
+                                              @RequestHeader(name = "Idempotency-Key", required = false) String key) {
+        if (!CurrentUserContext.isAuthenticated()) throw new UnauthorizedException("Authentication required");
+        var error = PlaceLinkedPostPayload.visibilityPatchError(body);
+        if (error.isPresent()) {
+            return ResponseEntity.unprocessableEntity()
+                    .body(new PostPayloadError(false, "Invalid visibility patch payload", error.get(), Instant.now()));
+        }
+        if (key == null || key.isBlank() || key.length() > 128) {
+            throw new BadRequestException("Idempotency-Key is required for visibility updates");
+        }
+        return ResponseEntity.ok()
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(ApiResponse.success(placeLinkedPosts.updateVisibility(id, body, key)));
     }
 
     private void rejectUnlinkedCreate() {

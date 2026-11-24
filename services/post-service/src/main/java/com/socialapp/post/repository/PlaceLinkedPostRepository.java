@@ -38,14 +38,22 @@ public class PlaceLinkedPostRepository {
     }
 
     public Optional<Map<String, Object>> replay(String actor, String key) {
+        return replay(actor, "CREATE_POST", key);
+    }
+
+    public Optional<Map<String, Object>> replay(String actor, String operation, String key) {
         return jdbc.queryForList("select request_hash, response_body::text as body from " + schema
-                + "post_idempotency where actor_id = ? and operation = 'CREATE_POST' and request_key = ?", actor, key)
+                + "post_idempotency where actor_id = ? and operation = ? and request_key = ?", actor, operation, key)
                 .stream().findFirst();
     }
 
     public void remember(String actor, String key, String hash, String json) {
+        remember(actor, "CREATE_POST", key, hash, 201, json);
+    }
+
+    public void remember(String actor, String operation, String key, String hash, int status, String json) {
         jdbc.update("insert into " + schema + "post_idempotency(actor_id,operation,request_key,request_hash,response_status,response_body) "
-                + "values (?, 'CREATE_POST', ?, ?, 201, ?::jsonb)", actor, key, hash, json);
+                + "values (?, ?, ?, ?, ?, ?::jsonb)", actor, operation, key, hash, status, json);
     }
 
     public Optional<Instant> lastReview(String actor, String place) {
@@ -91,6 +99,17 @@ public class PlaceLinkedPostRepository {
         return jdbc.queryForList("select p.*, r.author_score, coalesce(r.edit_count,p.edit_count) as effective_edits from "
                 + schema + "posts p left join " + schema + "review_data r on r.post_id=p.id where p.id=? and p.post_type is not null", id)
                 .stream().findFirst();
+    }
+
+    public Optional<Map<String, Object>> findForUpdate(String id) {
+        return jdbc.queryForList("select p.*, r.author_score, coalesce(r.edit_count,p.edit_count) as effective_edits from "
+                + schema + "posts p left join " + schema + "review_data r on r.post_id=p.id where p.id=? and p.post_type is not null for update of p", id)
+                .stream().findFirst();
+    }
+
+    public long updateVisibility(String id, String visibility, Instant now) {
+        return jdbc.queryForObject("update " + schema + "posts set privacy = ?, version = version + 1, updated_at = ? where id = ? returning version",
+                Long.class, visibility, java.sql.Timestamp.from(now), id);
     }
 
     public List<String> mediaUrls(String id) {
