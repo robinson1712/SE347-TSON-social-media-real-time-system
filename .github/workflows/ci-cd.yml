@@ -123,7 +123,7 @@ jobs:
               assert all(case.find('failure') is None and case.find('error') is None for case in cases)
               print(f'{len(cases)} PostgreSQL migration tests passed without skips')
           else:
-              print('Post migration test source is not present in this branch')
+              print('PostMigrationPostgresTest is not present in this branch; skipping the check')
           PY
 
       - uses: actions/setup-python@v5
