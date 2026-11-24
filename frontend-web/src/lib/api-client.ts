@@ -230,24 +230,32 @@ export class ApiClient {
     if (!this.refreshPromise) {
       const epoch = this.epoch;
       const refreshToken = this.session?.refreshToken;
-      this.refreshPromise = (async () => {
+      // changePassword() rotates tokens without a new epoch. A refresh sent with the replaced
+      // token is stale: its result (even a 401 from revocation) must not touch the new session;
+      // the caller simply retries with the current tokens.
+      const superseded = () => epoch === this.epoch && !!this.session && this.session.refreshToken !== refreshToken;
+      let promise: Promise<void> | null = null;
+      promise = (async () => {
         try {
           if (!refreshToken) throw new ApiError("Vui lòng đăng nhập lại.", 401);
           const tokens = await this.request<{ accessToken: string; refreshToken?: string }>("/api/auth/refresh", {
             method: "POST", body: { refreshToken }, anonymous: true,
           });
           if (epoch !== this.epoch || !this.session) throw new SessionChangedError();
+          if (superseded()) return;
           this.session = { ...this.session, ...tokens };
           this.persist();
         } catch (error) {
+          if (superseded()) return;
           if (epoch === this.epoch && error instanceof ApiError && (error.status === 401 || error.status === 403)) {
             this.setSession(null);
           }
           throw error;
         } finally {
-          if (epoch === this.epoch) this.refreshPromise = null;
+          if (this.refreshPromise === promise) this.refreshPromise = null;
         }
       })();
+      this.refreshPromise = promise;
     }
     return this.refreshPromise;
   }
@@ -256,6 +264,17 @@ export class ApiClient {
   }
   async confirmPasswordReset(email: string, otp: string, newPassword: string) {
     return this.request<void>("/api/auth/password-reset/confirm", { method: "POST", anonymous: true, body: { email, otp, newPassword } });
+  }
+  /** Backend revokes every earlier refresh token; this tab continues on the tokens it returns. */
+  async changePassword(currentPassword: string, newPassword: string) {
+    const epoch = this.epoch;
+    const tokens = await this.request<Session>("/api/auth/password/change", { method: "POST", body: { currentPassword, newPassword } });
+    if (epoch !== this.epoch || !this.session || this.session.accountId !== tokens.accountId) throw new SessionChangedError();
+    // Same account with rotated credentials: like refresh(), keep the epoch so the signed-in UI is not remounted.
+    this.session = { ...this.session, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
+    this.refreshPromise = null;
+    this.persist();
+    return this.session;
   }
   async login(email: string, password: string) {
     const session = await this.request<Session>("/api/auth/login", { method: "POST", body: { email, password }, anonymous: true });

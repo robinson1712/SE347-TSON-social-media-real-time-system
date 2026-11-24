@@ -38,6 +38,8 @@ public interface AccountRepository extends JpaRepository<Account, String> {
         return matches.size() == 1 ? Optional.of(matches.get(0)) : Optional.empty();
     }
 
+    @Query(value="select * from accounts where id=:id for update",nativeQuery=true)
+    Optional<Account> findByIdForUpdate(@Param("id") String id);
     boolean existsByEmail(String email);
     boolean existsByEmailIgnoreCase(String email);
     boolean existsByPhoneAndStatus(String phone, AccountStatus status);

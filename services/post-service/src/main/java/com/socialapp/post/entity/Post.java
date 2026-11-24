@@ -82,7 +82,7 @@ public class Post {
     private List<String> taggedUserIds = new ArrayList<>();
 
     // Legacy column kept for existing rows only: groups were removed from the
-    // SE214 P0 scope. New posts never set it; see PostService.canView.
+    // P0 scope. New posts never set it; see PostService.canView.
     private String groupId;
 
     private String pageId;
@@ -92,7 +92,7 @@ public class Post {
     private String sharedPostId;
 
     // Legacy column kept for existing rows only: non-null on old shares of a
-    // reel. Reels were removed from the SE214 P0 scope, so the reel itself can
+    // reel. Reels were removed from the P0 scope, so the reel itself can
     // no longer be fetched; the sharing post's own content stays readable.
     private String sharedReelId;
 

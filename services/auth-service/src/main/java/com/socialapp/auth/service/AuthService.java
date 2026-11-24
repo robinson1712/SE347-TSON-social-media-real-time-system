@@ -154,8 +154,10 @@ public class AuthService {
 
     @Transactional
     public AuthResponse login(LoginRequest request) {
-        // Cùng cách tra email với quên mật khẩu: chính xác trước, sau đó không phân biệt hoa/thường.
-        Account account = accountRepository.findByEmailForSignIn(request.email())
+        // Cùng cách tra email với quên mật khẩu (chính xác trước, sau đó không phân biệt hoa/thường) và cùng
+        // khóa dòng như đổi/đặt lại mật khẩu: login chạy song song với đổi mật khẩu hoặc xong trước (refresh
+        // token bị thu hồi sau đó) hoặc chờ và kiểm tra hash mới.
+        Account account = accountRepository.findByEmailForSignInForUpdate(request.email())
                 .orElseThrow(() -> new UnauthorizedException("Invalid credentials"));
 
         if (!passwordEncoder.matches(request.password(), account.getPasswordHash())) {
@@ -202,6 +204,11 @@ public class AuthService {
         Account account = accountRepository.findById(accountId)
                 .orElseThrow(() -> new ResourceNotFoundException("Account not found"));
         return new AccountResponse(account.getId(), account.getEmail(), account.getRoles(), account.getStatus());
+    }
+
+    /** New token pair for an account whose credentials the caller has just verified. */
+    public AuthResponse startSession(Account account) {
+        return issueTokens(account);
     }
 
     private AuthResponse issueTokens(Account account) {

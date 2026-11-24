@@ -29,7 +29,7 @@ import java.util.Set;
 public class ModerationService {
 
     private static final String ADMIN_ROLE = "ADMIN";
-    /** Features removed from SE214 P0; existing reports stay readable/resolvable. */
+    /** Features removed from P0; existing reports stay readable/resolvable. */
     private static final Set<ReportTargetType> RETIRED_TARGETS =
             EnumSet.of(ReportTargetType.REEL, ReportTargetType.STORY, ReportTargetType.GROUP);
 

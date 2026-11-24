@@ -35,7 +35,7 @@ public class FeedFanoutService {
 
     public void fanout(PostCreatedEvent event) {
         if (event.groupId() != null) {
-            // Legacy group post (groups were removed from SE214 P0): there is no
+            // Legacy group post (groups were removed from P0): there is no
             // membership source any more, so only the author's own feed gets it,
             // matching post-service's author-only read rule for these rows.
             pushToFeed(event.authorId(), event.postId());

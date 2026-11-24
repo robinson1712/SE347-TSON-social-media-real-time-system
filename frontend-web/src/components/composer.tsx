@@ -7,9 +7,12 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import Link from "next/link";
 import { motion } from "motion/react";
 import {
   ChevronDown,
+  Clock,
+  Star,
   FileText,
   Globe,
   ImagePlus,
@@ -43,9 +46,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useSocial } from "@/components/social-provider";
-import { emojiGroups, locations, normalize } from "@/lib/data";
+import { emojiGroups, normalize } from "@/lib/data";
 import type { Attachment } from "@/lib/types";
 import { assetUrl } from "@/lib/adapters";
+import { api } from "@/lib/api-client";
+import type { PageDto, PlaceDto, ProposalDto } from "@/lib/backend";
+import { composerAudiences, placeAudience, postKinds, type PlaceTarget } from "@/lib/place-post";
 
 const emojis = emojiGroups.flatMap(([id, , group, records]) =>
   records.split("|").map((record) => {
@@ -199,20 +205,24 @@ function EmojiPicker({
   );
 }
 
+/** PB-16: pick the Place (or one of the author's pending Proposals) the Post is linked to. */
 function LocationDialog({
   selected,
   onSelect,
   children,
 }: {
-  selected?: string;
-  onSelect: (name: string) => void;
+  selected?: PlaceTarget;
+  onSelect: (target: PlaceTarget) => void;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [matches, setMatches] = useState(locations);
+  const [places, setPlaces] = useState<PlaceDto[]>([]);
+  const [proposals, setProposals] = useState<ProposalDto[]>([]);
   const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const request = useRef(0);
   const input = useRef<HTMLInputElement>(null);
 
   function clearTimer() {
@@ -227,13 +237,29 @@ function LocationDialog({
     [],
   );
 
+  async function loadPlaces(value: string) {
+    const current = ++request.current;
+    setPending(true);
+    setFailed(false);
+    try {
+      const params = new URLSearchParams({ page: "0", size: "20", ...(value.trim() ? { q: value.trim() } : {}) });
+      const page = await api.request<PageDto<PlaceDto>>(`/api/places?${params}`);
+      if (current === request.current) setPlaces(page.content);
+    } catch {
+      if (current === request.current) { setPlaces([]); setFailed(true); }
+    } finally {
+      if (current === request.current) setPending(false);
+    }
+  }
+
   function changeOpen(next: boolean) {
     clearTimer();
     if (next) {
       setSearch("");
-      setMatches(locations);
-      setPending(false);
-    }
+      void loadPlaces("");
+      // Only the author's own PENDING Proposals may be targeted (AC1/AC3).
+      api.request<ProposalDto[]>("/api/place-proposals/mine").then(setProposals, () => setProposals([]));
+    } else request.current++;
     setOpen(next);
   }
 
@@ -242,14 +268,14 @@ function LocationDialog({
     setPending(true);
     clearTimer();
     timer.current = setTimeout(() => {
-      const query = normalize(value.trim());
-      setMatches(
-        locations.filter((place) => normalize(place.join(" ")).includes(query)),
-      );
-      setPending(false);
       timer.current = null;
-    }, 2000);
+      void loadPlaces(value);
+    }, 300);
   }
+
+  const query = normalize(search.trim());
+  const pendingMatches = proposals.filter((proposal) => !query || normalize(`${proposal.name} ${proposal.address || ""}`).includes(query));
+  const choose = (target: PlaceTarget) => { onSelect(target); changeOpen(false); };
 
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
@@ -267,56 +293,88 @@ function LocationDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>Add a location</DialogTitle>
+          <DialogTitle>Chọn địa điểm</DialogTitle>
           <DialogDescription>
-            Choose a place for this draft. Location is not saved with posts yet.
+            Mỗi bài viết phải gắn với một địa điểm hoặc một đề xuất địa điểm đang chờ duyệt của bạn.
           </DialogDescription>
         </DialogHeader>
         <Input
           ref={input}
           id="locationSearch"
           type="search"
-          aria-label="Search location"
-          placeholder="Search city or place…"
+          aria-label="Tìm địa điểm"
+          placeholder="Tìm tên địa điểm…"
           autoComplete="off"
           value={search}
           onChange={(event) => searchLocations(event.target.value)}
         />
         <p id="locationStatus" className="location-status" role="status">
           {pending
-            ? "Updating locations…"
-            : matches.length
-              ? `${matches.length} locations`
-              : "No places found. Try another city or country."}
+            ? "Đang tìm địa điểm…"
+            : failed
+              ? "Không tải được danh sách địa điểm. Hãy thử lại."
+              : places.length || pendingMatches.length
+                ? `${places.length} địa điểm${pendingMatches.length ? ` · ${pendingMatches.length} đề xuất chờ duyệt` : ""}`
+                : "Không tìm thấy địa điểm. Bạn có thể đề xuất địa điểm mới."}
         </p>
         <div
           id="locationResults"
           className="location-results"
           aria-busy={pending}
         >
-          {matches.map(([name, detail]) => (
-            <Button
-              key={name}
-              type="button"
-              variant="ghost"
-              className="location-option h-auto whitespace-normal"
-              aria-pressed={selected === name}
-              onClick={() => {
-                onSelect(name);
-                changeOpen(false);
-              }}
-            >
-              <span className="location-pin" aria-hidden="true">
-                <MapPin />
-              </span>
-              <span>
-                <strong>{name}</strong>
-                <small>{detail}</small>
-              </span>
-              {selected === name && <span aria-label="Selected">✓</span>}
-            </Button>
-          ))}
+          {places.map((place) => {
+            const active = selected?.kind === "place" && selected.id === place.id;
+            return (
+              <Button
+                key={`place-${place.id}`}
+                type="button"
+                variant="ghost"
+                className="location-option h-auto whitespace-normal"
+                data-place-id={place.id}
+                aria-pressed={active}
+                onClick={() => choose({ kind: "place", id: place.id, name: place.name, detail: place.location?.address || undefined })}
+              >
+                <span className="location-pin" aria-hidden="true">
+                  <MapPin />
+                </span>
+                <span>
+                  <strong>{place.name}</strong>
+                  {place.location?.address && <small>{place.location.address}</small>}
+                </span>
+                {active && <span aria-label="Đã chọn">✓</span>}
+              </Button>
+            );
+          })}
+          {pendingMatches.length > 0 && (
+            <p className="location-status" id="pendingProposalHeading">Đề xuất của bạn đang chờ duyệt</p>
+          )}
+          {pendingMatches.map((proposal) => {
+            const active = selected?.kind === "proposal" && selected.id === proposal.id;
+            return (
+              <Button
+                key={`proposal-${proposal.id}`}
+                type="button"
+                variant="ghost"
+                className="location-option h-auto whitespace-normal"
+                data-proposal-id={proposal.id}
+                aria-pressed={active}
+                onClick={() => choose({ kind: "proposal", id: proposal.id, name: proposal.name, detail: proposal.address || undefined })}
+              >
+                <span className="location-pin" aria-hidden="true">
+                  <Clock />
+                </span>
+                <span>
+                  <strong>{proposal.name}</strong>
+                  <small>Chờ duyệt · bài viết chỉ hiển thị sau khi đề xuất được duyệt</small>
+                </span>
+                {active && <span aria-label="Đã chọn">✓</span>}
+              </Button>
+            );
+          })}
         </div>
+        <Link className="location-status underline" href="/place-proposals/new" onClick={() => changeOpen(false)}>
+          Không thấy địa điểm? Đề xuất địa điểm mới
+        </Link>
       </DialogContent>
     </Dialog>
   );
@@ -338,13 +396,16 @@ export function Composer({ visible }: { visible: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const publishingRef = useRef(false);
-  const { text, attachment, location, audience: selectedAudience } = composerDraft;
+  const { text, attachment, target, postType = "SHARE", score, audience: selectedAudience } = composerDraft;
   const setText = (text: string) => setComposerDraft((draft) => ({ ...draft, text }));
   const setAttachment = (attachment: Attachment | null) => setComposerDraft((draft) => ({ ...draft, attachment }));
-  const setLocation = (location: string | undefined) => setComposerDraft((draft) => ({ ...draft, location }));
+  const setTarget = (target: PlaceTarget | undefined) => setComposerDraft((draft) => ({ ...draft, target }));
+  const setPostType = (postType: "SHARE" | "REVIEW") => setComposerDraft((draft) => ({ ...draft, postType }));
+  const setScore = (score: number) => setComposerDraft((draft) => ({ ...draft, score }));
   const setSelectedAudience = (audience: string | null) => setComposerDraft((draft) => ({ ...draft, audience }));
   const [keyboardFocus, setKeyboardFocus] = useState(false);
-  const audience = selectedAudience ?? preferences.audience;
+  // Place-linked Posts support Public/Friends only; narrower defaults fall back to Friends.
+  const audience = placeAudience(selectedAudience ?? preferences.audience);
   const input = useRef<HTMLTextAreaElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const mediaInput = useRef<HTMLInputElement>(null);
@@ -445,16 +506,24 @@ export function Composer({ visible }: { visible: boolean }) {
       input.current?.focus({ preventScroll: true });
       return;
     }
+    if (!target) {
+      setToast("Chọn địa điểm hoặc đề xuất đang chờ duyệt cho bài viết.", true);
+      return;
+    }
+    if (postType === "REVIEW" && !score) {
+      setToast("Chọn điểm đánh giá từ 1 đến 5.", true);
+      return;
+    }
     publishingRef.current = true; setPublishing(true);
     try {
-    await createPost({ text: trimmed, attachment, audience });
+    const result = await createPost({ text: trimmed, attachment, audience, postType, target, score });
     retireAttachment();
-    setAttachment(null);
-    setText("");
-    setLocation(undefined);
+    setComposerDraft((draft) => ({ ...draft, text: "", attachment: null, target: undefined, score: undefined }));
     selection.current = { start: 0, end: 0 };
     input.current?.focus({ preventScroll: true });
-    setToast("🎉 Your post has been published to Feeds!");
+    setToast(result.pending
+      ? `Đã lưu bài. Bài sẽ hiển thị khi đề xuất “${target.name}” được duyệt.`
+      : `🎉 Đã đăng bài tại ${target.name}!`, true);
     } catch (cause) { setToast(cause instanceof Error ? cause.message : "Post could not be published. Your draft is kept.", true); }
     finally { publishingRef.current = false; setPublishing(false); }
   }
@@ -508,10 +577,10 @@ export function Composer({ visible }: { visible: boolean }) {
       >
         {visible && expanded && (
           <LocationDialog
-            selected={location}
-            onSelect={(name) => {
-              setLocation(name);
-              setToast(`Draft location: ${name}. Location is not saved with posts yet.`);
+            selected={target}
+            onSelect={(next) => {
+              setTarget(next);
+              input.current?.focus({ preventScroll: true });
             }}
           >
             <fieldset disabled={publishing} style={{ display: "contents" }} aria-busy={publishing}>
@@ -532,6 +601,45 @@ export function Composer({ visible }: { visible: boolean }) {
               >
                 <Minus aria-hidden="true" />
               </Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" id="composerPostType">
+              <div role="radiogroup" aria-label="Loại bài viết" className="flex gap-1">
+                {postKinds.map(([kind, label]) => (
+                  <Button
+                    key={kind}
+                    id={`postType${kind}`}
+                    type="button"
+                    role="radio"
+                    variant={postType === kind ? "default" : "ghost"}
+                    size="sm"
+                    className="h-7 px-3"
+                    aria-checked={postType === kind}
+                    onClick={() => setPostType(kind)}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+              {postType === "REVIEW" && (
+                <div role="radiogroup" aria-label="Điểm đánh giá" id="reviewScore" className="flex items-center">
+                  {[1, 2, 3, 4, 5].map((value) => (
+                    <Button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7"
+                      data-score={value}
+                      aria-checked={score === value}
+                      aria-label={`${value} sao`}
+                      onClick={() => setScore(value)}
+                    >
+                      <Star aria-hidden="true" size={16} fill={score && value <= score ? "currentColor" : "none"} />
+                    </Button>
+                  ))}
+                </div>
+              )}
             </div>
             <div
               className={`share-input-capsule ${keyboardFocus ? "focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-violet-500" : ""}`}
@@ -588,7 +696,7 @@ export function Composer({ visible }: { visible: boolean }) {
             </div>
             <div
               id="attachmentPreviewBar"
-              className={`attachment-preview-bar ${attachment || location ? "has-items" : ""}`}
+              className={`attachment-preview-bar ${attachment || target ? "has-items" : ""}`}
             >
               {attachment && (
                 <div
@@ -641,17 +749,17 @@ export function Composer({ visible }: { visible: boolean }) {
                   </Button>
                 </div>
               )}
-              {location && (
-                <div className="preview-pill" data-type="location">
+              {target && (
+                <div className="preview-pill" data-type="location" id="composerPlace" data-target-kind={target.kind}>
                   <DialogTrigger asChild>
                     <Button
                       type="button"
                       variant="ghost"
                       className="preview-open-btn h-auto"
-                      aria-label={`Change location: ${location}`}
+                      aria-label={`Đổi địa điểm: ${target.name}`}
                     >
-                      <MapPin aria-hidden="true" size={14} />
-                      <span className="truncate">{location} (draft only)</span>
+                      {target.kind === "proposal" ? <Clock aria-hidden="true" size={14} /> : <MapPin aria-hidden="true" size={14} />}
+                      <span className="truncate">{target.name}{target.kind === "proposal" ? " (chờ duyệt)" : ""}</span>
                     </Button>
                   </DialogTrigger>
                   <Button
@@ -659,9 +767,9 @@ export function Composer({ visible }: { visible: boolean }) {
                     variant="ghost"
                     size="icon"
                     className="preview-remove-btn h-6 w-6 shrink-0"
-                    aria-label="Remove location"
+                    aria-label="Bỏ địa điểm"
                     onClick={() => {
-                      setLocation(undefined);
+                      setTarget(undefined);
                       input.current?.focus({ preventScroll: true });
                     }}
                   >
@@ -713,10 +821,10 @@ export function Composer({ visible }: { visible: boolean }) {
                     type="button"
                     variant="ghost"
                     className="tool-btn h-auto p-0"
-                    title="Add Location"
+                    title="Chọn địa điểm (bắt buộc)"
                   >
                     <MapPin aria-hidden="true" />
-                    <span>Location</span>
+                    <span>Địa điểm</span>
                   </Button>
                 </DialogTrigger>
                 <DropdownMenu>
@@ -753,7 +861,7 @@ export function Composer({ visible }: { visible: boolean }) {
                         setToast(`Audience set to: ${value}`);
                       }}
                     >
-                      {["Public", "Friends", "Only Me"].map((value) => (
+                      {composerAudiences.map((value) => (
                         <DropdownMenuRadioItem
                           key={value}
                           value={value}

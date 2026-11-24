@@ -137,6 +137,23 @@ class JwtAuthenticationFilterTest {
         assertThat(exchange.getResponse().getStatusCode()).isNotEqualTo(HttpStatus.UNAUTHORIZED);
     }
 
+    @Test
+    void passwordChangeRequiresAccessTokenAndForwardsOnlyTheTokenIdentity() {
+        var anonymous = MockServerWebExchange.from(MockServerHttpRequest.post("/api/auth/password/change")
+                .header("X-User-Id", "victim").build());
+        filter.filter(anonymous, chain).block();
+        assertThat(anonymous.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        verify(chain, never()).filter(any());
+
+        String access = tokenProvider.generateAccessToken("alice", List.of("USER"));
+        var signedIn = MockServerWebExchange.from(MockServerHttpRequest.post("/api/auth/password/change")
+                .header("Authorization", "Bearer " + access).header("X-User-Id", "victim").build());
+        filter.filter(signedIn, chain).block();
+        var forwarded = org.mockito.ArgumentCaptor.forClass(ServerWebExchange.class);
+        verify(chain).filter(forwarded.capture());
+        assertThat(forwarded.getValue().getRequest().getHeaders().getFirst("X-User-Id")).isEqualTo("alice");
+    }
+
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
@@ -150,9 +167,10 @@ class JwtAuthenticationFilterTest {
         assertThat(forwarded.getValue().getRequest().getHeaders()).doesNotContainKeys("X-User-Id", "X-User-Roles");
     }
 
-    @Test
-    void permitsGuestPlaceListWithoutForwardingIdentityHeaders() {
-        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/places")
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"/api/places", "/api/categories"})
+    void permitsGuestPlaceListWithoutForwardingIdentityHeaders(String path) {
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
                 .header("X-User-Id", "admin").header("X-User-Roles", "ADMIN").build());
         filter.filter(exchange, chain).block();
         var forwarded = org.mockito.ArgumentCaptor.forClass(ServerWebExchange.class);
@@ -171,9 +189,10 @@ class JwtAuthenticationFilterTest {
         verify(chain, never()).filter(any());
     }
 
-    @Test
-    void rejectsInvalidOptionalAuthorizationOnPlaceList() {
-        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/places")
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"/api/places", "/api/categories"})
+    void rejectsInvalidOptionalAuthorizationOnPlaceList(String path) {
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
                 .header("Authorization", "Bearer invalid").build());
         filter.filter(exchange, chain).block();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
@@ -184,10 +203,12 @@ class JwtAuthenticationFilterTest {
     void optionalAuthDoesNotApplyToPlaceWritesOrUnknownChildRoutes() {
         var write = MockServerWebExchange.from(MockServerHttpRequest.patch("/api/places/branch-a").build());
         var child = MockServerWebExchange.from(MockServerHttpRequest.get("/api/places/branch-a/private").build());
-        filter.filter(write, chain).block();
-        filter.filter(child, chain).block();
-        assertThat(write.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
-        assertThat(child.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        var categoryWrite = MockServerWebExchange.from(MockServerHttpRequest.post("/api/categories").build());
+        var categoryChild = MockServerWebExchange.from(MockServerHttpRequest.get("/api/categories/cafe").build());
+        for (var exchange : List.of(write, child, categoryWrite, categoryChild)) {
+            filter.filter(exchange, chain).block();
+            assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
         verify(chain, never()).filter(any());
     }
     @org.junit.jupiter.params.ParameterizedTest

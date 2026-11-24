@@ -13,6 +13,7 @@ import {
 import { useSocial } from "@/components/social-provider";
 import { motion, useAnimationControls } from "motion/react";
 import { PostCard } from "@/components/post-card";
+import { ChangePasswordForm } from "@/components/change-password-form";
 import { MediaGrid } from "@/components/viewers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -945,6 +946,7 @@ export function SettingsScreen() {
           </Button>
         </div>
       </form>
+      <ChangePasswordForm />
     </Screen>
   );
 }

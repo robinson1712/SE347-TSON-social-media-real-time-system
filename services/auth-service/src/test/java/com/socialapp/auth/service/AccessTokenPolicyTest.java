@@ -45,7 +45,7 @@ class AccessTokenPolicyTest {
 
     @BeforeEach
     void setup() {
-        when(accounts.findByEmailForSignIn("a@example.test")).thenReturn(Optional.of(active));
+        when(accounts.findByEmailForSignInForUpdate("a@example.test")).thenReturn(Optional.of(active));
         when(accounts.findById("acc-1")).thenReturn(Optional.of(active));
         when(encoder.matches("password", "hash")).thenReturn(true);
         when(refreshTokens.save(any(RefreshToken.class))).thenAnswer(call -> {

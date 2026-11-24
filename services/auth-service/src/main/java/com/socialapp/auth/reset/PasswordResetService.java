@@ -9,7 +9,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.Locale;
@@ -77,20 +76,19 @@ public class PasswordResetService {
     @Transactional(noRollbackFor=OtpRejectedException.class)
     public void reset(String email,String code,String newPassword) {
         configured();
-        if (newPassword==null || newPassword.isBlank() || newPassword.length()<8 || newPassword.getBytes(StandardCharsets.UTF_8).length>72)
-            throw new ApiException(HttpStatus.BAD_REQUEST,"Mật khẩu cần ít nhất 8 ký tự và tối đa 72 byte UTF-8");
+        NewPasswordRule.require(newPassword);
         var account=accounts.findByEmailForSignInForUpdate(email);
         if (account.isEmpty() || account.get().getStatus()!=AccountStatus.ACTIVE) throw invalid();
         var row=otps.findById(account.get().getId()).orElseThrow(this::invalid);
         if (row.isUsed() || !row.getExpiresAt().isAfter(passwordResetClock.instant())) throw invalid();
+        // maxAttempts wrong codes are answered as invalid; any attempt after that is throttled,
+        // including the correct code, until the OTP expires and a new one is requested.
         if (row.getFailedAttempts()>=policy.getMaxAttempts()) throw limited();
         if (code==null || !encoder.matches(code,row.getCodeHash())) {
             row.setFailedAttempts(row.getFailedAttempts()+1); otps.saveAndFlush(row);
-            if (row.getFailedAttempts()>=policy.getMaxAttempts()) throw limited();
             throw invalid();
         }
-        if (encoder.matches(newPassword,account.get().getPasswordHash()))
-            throw new ApiException(HttpStatus.BAD_REQUEST,"Mật khẩu mới phải khác mật khẩu hiện tại");
+        if (encoder.matches(newPassword,account.get().getPasswordHash())) throw NewPasswordRule.sameAsCurrent();
         account.get().setPasswordHash(encoder.encode(newPassword));
         accounts.saveAndFlush(account.get()); row.setUsed(true); otps.saveAndFlush(row);
         refreshTokens.revokeAllForAccount(account.get().getId());
