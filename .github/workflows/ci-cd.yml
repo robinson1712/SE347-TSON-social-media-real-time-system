@@ -149,8 +149,8 @@ jobs:
   cloudflare-workers-production:
     name: Deploy Next.js production to Cloudflare Workers
     needs: [nextjs-ui, build-and-test]
-    # Production UI deploy belongs to the SE214 repository; this repo only runs checks.
-    if: github.repository == 'Social-media-sharing-location/SE214.R11_Social_Media_Real_Time_Multi_Platform' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    # Production UI deploy is opt-in: set repository variable CLOUDFLARE_DEPLOY_ENABLED=true after configuring Cloudflare.
+    if: vars.CLOUDFLARE_DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     env:
       API_BASE_URL: https://${{ vars.AZURE_BACKEND_HOST }}
