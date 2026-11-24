@@ -207,7 +207,7 @@ class ModerationServiceTest {
                 .isInstanceOf(ForbiddenException.class);
     }
 
-    /** Reels, Stories and Groups were removed from SE214 P0; old reports stay, new ones are refused. */
+    /** Reels, Stories and Groups were removed from P0; old reports stay, new ones are refused. */
     @ParameterizedTest
     @EnumSource(value = ReportTargetType.class, names = {"REEL", "STORY", "GROUP"})
     void createReport_retiredTargetType_isRejectedWithoutSaving(ReportTargetType type) {

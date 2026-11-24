@@ -30,7 +30,7 @@ public class Comment {
     private String id = UUID.randomUUID().toString();
 
     /** What this comment is on — POST today (REEL/STORY rows are legacy only:
-     * those features were removed from SE214 P0). This mirrors reaction-service's
+     * those features were removed from P0). This mirrors reaction-service's
      * TargetType/targetId/targetOwnerId shape rather than special-casing a second content type. */
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)

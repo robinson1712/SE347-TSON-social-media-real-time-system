@@ -30,6 +30,7 @@ async def login(browser, email):
 async def run(browser):
     token = control('/api/auth/login', {'email': 'son@example.test', 'password': 'Passw0rd!test'})['data']['accessToken']
     path = upload_image(token)
+    assert path.endswith('/content/media.png') and 'private-photo' not in path, 'Post media URL must not carry the original file name'
     # PB-16: new Posts must be place-linked (PUBLIC/FRIENDS only), so PRIVATE media lives on legacy rows.
     try:
         control('/api/posts', {'content': 'Unlinked post', 'mediaUrls': [path], 'privacy': 'PRIVATE'}, token)

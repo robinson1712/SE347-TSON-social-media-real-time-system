@@ -33,7 +33,7 @@ public class Message {
 
     private String mediaUrl;
 
-    /** Legacy only: set on old replies to a Story. Stories were removed from SE214 P0,
+    /** Legacy only: set on old replies to a Story. Stories were removed from P0,
      * so new messages never set it; kept so existing messages still render. */
     private String storyReplyId;
 

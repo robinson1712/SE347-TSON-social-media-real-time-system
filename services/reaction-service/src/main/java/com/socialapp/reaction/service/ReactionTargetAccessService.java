@@ -31,7 +31,7 @@ public class ReactionTargetAccessService {
         String normalizedViewer = viewerId == null ? "" : viewerId;
         return switch (type) {
             case POST -> postAccessClient.check(targetId, normalizedViewer);
-            // Reels and Stories were removed from the SE214 P0 scope; their enum
+            // Reels and Stories were removed from the P0 scope; their enum
             // values remain only so legacy rows still load. Treat them as gone.
             case REEL, STORY -> new ContentAccessResponse(false, false, null);
             case COMMENT -> commentAccessClient.check(targetId, normalizedViewer);

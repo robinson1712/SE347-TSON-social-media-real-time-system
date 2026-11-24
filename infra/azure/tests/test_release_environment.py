@@ -10,7 +10,7 @@ import unittest
 import yaml
 
 
-REPO = Path(os.environ.get('SE214_RELEASE_TEST_ROOT', Path(__file__).resolve().parents[3]))
+REPO = Path(os.environ.get('RELEASE_TEST_ROOT', Path(__file__).resolve().parents[3]))
 
 
 class ReleaseEnvironmentTests(unittest.TestCase):
