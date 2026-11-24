@@ -1,24 +1,19 @@
 package com.socialapp.gateway.filter;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.security.JwtTokenProvider;
+import com.socialapp.gateway.security.ActuatorAccessPolicy;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
-import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpRequest;
-import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.stereotype.Component;
 import org.springframework.util.AntPathMatcher;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 
@@ -30,6 +25,8 @@ import java.util.List;
 @Component
 public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
+    public static final String AUTHENTICATED_USER_ID_ATTR = "gateway.authenticatedUserId";
+
     private static final String WEBSOCKET_PROTOCOL_HEADER = "Sec-WebSocket-Protocol";
     private static final String WEBSOCKET_AUTH_PREFIX = "auth.";
     private static final List<String> PUBLIC_PATTERNS = List.of(
@@ -38,7 +35,9 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             "/api/auth/refresh",
             "/api/auth/password-reset/request",
             "/api/auth/password-reset/confirm",
-            "/actuator/**",
+            "/actuator/health",
+            "/actuator/health/**",
+            "/actuator/info",
             "/eureka/**",
             // Aggregated Swagger UI (see application.yml's springdoc.swagger-ui.urls)
             // and the per-service /docs/**/v3/api-docs routes it fetches from.
@@ -50,7 +49,6 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
     );
 
     private final JwtTokenProvider jwtTokenProvider;
-    private final ObjectMapper objectMapper = new ObjectMapper();
     private final AntPathMatcher pathMatcher = new AntPathMatcher();
 
     public JwtAuthenticationFilter(JwtTokenProvider jwtTokenProvider) {
@@ -68,7 +66,7 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                 })
                 .build();
         exchange = exchange.mutate().request(request).build();
-        String path = request.getURI().getPath();
+        String path = request.getURI().getRawPath();
 
         // Logout uses the refresh credential in its body even when the access token is expired.
         if (isPublic(path) || HttpMethod.OPTIONS.equals(request.getMethod())
@@ -76,19 +74,25 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             return chain.filter(exchange);
         }
 
-        boolean placeRead = HttpMethod.GET.equals(request.getMethod())
+        boolean safePath = !containsTraversal(path);
+        boolean isGet = HttpMethod.GET.equals(request.getMethod());
+        boolean placeRead = isGet && safePath
                 && ("/api/categories".equals(path) || "/api/places".equals(path) || pathMatcher.match("/api/places/{id}", path)
                     || pathMatcher.match("/api/places/{id}/posts", path)
                     || pathMatcher.match("/api/places/{id}/rating", path));
-        boolean postRead = HttpMethod.GET.equals(request.getMethod())
+        boolean postRead = isGet && safePath
                 && pathMatcher.match("/api/posts/{id}", path)
                 && !List.of("/api/posts/search", "/api/posts/batch").contains(path);
-        boolean optionalRead = placeRead || postRead;
+        boolean mediaContentRead = isGet && safePath
+                && pathMatcher.match("/api/media/{id}/content/**", path);
+        boolean reviewRatingSummaryRead = isGet && safePath
+                && pathMatcher.match("/api/reviews/{id}/rating-summary", path);
+        boolean optionalRead = placeRead || postRead || mediaContentRead || reviewRatingSummaryRead;
         if (optionalRead && !request.getHeaders().containsKey(HttpHeaders.AUTHORIZATION)) {
             return chain.filter(exchange);
         }
 
-        boolean socketUpgrade = HttpMethod.GET.equals(request.getMethod())
+        boolean socketUpgrade = isGet
                 && "websocket".equalsIgnoreCase(request.getHeaders().getUpgrade())
                 && ("/ws/websocket".equals(path) || "/ws-notifications/websocket".equals(path));
         List<String> protocols = socketUpgrade
@@ -103,6 +107,9 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
         String userId = jwtTokenProvider.getUserId(token);
         List<String> roles = jwtTokenProvider.getRoles(token);
+        if (ActuatorAccessPolicy.isActuatorPath(path) && !ActuatorAccessPolicy.hasAdminRole(roles)) {
+            return forbidden(exchange);
+        }
         String rolesHeader = roles == null ? "" : String.join(",", roles);
 
         ServerHttpRequest mutatedRequest = request.mutate()
@@ -122,11 +129,30 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                 })
                 .build();
 
-        return chain.filter(exchange.mutate().request(mutatedRequest).build());
+        ServerWebExchange authenticatedExchange = exchange.mutate().request(mutatedRequest).build();
+        authenticatedExchange.getAttributes().put(AUTHENTICATED_USER_ID_ATTR, userId);
+        return chain.filter(authenticatedExchange);
     }
 
     private boolean isPublic(String path) {
-        return PUBLIC_PATTERNS.stream().anyMatch(pattern -> pathMatcher.match(pattern, path));
+        if (ActuatorAccessPolicy.isActuatorPath(path)) {
+            return ActuatorAccessPolicy.isPublicActuatorPath(path);
+        }
+        return !containsTraversal(path)
+                && PUBLIC_PATTERNS.stream().anyMatch(pattern -> pathMatcher.match(pattern, path));
+    }
+
+    private static boolean containsTraversal(String path) {
+        if (path == null) {
+            return true;
+        }
+        String lower = path.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("..")
+                || lower.contains(";")
+                || lower.contains("\\")
+                || lower.contains("%2e")
+                || lower.contains("%2f")
+                || lower.contains("%5c");
     }
 
     private String bearerToken(ServerHttpRequest request) {
@@ -144,17 +170,21 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
     }
 
     private Mono<Void> unauthorized(ServerWebExchange exchange) {
-        ServerHttpResponse response = exchange.getResponse();
-        response.setStatusCode(HttpStatus.UNAUTHORIZED);
-        response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
-        try {
-            byte[] bytes = objectMapper.writeValueAsBytes(ApiResponse.error("Missing or invalid access token"));
-            DataBuffer buffer = response.bufferFactory().wrap(bytes);
-            return response.writeWith(Mono.just(buffer));
-        } catch (Exception e) {
-            byte[] fallback = "{\"success\":false,\"message\":\"Unauthorized\"}".getBytes(StandardCharsets.UTF_8);
-            return response.writeWith(Mono.just(response.bufferFactory().wrap(fallback)));
-        }
+        return GatewayErrorWriter.writeError(
+                exchange,
+                HttpStatus.UNAUTHORIZED,
+                "UNAUTHENTICATED",
+                "Missing or invalid access token"
+        );
+    }
+
+    private Mono<Void> forbidden(ServerWebExchange exchange) {
+        return GatewayErrorWriter.writeError(
+                exchange,
+                HttpStatus.FORBIDDEN,
+                "PERMISSION_DENIED",
+                "Admin role is required to access this actuator endpoint"
+        );
     }
 
     @Override

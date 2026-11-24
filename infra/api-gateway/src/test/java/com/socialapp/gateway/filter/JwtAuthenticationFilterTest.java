@@ -211,13 +211,115 @@ class JwtAuthenticationFilterTest {
         }
         verify(chain, never()).filter(any());
     }
+    @Test
+    void anonymousRequestsCannotUseInternalMetadataExceptionThroughGateway() {
+        var metadata = MockServerWebExchange.from(MockServerHttpRequest.get("/api/media/media-1").header("X-User-Id", "alice").build());
+        var upload = MockServerWebExchange.from(MockServerHttpRequest.post("/api/media/upload").header("X-User-Id", "alice").build());
+        var delete = MockServerWebExchange.from(MockServerHttpRequest.delete("/api/media/media-1").header("X-User-Id", "alice").build());
+        for (var exchange : List.of(metadata, upload, delete)) {
+            filter.filter(exchange, chain).block();
+            assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+        verify(chain, never()).filter(any());
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings={"/api/media/media-1","/api/media/media-1/content/image.png"})
-    void anonymousRequestsCannotUseInternalMetadataExceptionThroughGateway(String path) {
-        var exchange=MockServerWebExchange.from(MockServerHttpRequest.get(path).header("X-User-Id","alice").build());
-        filter.filter(exchange,chain).block();
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "/api/media/media-1/content/image.png",
+            "/api/reviews/review-1/rating-summary"
+    })
+    void sprint2OptionalAuthRoutesPermitGuestsWithoutForwardingForgedIdentity(String path) {
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
+                .header("X-User-Id", "admin").header("X-User-Roles", "ADMIN").build());
+        filter.filter(exchange, chain).block();
+        var forwarded = org.mockito.ArgumentCaptor.forClass(ServerWebExchange.class);
+        verify(chain).filter(forwarded.capture());
+        assertThat(forwarded.getValue().getRequest().getHeaders()).doesNotContainKeys("X-User-Id", "X-User-Roles");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "/api/media/media-1/content/image.png",
+            "/api/reviews/review-1/rating-summary"
+    })
+    void sprint2OptionalAuthRoutesForwardVerifiedIdentityWhenBearerTokenIsValid(String path) {
+        String access = tokenProvider.generateAccessToken("alice", List.of("USER"));
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
+                .header("Authorization", "Bearer " + access)
+                .header("X-User-Id", "spoofed").header("X-User-Roles", "ADMIN").build());
+        filter.filter(exchange, chain).block();
+        var forwarded = org.mockito.ArgumentCaptor.forClass(ServerWebExchange.class);
+        verify(chain).filter(forwarded.capture());
+        assertThat(forwarded.getValue().getRequest().getHeaders().getFirst("X-User-Id")).isEqualTo("alice");
+        assertThat(forwarded.getValue().getRequest().getHeaders().getFirst("X-User-Roles")).isEqualTo("USER");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "/api/media/media-1/content/image.png",
+            "/api/reviews/review-1/rating-summary"
+    })
+    void sprint2OptionalAuthRoutesRejectInvalidOrRefreshToken(String path) {
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
+                .header("Authorization", "Bearer " + tokenProvider.generateRefreshToken("alice")).build());
+        filter.filter(exchange, chain).block();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
-        verify(chain,never()).filter(any());
+        verify(chain, never()).filter(any());
+    }
+
+    @Test
+    void sprint2ReviewAndShareMutationsRequireAuthentication() {
+        var patchReview = MockServerWebExchange.from(MockServerHttpRequest.patch("/api/reviews/rev-1").build());
+        var rateReview = MockServerWebExchange.from(MockServerHttpRequest.put("/api/reviews/rev-1/community-rating").build());
+        var patchShare = MockServerWebExchange.from(MockServerHttpRequest.patch("/api/shares/share-1").build());
+        var postMediaContent = MockServerWebExchange.from(MockServerHttpRequest.post("/api/media/m-1/content/file.png").build());
+        for (var exchange : List.of(patchReview, rateReview, patchShare, postMediaContent)) {
+            filter.filter(exchange, chain).block();
+            assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+        verify(chain, never()).filter(any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness", "/actuator/info"
+    })
+    void permitsPublicActuatorHealthAndInfoEndpointsWithoutToken(String path) {
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
+                .header("X-User-Id", "admin").header("X-User-Roles", "ADMIN").build());
+        filter.filter(exchange, chain).block();
+        var forwarded = org.mockito.ArgumentCaptor.forClass(ServerWebExchange.class);
+        verify(chain).filter(forwarded.capture());
+        assertThat(forwarded.getValue().getRequest().getHeaders()).doesNotContainKeys("X-User-Id", "X-User-Roles");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "/actuator/gateway",
+            "/actuator/gateway/routes",
+            "/actuator/prometheus",
+            "/actuator/env",
+            "/actuator/health/../prometheus",
+            "/actuator/health/%2e%2e/prometheus"
+    })
+    void blocksUnauthenticatedAndNonAdminAccessToSensitiveActuatorEndpoints(String path) {
+        java.net.URI rawUri = java.net.URI.create(path);
+        var anonymous = MockServerWebExchange.from(MockServerHttpRequest.method(org.springframework.http.HttpMethod.GET, rawUri).build());
+        filter.filter(anonymous, chain).block();
+        assertThat(anonymous.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        String userToken = tokenProvider.generateAccessToken("bob", List.of("USER"));
+        var regularUser = MockServerWebExchange.from(MockServerHttpRequest.method(org.springframework.http.HttpMethod.GET, rawUri)
+                .header("Authorization", "Bearer " + userToken).build());
+        filter.filter(regularUser, chain).block();
+        assertThat(regularUser.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        verify(chain, never()).filter(any());
+
+        String adminToken = tokenProvider.generateAccessToken("root", List.of("USER", "ADMIN"));
+        var admin = MockServerWebExchange.from(MockServerHttpRequest.method(org.springframework.http.HttpMethod.GET, rawUri)
+                .header("Authorization", "Bearer " + adminToken).build());
+        filter.filter(admin, chain).block();
+        verify(chain).filter(any());
     }
 
 

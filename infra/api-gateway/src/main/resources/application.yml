@@ -20,12 +20,8 @@ spring:
           uri: lb://AUTH-SERVICE
           predicates:
             - Path=/api/auth/**
-          filters:
-            - name: RequestRateLimiter
-              args:
-                redis-rate-limiter.replenishRate: ${RATE_LIMIT_AUTH_REPLENISH:1}
-                redis-rate-limiter.burstCapacity: ${RATE_LIMIT_AUTH_BURST:5}
-                key-resolver: "#{@userOrIpKeyResolver}"
+          # /api/auth/** rate limiting is enforced by AuthSlidingWindowRateLimitFilter
+          # (60s sliding window, max 10 requests per verified user ID or source IP, 429 RATE_LIMITED).
         - id: user-service
           uri: lb://USER-SERVICE
           predicates:
@@ -49,7 +45,7 @@ spring:
         - id: post-service
           uri: lb://POST-SERVICE
           predicates:
-            - Path=/api/posts/**,/api/place-proposals/**
+            - Path=/api/posts/**,/api/place-proposals/**,/api/reviews/**,/api/shares/**
           filters:
             - name: RequestRateLimiter
               args:
@@ -279,6 +275,12 @@ app:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
   security:
     trusted-proxies: ${TRUSTED_PROXY_IPS:127.0.0.1,::1}
+  rate-limit:
+    auth:
+      enabled: ${RATE_LIMIT_AUTH_ENABLED:true}
+      max-requests: ${RATE_LIMIT_AUTH_MAX_REQUESTS:10}
+      window-seconds: ${RATE_LIMIT_AUTH_WINDOW_SECONDS:60}
+      storage: ${RATE_LIMIT_AUTH_STORAGE:redis}
 
 eureka:
   client:
@@ -294,6 +296,11 @@ management:
   zipkin:
     tracing:
       endpoint: ${ZIPKIN_ENDPOINT:http://localhost:9411/api/v2/spans}
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when-authorized
   endpoints:
     web:
       exposure:
