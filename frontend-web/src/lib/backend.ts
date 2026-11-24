@@ -1,5 +1,17 @@
 export type PageDto<T> = { content: T[]; page?: number; size?: number; totalElements?: number; totalPages?: number; last?: boolean };
-export type ProfileDto = { id: string; fullName?: string; avatarUrl?: string; coverUrl?: string; bio?: string; location?: string; readReceiptsEnabled?: boolean };
+export type GenderDto = "MALE" | "FEMALE" | "OTHER";
+export type ProfileDto = {
+  id: string;
+  fullName?: string;
+  avatarUrl?: string;
+  coverUrl?: string;
+  bio?: string;
+  dob?: string | null;
+  gender?: GenderDto | null;
+  location?: string;
+  workplace?: string;
+  readReceiptsEnabled?: boolean | null;
+};
 export type PostDto = { id: string; authorId: string; content?: string; mediaUrls?: string[]; privacy?: string; pageId?: string; sharedPostId?: string; createdAt?: string; reactionCount?: number; commentCount?: number; shareCount?: number; pinned?: boolean;
   postType?: "SHARE" | "REVIEW"; placeId?: string; publishStatus?: string; publishedAt?: string };
 /** GET /api/posts/{id} for a place-linked Post (PB-02 contract): different field names than the legacy entity. */

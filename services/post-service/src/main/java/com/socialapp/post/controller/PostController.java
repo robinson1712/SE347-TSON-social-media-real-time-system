@@ -136,7 +136,9 @@ public class PostController {
             @RequestParam(defaultValue = "20") int size) {
         Pageable pageable = PageRequest.of(page, size,
                 Sort.by(Sort.Order.desc("pinned"), Sort.Order.desc("createdAt")));
-        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(postService.getPostsByAuthor(authorId, pageable))));
+        return ResponseEntity.ok()
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(ApiResponse.success(PageResponse.from(postService.getPostsByAuthor(authorId, pageable))));
     }
 
     @PutMapping("/{id}/pin")

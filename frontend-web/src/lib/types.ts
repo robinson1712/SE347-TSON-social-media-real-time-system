@@ -7,6 +7,10 @@ export type Person = {
   avatar: string;
   bio: string;
   location: string;
+  workplace?: string;
+  gender?: "MALE" | "FEMALE" | "OTHER" | "";
+  dob?: string;
+  readReceiptsEnabled?: boolean;
 };
 export type SharedPost = {
   id: string;

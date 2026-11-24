@@ -266,4 +266,44 @@ class JwtAuthenticationFilterTest {
                 .anyMatch(value -> value.equalsIgnoreCase("idempotency-key"));
         assertThat(exchange.getResponse().getStatusCode()).isNotEqualTo(HttpStatus.FORBIDDEN);
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"/api/users/me", "/api/users/me/avatar", "/api/users/me/cover"})
+    void pb63Ac3_profileWritesRejectGuestAndBindIdentityStrictlyToCallerToken(String path) {
+        var guest = MockServerWebExchange.from(MockServerHttpRequest.put(path)
+                .header("X-User-Id", "user-a")
+                .header("X-User-Roles", "ADMIN")
+                .build());
+        filter.filter(guest, chain).block();
+        assertThat(guest.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        verify(chain, never()).filter(any());
+
+        String tokenB = tokenProvider.generateAccessToken("user-b", List.of("USER"));
+        var callerB = MockServerWebExchange.from(MockServerHttpRequest.put(path)
+                .header("Authorization", "Bearer " + tokenB)
+                .header("X-User-Id", "user-a")
+                .build());
+        filter.filter(callerB, chain).block();
+        var forwarded = org.mockito.ArgumentCaptor.forClass(ServerWebExchange.class);
+        verify(chain).filter(forwarded.capture());
+        assertThat(forwarded.getValue().getRequest().getHeaders().getFirst("X-User-Id")).isEqualTo("user-b");
+    }
+
+    @Test
+    void pb63Ac1_profileReadRequiresValidAccessTokenAndForwardsViewerIdentity() {
+        var guest = MockServerWebExchange.from(MockServerHttpRequest.get("/api/users/user-a")
+                .header("X-User-Id", "user-a").build());
+        filter.filter(guest, chain).block();
+        assertThat(guest.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        verify(chain, never()).filter(any());
+
+        String tokenB = tokenProvider.generateAccessToken("user-b", List.of("USER"));
+        var callerB = MockServerWebExchange.from(MockServerHttpRequest.get("/api/users/user-a")
+                .header("Authorization", "Bearer " + tokenB)
+                .header("X-User-Id", "user-a").build());
+        filter.filter(callerB, chain).block();
+        var forwarded = org.mockito.ArgumentCaptor.forClass(ServerWebExchange.class);
+        verify(chain).filter(forwarded.capture());
+        assertThat(forwarded.getValue().getRequest().getHeaders().getFirst("X-User-Id")).isEqualTo("user-b");
+    }
 }

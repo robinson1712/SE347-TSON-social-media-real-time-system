@@ -12,8 +12,15 @@ type PlacePost = {
   id?: string;
   postId?: string;
   content?: string | null;
-  author?: { displayName?: string } | null;
+  accessMode?: "FULL" | "ANONYMOUS_READ_ONLY";
+  author?: { id?: string; displayName?: string } | null;
   authorDisplay?: string;
+  permissions?: {
+    canViewAuthor?: boolean;
+    canReact?: boolean;
+    canComment?: boolean;
+    canRate?: boolean;
+  };
 };
 type PlaceRating = { rating: number | null; nReview: number };
 type ReviewPage = { content: PlacePost[]; page: number; last: boolean };
@@ -87,12 +94,33 @@ function PlaceContent({ id, guest }: { id: string; guest: boolean }) {
         {reviews?.last && reviews.content.length === 0 && <p className="text-muted-foreground">Chưa có đánh giá.</p>}
         {!!reviews?.content.length && (
           <ul className="grid gap-3" id="place-reviews">
-            {reviews.content.map((post, index) => (
-              <li key={post.postId ?? post.id ?? index} className="grid gap-1 rounded-md border border-border p-3">
-                {(post.authorDisplay || post.author?.displayName) && <p className="font-medium">{post.authorDisplay || post.author?.displayName}</p>}
-                <p className="whitespace-pre-wrap break-words">{post.content?.trim() || "Đánh giá có ảnh."}</p>
-              </li>
-            ))}
+            {reviews.content.map((post, index) => {
+              const anonymous = post.accessMode === "ANONYMOUS_READ_ONLY"
+                || post.permissions?.canViewAuthor === false
+                || post.author === null;
+              const mode = post.accessMode ?? (anonymous ? "ANONYMOUS_READ_ONLY" : "FULL");
+              return (
+                <li
+                  key={post.postId ?? post.id ?? index}
+                  data-access-mode={mode}
+                  className="grid gap-1 rounded-md border border-border p-3"
+                >
+                  {anonymous ? (
+                    <div className="flex items-center justify-between gap-2 text-sm">
+                      <p className="font-medium">{post.authorDisplay || "Người dùng ẩn danh"}</p>
+                      <span className="text-xs text-muted-foreground">Chỉ đọc</span>
+                    </div>
+                  ) : post.author?.id ? (
+                    <Link className="w-fit font-medium underline-offset-4 hover:underline" href={`/profile/${encodeURIComponent(post.author.id)}`}>
+                      {post.authorDisplay || post.author.displayName || post.author.id}
+                    </Link>
+                  ) : (post.authorDisplay || post.author?.displayName) ? (
+                    <p className="font-medium">{post.authorDisplay || post.author?.displayName}</p>
+                  ) : null}
+                  <p className="whitespace-pre-wrap break-words">{post.content?.trim() || "Đánh giá có ảnh."}</p>
+                </li>
+              );
+            })}
           </ul>
         )}
         {reviews && !reviews.last && !reviewsError && (

@@ -68,6 +68,7 @@ class PlaceCatalogPostgresTest {
     private PlaceLinkedPostService typedPosts;
     private ProposalService proposals;
     private final ProposalMediaClient proposalMedia = mock(ProposalMediaClient.class);
+    private PostRelationshipClient relationships;
 
     @BeforeEach
     void setup() {
@@ -81,8 +82,9 @@ class PlaceCatalogPostgresTest {
 
         var accounts = mock(PostAccountClient.class);
         when(accounts.get(anyString())).thenAnswer(call -> ApiResponse.success(new PostAccountClient.Account(call.getArgument(0), "ACTIVE")));
+        relationships = mock(PostRelationshipClient.class);
         typedPosts = transactional(new PlaceLinkedPostService(new PlaceLinkedPostRepository(jdbc, schema), mock(PostMediaClient.class),
-                accounts, mock(PostRelationshipClient.class), mapper, Clock.fixed(Instant.parse("2026-11-23T00:00:00Z"), ZoneOffset.UTC)), transactions);
+                accounts, relationships, mapper, Clock.fixed(Instant.parse("2026-11-23T00:00:00Z"), ZoneOffset.UTC)), transactions);
         proposals = transactional(new ProposalService(jdbc, proposalMedia, mapper, transactions), transactions);
         doReturn(ApiResponse.success(new ProposalMediaClient.Media("img", "alice", "image/jpeg"))).when(proposalMedia).get("img");
 
@@ -97,8 +99,11 @@ class PlaceCatalogPostgresTest {
                 .buildSessionFactory();
         session = hibernate.openSession();
         var postRepository = new org.springframework.data.jpa.repository.support.JpaRepositoryFactory(session).getRepository(PostRepository.class);
+        var postService = new PostService(postRepository, null, null, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(postService, "typedRelationships", relationships);
         var places = transactional(new PlaceQueryService(new PlaceReadRepository(jdbc, schema)), transactions);
-        mvc = MockMvcBuilders.standaloneSetup(new PlaceController(places, new PostService(postRepository, null, null, null), mapper),
+        mvc = MockMvcBuilders.standaloneSetup(new PlaceController(places, postService, mapper),
+                        new com.socialapp.post.controller.PostController(postService, mapper, typedPosts),
                         new CategoryController(places))
                 .setControllerAdvice(new PostPayloadExceptionHandler(), new GlobalExceptionHandler()).build();
     }
@@ -346,5 +351,71 @@ class PlaceCatalogPostgresTest {
                 .andExpect(jsonPath("$.data.name").value("Brand"));
         assertThat(Set.of("branch-a", "branch-b")).allSatisfy(id ->
                 assertThat(jdbc.queryForObject("select count(*) from places where id=?", Integer.class, id)).isOne());
+    }
+
+    @Test
+    void pb63Ac5AndAc6_profileNeverLeaksFriendsReviewOrShareWhilePlaceShowsAnonymousReadOnlyProjection() throws Exception {
+        place("place-p", "Quan P", "cafe", "123 Le Loi", "ACTIVE", "ACTIVE");
+        as("alice", "USER");
+        String publicShare = typedPosts.create(mapper.readTree(
+                "{\"postType\":\"SHARE\",\"visibility\":\"PUBLIC\",\"placeId\":\"place-p\",\"content\":\"Public share\"}"),
+                UUID.randomUUID().toString()).path("postId").asText();
+        String friendsShare = typedPosts.create(mapper.readTree(
+                "{\"postType\":\"SHARE\",\"visibility\":\"FRIENDS\",\"placeId\":\"place-p\",\"content\":\"Friends share\"}"),
+                UUID.randomUUID().toString()).path("postId").asText();
+        String friendsReview = typedPosts.create(mapper.readTree(
+                "{\"postType\":\"REVIEW\",\"visibility\":\"FRIENDS\",\"placeId\":\"place-p\",\"content\":\"Friends review at P\",\"review\":{\"authorScore\":5}}"),
+                UUID.randomUUID().toString()).path("postId").asText();
+        session.clear();
+
+        when(relationships.get("alice", "follower-b")).thenReturn(new PostRelationshipClient.Relationship(false, false));
+        when(relationships.get("alice", "friend-c")).thenReturn(new PostRelationshipClient.Relationship(false, true));
+        when(relationships.get("alice", "blocked-d")).thenReturn(new PostRelationshipClient.Relationship(true, false));
+
+        // Follow-only outsider B opening Alice's profile sees ONLY publicShare (never REVIEW FRIENDS or SHARE FRIENDS).
+        as("follower-b", "USER");
+        var followerProfilePosts = data(mvc.perform(get("/api/posts/author/alice")).andExpect(status().isOk())).path("content");
+        assertThat(followerProfilePosts.size()).isEqualTo(1);
+        assertThat(followerProfilePosts.get(0).path("id").asText()).isEqualTo(publicShare);
+
+        // Follow-only outsider B opening Place P sees REVIEW FRIENDS ONLY as ANONYMOUS_READ_ONLY (no authorId/mediaUrls), and never SHARE FRIENDS.
+        var followerPlaceReviews = data(mvc.perform(get("/api/places/place-p/posts").param("postType", "REVIEW"))
+                .andExpect(status().isOk())).path("content");
+        assertThat(followerPlaceReviews.size()).isEqualTo(1);
+        var anonReview = followerPlaceReviews.get(0);
+        assertThat(anonReview.path("postId").asText()).isEqualTo(friendsReview);
+        assertThat(anonReview.path("accessMode").asText()).isEqualTo("ANONYMOUS_READ_ONLY");
+        assertThat(anonReview.path("author").isNull()).isTrue();
+        assertThat(anonReview.path("authorDisplay").asText()).isEqualTo("Người dùng ẩn danh");
+        assertThat(anonReview.has("authorId")).isFalse();
+        assertThat(anonReview.has("mediaUrls")).isFalse();
+        assertThat(anonReview.path("permissions").path("canViewAuthor").asBoolean()).isFalse();
+        assertThat(anonReview.path("permissions").path("canReact").asBoolean()).isFalse();
+        assertThat(anonReview.path("permissions").path("canComment").asBoolean()).isFalse();
+        assertThat(anonReview.path("permissions").path("canRate").asBoolean()).isFalse();
+
+        var followerPlaceShares = data(mvc.perform(get("/api/places/place-p/posts").param("postType", "SHARE"))
+                .andExpect(status().isOk())).path("content");
+        assertThat(followerPlaceShares.size()).isEqualTo(1);
+        assertThat(followerPlaceShares.get(0).path("postId").asText()).isEqualTo(publicShare);
+
+        // Accepted friend C sees all 3 on Profile and FULL projection at Place.
+        as("friend-c", "USER");
+        var friendProfileIds = new HashSet<String>();
+        data(mvc.perform(get("/api/posts/author/alice")).andExpect(status().isOk())).path("content")
+                .forEach(item -> friendProfileIds.add(item.path("id").asText()));
+        assertThat(friendProfileIds).containsExactlyInAnyOrder(publicShare, friendsShare, friendsReview);
+
+        var friendPlaceReviews = data(mvc.perform(get("/api/places/place-p/posts").param("postType", "REVIEW"))
+                .andExpect(status().isOk())).path("content");
+        assertThat(friendPlaceReviews.get(0).path("accessMode").asText()).isEqualTo("FULL");
+        assertThat(friendPlaceReviews.get(0).path("author").path("id").asText()).isEqualTo("alice");
+
+        // Blocked user D sees no posts on Alice's Profile and none at Place P.
+        as("blocked-d", "USER");
+        mvc.perform(get("/api/posts/author/alice")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(0));
+        mvc.perform(get("/api/places/place-p/posts")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.length()").value(0));
     }
 }

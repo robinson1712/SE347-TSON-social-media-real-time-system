@@ -30,6 +30,7 @@ function useSocialState(session: Session | null) {
   const ready = true;
   const [loading, setLoading] = useState(false), [error, setError] = useState("");
   const [people, setPeople] = useState<Person[]>([emptySelf]), [posts, setPosts] = useState<Post[]>([]);
+  const [authorPostIds, setAuthorPostIds] = useState<Record<string, string[]>>({});
   const [feedIds, setFeedIds] = useState<string[]>([]), [hasMoreFeed, setHasMoreFeed] = useState(false);
   const feedPage = useRef(0), feedPending = useRef(false);
   const [conversations, setConversations] = useState<Record<string, Conversation>>({});
@@ -119,9 +120,41 @@ function useSocialState(session: Session | null) {
     await hydratePosts([post]);
   }), [perform, hydratePosts]);
   const loadProfile = useCallback((id: string) => perform(async () => {
-    const profile = await api.request<ProfileDto>(`/api/users/${encodeURIComponent(id)}`), authored = await pages<PostDto>(`/api/posts/author/${encodeURIComponent(id)}`);
+    const selfId = api.getSession()?.accountId;
+    const isOwn = !!selfId && id === selfId;
+    let profile: ProfileDto;
+    try {
+      profile = await api.request<ProfileDto>(isOwn ? "/api/users/me" : `/api/users/${encodeURIComponent(id)}`);
+    } catch (failure) {
+      if (failure instanceof ApiError && (failure.status === 403 || failure.status === 404) && !isOwn) {
+        profileCache.current.delete(id);
+        syncPeople();
+        setFollowing(current => current.filter(user => user !== id));
+        setAuthorPostIds(current => {
+          const next = { ...current };
+          delete next[id];
+          return next;
+        });
+        if (failure.status === 403) {
+          setPosts(current => current.filter(post => post.authorId !== id));
+        }
+      }
+      throw failure;
+    }
+    const authored = await pages<PostDto>(`/api/posts/author/${encodeURIComponent(id)}`);
     profileCache.current.set(id, toPerson(profile)); syncPeople(); await hydratePosts(authored);
-    if (id !== api.getSession()?.accountId) { const follow = await api.request<{ following: boolean }>(`/api/users/${encodeURIComponent(id)}/follow-status`); setFollowing(current => follow.following ? [...new Set([...current, id])] : current.filter(user => user !== id)); }
+    setAuthorPostIds(current => ({ ...current, [id]: authored.map(post => post.id) }));
+    if (!isOwn) {
+      try {
+        const follow = await api.request<{ following: boolean }>(`/api/users/${encodeURIComponent(id)}/follow-status`);
+        setFollowing(current => follow.following ? [...new Set([...current, id])] : current.filter(user => user !== id));
+      } catch (failure) {
+        if (failure instanceof SessionChangedError) throw failure;
+        if (failure instanceof ApiError && failure.status === 403) {
+          setFollowing(current => current.filter(user => user !== id));
+        }
+      }
+    }
   }), [perform, syncPeople, hydratePosts]);
   const searchPeople = useCallback((text: string) => perform(async () => {
     if (!text.trim()) return;
@@ -203,7 +236,12 @@ function useSocialState(session: Session | null) {
     if (previous) return previous;
     const image = ["image/jpeg", "image/png", "image/gif", "image/webp"].includes(file.type), video = ["video/mp4", "video/webm", "video/quicktime"].includes(file.type);
     if (file.size >= 50 * 1024 * 1024 - 65536) throw new ApiError("Tệp phải nhỏ hơn 50 MB để gửi multipart.", 0);
-    if (purpose !== "CHAT" && !image && !video) throw new ApiError("Mục này chỉ nhận ảnh JPEG/PNG/GIF/WebP hoặc video MP4/WebM/MOV.", 0);
+    if (["AVATAR", "COVER", "PAGE"].includes(purpose)) {
+      if (!image) throw new ApiError("Ảnh đại diện và ảnh bìa chỉ nhận định dạng JPEG, PNG, GIF hoặc WebP.", 0);
+      if (file.size > 10 * 1024 * 1024) throw new ApiError("Ảnh đại diện và ảnh bìa phải nhỏ hơn hoặc bằng 10 MB.", 0);
+    } else if (purpose !== "CHAT" && !image && !video) {
+      throw new ApiError("Mục này chỉ nhận ảnh JPEG/PNG/GIF/WebP hoặc video MP4/WebM/MOV.", 0);
+    }
     const body = new FormData(); body.append("file", file); body.append("purpose", purpose);
     const uploaded = await api.request<{ id: string; url: string }>("/api/media/upload", { method: "POST", body });
     const attachment: Attachment = { id: uploaded.id, url: uploaded.url, name: file.name, type: image ? "image" : video ? "video" : "document" };
@@ -231,6 +269,11 @@ function useSocialState(session: Session | null) {
     const dto = await api.request<PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(created.postId)}`);
     createAttempt.current = null;
     const [post] = await hydratePosts([dto]); setFeedIds(current => [post.id, ...current.filter(id => id !== post.id)]);
+    if (post.authorId) {
+      setAuthorPostIds(current => current[post.authorId!]
+        ? { ...current, [post.authorId!]: [post.id, ...current[post.authorId!].filter(id => id !== post.id)] }
+        : current);
+    }
     return { pending: false as const, post };
   }), [perform, uploadMedia, hydratePosts]);
   const editPost = useCallback((id: string, text: string) => perform(async () => {
@@ -277,9 +320,44 @@ function useSocialState(session: Session | null) {
   const reportPost = useCallback((id: string, reason: string, details: string) => perform(async () => {
     await api.request("/api/moderation/reports", { method: "POST", body: { targetType: "POST", targetId: id, reason: ({ Spam: "SPAM", Harassment: "HARASSMENT", "Inappropriate content": "OTHER" } as Record<string, string>)[reason] || reason, description: details } });
   }), [perform]);
-  const updateProfile = useCallback((input: { name: string; bio: string; location: string }) => perform(async () => {
-    const dto = await api.request<ProfileDto>("/api/users/me", { method: "PUT", body: { fullName: input.name, bio: input.bio, location: input.location } }); profileCache.current.set(dto.id, toPerson(dto)); syncPeople();
+  const updateProfile = useCallback((input: {
+    name: string;
+    bio: string;
+    location: string;
+    workplace?: string;
+    dob?: string;
+    gender?: "MALE" | "FEMALE" | "OTHER" | "";
+    readReceiptsEnabled?: boolean;
+  }) => perform(async () => {
+    const body: Record<string, unknown> = { fullName: input.name, bio: input.bio, location: input.location };
+    if (input.workplace !== undefined) body.workplace = input.workplace;
+    if (input.dob) body.dob = input.dob;
+    if (input.gender) body.gender = input.gender;
+    if (input.readReceiptsEnabled !== undefined) body.readReceiptsEnabled = input.readReceiptsEnabled;
+    const dto = await api.request<ProfileDto>("/api/users/me", { method: "PUT", body }); profileCache.current.set(dto.id, toPerson(dto)); syncPeople();
     setPosts(current => current.map(post => ({ ...post, author: profileCache.current.get(post.authorId || "")?.name || post.author, comments: post.comments.map(comment => ({ ...comment, author: profileCache.current.get(comment.authorId || "")?.name || comment.author })) })));
+    return dto;
+  }), [perform, syncPeople]);
+  const updateAvatar = useCallback((file: File) => perform(async () => {
+    const uploaded = await uploadMedia(file, "AVATAR");
+    const dto = await api.request<ProfileDto>("/api/users/me/avatar", { method: "PUT", body: { mediaId: uploaded.id, mediaUrl: uploaded.url } });
+    profileCache.current.set(dto.id, toPerson(dto)); syncPeople();
+    return dto;
+  }), [perform, uploadMedia, syncPeople]);
+  const updateCover = useCallback((file: File) => perform(async () => {
+    const uploaded = await uploadMedia(file, "COVER");
+    const dto = await api.request<ProfileDto>("/api/users/me/cover", { method: "PUT", body: { mediaId: uploaded.id, mediaUrl: uploaded.url } });
+    profileCache.current.set(dto.id, toPerson(dto)); syncPeople();
+    return dto;
+  }), [perform, uploadMedia, syncPeople]);
+  const blockUser = useCallback((id: string) => perform(async () => {
+    await api.request(`/api/users/${encodeURIComponent(id)}/block`, { method: "POST" });
+    profileCache.current.delete(id); syncPeople();
+    setFriends(current => current.filter(user => user !== id));
+    setFollowing(current => current.filter(user => user !== id));
+    setRequests(current => current.filter(user => user !== id));
+    setPosts(current => current.filter(post => post.authorId !== id));
+    setAuthorPostIds(current => { const next = { ...current }; delete next[id]; return next; });
   }), [perform, syncPeople]);
   const toggleFollow = useCallback((id: string) => perform(async () => {
     const status = await api.request<{ following: boolean }>(`/api/users/${encodeURIComponent(id)}/follow-status`); await api.request(`/api/users/${encodeURIComponent(id)}/follow`, { method: status.following ? "DELETE" : "POST" }); setFollowing(current => status.following ? current.filter(user => user !== id) : [...new Set([...current, id])]);
@@ -404,13 +482,13 @@ function useSocialState(session: Session | null) {
   return {
     session, ready, loading: loading || !!session && people[0].id !== session.accountId, error, refreshData, login, register, logout,
     people, self: people.find(person => person.id === session?.accountId) || emptySelf,
-    posts, feedPosts, hasMoreFeed, loadMoreFeed, conversations, friends, requests, following, saved,
+    posts, authorPostIds, feedPosts, hasMoreFeed, loadMoreFeed, conversations, friends, requests, following, saved,
     notifications, preferences, setPreferences, theme, setTheme,
     preview, setPreview, previewFocus, composerDraft, setComposerDraft, messageDrafts, setMessageDrafts,
     storageStatus: "Bản nháp/tùy chọn lưu theo tài khoản trên trình duyệt; dữ liệu nghiệp vụ lưu ở backend.", storageError,
     toast, setToast, shareFlight, clearShareFlight, chatConnected,
     createPost, editPost, deletePost, addComment, loadComments, editComment, deleteComment, reactToPost, toggleSave, reportPost,
-    loadPost, loadProfile, searchPeople, updateProfile, toggleFollow, acceptFriend, declineFriend, requestFriend, removeFriend,
+    loadPost, loadProfile, searchPeople, updateProfile, updateAvatar, updateCover, blockUser, toggleFollow, acceptFriend, declineFriend, requestFriend, removeFriend,
     openConversation, sendMessage, sharePost, readNotifications,
     uploadMedia, trackObjectURL, releaseObjectURL,
   };

@@ -180,6 +180,7 @@ public class FriendshipService {
             blockRepository.save(block);
         }
         friendshipRepository.findAnyBetween(currentUserId, targetId).ifPresent(friendshipRepository::delete);
+        followService.removeFollowsBetween(currentUserId, targetId);
     }
 
     @Transactional

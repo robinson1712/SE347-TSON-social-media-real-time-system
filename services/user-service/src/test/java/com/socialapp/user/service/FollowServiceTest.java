@@ -3,9 +3,11 @@ package com.socialapp.user.service;
 import com.socialapp.common.event.FollowEvent;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.exception.ConflictException;
+import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.exception.UnauthorizedException;
 import com.socialapp.user.dto.FollowStatusResponse;
 import com.socialapp.user.entity.Follow;
+import com.socialapp.user.repository.BlockRepository;
 import com.socialapp.user.repository.FollowRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,6 +16,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.kafka.core.KafkaTemplate;
+
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -26,16 +30,15 @@ import static org.mockito.Mockito.when;
 
 /**
  * Unit tests for FollowService — a follow graph deliberately kept separate
- * from Friendship: follow/unfollow can happen independently of friend
- * status, only follow (not unfollow) publishes a Kafka event, and
- * autoFollowBothDirections (called from FriendshipService.accept) is
- * idempotent and silent.
+ * from Friendship, while enforcing bidirectional Block restrictions.
  */
 @ExtendWith(MockitoExtension.class)
 class FollowServiceTest {
 
     @Mock
     private FollowRepository followRepository;
+    @Mock
+    private BlockRepository blockRepository;
 
     private KafkaTemplate<String, Object> kafkaTemplate;
     private FollowService followService;
@@ -43,11 +46,12 @@ class FollowServiceTest {
     @BeforeEach
     void setUp() {
         kafkaTemplate = mock(KafkaTemplate.class);
-        followService = new FollowService(followRepository, kafkaTemplate);
+        followService = new FollowService(followRepository, blockRepository, kafkaTemplate);
     }
 
     @Test
     void follow_newFollow_savesAndPublishesEvent() {
+        when(blockRepository.existsEitherDirection("user-1", "user-2")).thenReturn(false);
         when(followRepository.existsByFollowerIdAndFolloweeId("user-1", "user-2")).thenReturn(false);
 
         followService.follow("user-1", "user-2");
@@ -61,9 +65,21 @@ class FollowServiceTest {
 
     @Test
     void follow_alreadyFollowing_isIdempotent_noSaveNoEvent() {
+        when(blockRepository.existsEitherDirection("user-1", "user-2")).thenReturn(false);
         when(followRepository.existsByFollowerIdAndFolloweeId("user-1", "user-2")).thenReturn(true);
 
         followService.follow("user-1", "user-2");
+
+        verify(followRepository, never()).save(any());
+        verify(kafkaTemplate, never()).send(any(String.class), any());
+    }
+
+    @Test
+    void follow_blockedEitherDirection_throwsForbiddenAndNeverSavesOrPublishes() {
+        when(blockRepository.existsEitherDirection("user-b", "user-a")).thenReturn(true);
+
+        assertThatThrownBy(() -> followService.follow("user-b", "user-a"))
+                .isInstanceOf(ForbiddenException.class);
 
         verify(followRepository, never()).save(any());
         verify(kafkaTemplate, never()).send(any(String.class), any());
@@ -86,7 +102,7 @@ class FollowServiceTest {
     void unfollow_existingFollow_deletesAndPublishesNoEvent() {
         Follow existing = Follow.builder().id("f-1").followerId("user-1").followeeId("user-2").build();
         when(followRepository.findByFollowerIdAndFolloweeId("user-1", "user-2"))
-                .thenReturn(java.util.Optional.of(existing));
+                .thenReturn(Optional.of(existing));
 
         followService.unfollow("user-1", "user-2");
 
@@ -97,7 +113,7 @@ class FollowServiceTest {
     @Test
     void unfollow_notFollowing_isNoOp() {
         when(followRepository.findByFollowerIdAndFolloweeId("user-1", "user-2"))
-                .thenReturn(java.util.Optional.empty());
+                .thenReturn(Optional.empty());
 
         followService.unfollow("user-1", "user-2");
 
@@ -106,6 +122,7 @@ class FollowServiceTest {
 
     @Test
     void status_reflectsFollowingFlagAndCounts() {
+        when(blockRepository.existsEitherDirection("user-1", "user-2")).thenReturn(false);
         when(followRepository.existsByFollowerIdAndFolloweeId("user-1", "user-2")).thenReturn(true);
         when(followRepository.countByFolloweeId("user-2")).thenReturn(5L);
         when(followRepository.countByFollowerId("user-2")).thenReturn(3L);
@@ -118,6 +135,14 @@ class FollowServiceTest {
     }
 
     @Test
+    void status_blockedViewer_throwsForbidden() {
+        when(blockRepository.existsEitherDirection("user-b", "user-a")).thenReturn(true);
+
+        assertThatThrownBy(() -> followService.status("user-b", "user-a"))
+                .isInstanceOf(ForbiddenException.class);
+    }
+
+    @Test
     void status_anonymousCaller_followingIsFalseWithoutQuerying() {
         when(followRepository.countByFolloweeId("user-2")).thenReturn(0L);
         when(followRepository.countByFollowerId("user-2")).thenReturn(0L);
@@ -126,6 +151,19 @@ class FollowServiceTest {
 
         assertThat(status.following()).isFalse();
         verify(followRepository, never()).existsByFollowerIdAndFolloweeId(any(), any());
+    }
+
+    @Test
+    void removeFollowsBetween_deletesBothDirectionsWhenPresent() {
+        Follow aToB = Follow.builder().id("f-1").followerId("user-a").followeeId("user-b").build();
+        Follow bToA = Follow.builder().id("f-2").followerId("user-b").followeeId("user-a").build();
+        when(followRepository.findByFollowerIdAndFolloweeId("user-a", "user-b")).thenReturn(Optional.of(aToB));
+        when(followRepository.findByFollowerIdAndFolloweeId("user-b", "user-a")).thenReturn(Optional.of(bToA));
+
+        followService.removeFollowsBetween("user-a", "user-b");
+
+        verify(followRepository).delete(aToB);
+        verify(followRepository).delete(bToA);
     }
 
     @Test

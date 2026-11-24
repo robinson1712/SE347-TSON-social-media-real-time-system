@@ -425,6 +425,7 @@ class FriendshipServiceTest {
         assertThat(blockCaptor.getValue().getBlockedId()).isEqualTo("user-2");
 
         verify(friendshipRepository).delete(existingFriendship);
+        verify(followService).removeFollowsBetween("user-1", "user-2");
     }
 
     @Test
@@ -437,6 +438,7 @@ class FriendshipServiceTest {
 
         verify(blockRepository, never()).save(any());
         verify(friendshipRepository).delete(existingFriendship);
+        verify(followService).removeFollowsBetween("user-1", "user-2");
     }
 
     @Test

@@ -3,9 +3,11 @@ package com.socialapp.user.service;
 import com.socialapp.common.event.FollowEvent;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.exception.ConflictException;
+import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.exception.UnauthorizedException;
 import com.socialapp.user.dto.FollowStatusResponse;
 import com.socialapp.user.entity.Follow;
+import com.socialapp.user.repository.BlockRepository;
 import com.socialapp.user.repository.FollowRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -28,6 +30,7 @@ import java.time.Instant;
 public class FollowService {
 
     private final FollowRepository followRepository;
+    private final BlockRepository blockRepository;
     private final KafkaTemplate<String, Object> kafkaTemplate;
 
     @Transactional
@@ -35,6 +38,9 @@ public class FollowService {
         requireAuth(currentUserId);
         if (currentUserId.equals(targetId)) {
             throw new ConflictException("Cannot follow yourself");
+        }
+        if (blockRepository.existsEitherDirection(currentUserId, targetId)) {
+            throw new ForbiddenException("Cannot follow this user due to block settings");
         }
         if (followRepository.existsByFollowerIdAndFolloweeId(currentUserId, targetId)) {
             return;
@@ -53,11 +59,22 @@ public class FollowService {
     }
 
     public FollowStatusResponse status(String currentUserId, String targetId) {
+        if (currentUserId != null && !currentUserId.equals(targetId)
+                && blockRepository.existsEitherDirection(currentUserId, targetId)) {
+            throw new ForbiddenException("Cannot view follow status due to block settings");
+        }
         boolean following = currentUserId != null
                 && followRepository.existsByFollowerIdAndFolloweeId(currentUserId, targetId);
         long followerCount = followRepository.countByFolloweeId(targetId);
         long followingCount = followRepository.countByFollowerId(targetId);
         return new FollowStatusResponse(following, followerCount, followingCount);
+    }
+
+    /** Called from FriendshipService when a block is created so blocked parties stop following each other. */
+    @Transactional
+    public void removeFollowsBetween(String userA, String userB) {
+        followRepository.findByFollowerIdAndFolloweeId(userA, userB).ifPresent(followRepository::delete);
+        followRepository.findByFollowerIdAndFolloweeId(userB, userA).ifPresent(followRepository::delete);
     }
 
     /** Called from FriendshipService when a friend request is accepted — silent (no Kafka event/notification), since this is an implicit side effect of friending, not an explicit follow action. */
@@ -72,7 +89,7 @@ public class FollowService {
     }
 
     private void requireAuth(String currentUserId) {
-        if (currentUserId == null) {
+        if (currentUserId == null || currentUserId.isBlank()) {
             throw new UnauthorizedException("Not authenticated");
         }
     }
