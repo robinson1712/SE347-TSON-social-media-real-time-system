@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.MediaType;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -31,8 +32,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class PostControllerPayloadTest {
     private final PostService service = mock(PostService.class);
     private final com.socialapp.post.service.PlaceLinkedPostService typed = mock(com.socialapp.post.service.PlaceLinkedPostService.class);
-    private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new PostController(service, new ObjectMapper(), typed))
-            .setControllerAdvice(new GlobalExceptionHandler()).build();
+    private final PostController controller = new PostController(service, new ObjectMapper(), typed);
+    private final MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
+            .setControllerAdvice(new PostPayloadExceptionHandler(), new GlobalExceptionHandler()).build();
 
     @BeforeEach
     void authenticate() {
@@ -45,7 +47,29 @@ class PostControllerPayloadTest {
     }
 
     @Test
-    void legacyCreateAndUpdateStillBindLegacyPrivacy() throws Exception {
+    void unlinkedCreateAndRepostAreRejectedWithoutCreatingAnyPost() throws Exception {
+        for (String body : new String[]{"{\"content\":\"Legacy\",\"privacy\":\"PUBLIC\"}", "{\"content\":\"Legacy\"}"}) {
+            mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.code").value("INVALID_PLACE_REFERENCE"));
+        }
+        mvc.perform(post("/api/posts/old/share").contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"Repost\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("INVALID_PLACE_REFERENCE"));
+        verifyNoInteractions(service, typed);
+    }
+
+    @Test
+    void unauthenticatedUnlinkedCreateIsUnauthorized() throws Exception {
+        CurrentUserContext.clearForTests();
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"Legacy\"}"))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void legacyCreateAndUpdateStillBindLegacyPrivacyWhenCutoverIsRolledBack() throws Exception {
+        ReflectionTestUtils.setField(controller, "legacyCreateEnabled", true);
         var saved = Post.builder().id("old").privacy(Privacy.PRIVATE).build();
         when(service.createPost(any())).thenReturn(saved);
         when(service.updatePost(eq("old"), any())).thenReturn(saved);
@@ -70,6 +94,13 @@ class PostControllerPayloadTest {
             {"postType":"REVIEW","visibility":"FRIENDS","content":"hello","placeId":"a","review":{"authorScore":6}} | INVALID_REVIEW_SCORE
             {"postType":"REVIEW","visibility":"FRIENDS","content":"hello","placeId":"a","review":{"authorScore":1.5}} | INVALID_REVIEW_SCORE
             {"content":"legacy-looking","placeProposalId":null} | INVALID_POST_PAYLOAD
+            {"postType":"SHARE","visibility":"PUBLIC","content":"hello","placeId":"a","placeProposalId":"p"} | INVALID_PLACE_REFERENCE
+            {"postType":"SHARE","visibility":"PUBLIC","content":"hello","placeId":"a","review":{"authorScore":4}} | INVALID_POST_PAYLOAD
+            {"postType":"SHARE","visibility":"PUBLIC","content":"hello","placeId":"a","authorScore":4} | INVALID_POST_PAYLOAD
+            {"postType":"REVIEW","visibility":"PUBLIC","content":"hello","placeId":"a"} | INVALID_REVIEW_SCORE
+            {"postType":"REVIEW","visibility":"PUBLIC","content":"hello","placeId":"a","review":null} | INVALID_REVIEW_SCORE
+            {"postType":"REVIEW","visibility":"PUBLIC","content":"hello","placeId":"a","review":{}} | INVALID_REVIEW_SCORE
+            {"postType":"REVIEW","visibility":"PUBLIC","content":"hello","placeId":"a","review":"5"} | INVALID_POST_PAYLOAD
             """)
     void rejectsInvalidTypedPayloadsWithoutCallingLegacyService(String body, String code) throws Exception {
         mvc.perform(post("/api/posts").header("Idempotency-Key", "req-1")

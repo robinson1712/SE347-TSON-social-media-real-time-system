@@ -1,5 +1,5 @@
 import type { Person, Post, PostComment, Message } from "./types";
-import type { ProfileDto, PostDto, CommentDto, MessageDto } from "./backend";
+import type { ProfileDto, PostDto, PlaceLinkedPostDto, CommentDto, MessageDto } from "./backend";
 
 export function assetUrl(value?: string) {
   if (!value) return "/assets/share_avatar_circle.png";
@@ -12,7 +12,19 @@ export function toPerson(profile: ProfileDto): Person {
 export function privacyToApi(value?: string) {
   return ({ Public: "PUBLIC", Friends: "FRIENDS", "Only Me": "PRIVATE" } as Record<string, string>)[value || "Public"] || "PUBLIC";
 }
-export function toPost(dto: PostDto, people: Person[], currentUserId: string): Post {
+/** Accepts both the legacy entity shape and the place-linked read shape (postId/author/visibility). */
+export function normalizePostDto(dto: PostDto | PlaceLinkedPostDto): PostDto & { authorScore?: number } {
+  if ("id" in dto && dto.id) return dto as PostDto;
+  const typed = dto as PlaceLinkedPostDto;
+  return {
+    id: typed.postId, authorId: typed.author?.id, content: typed.content, mediaUrls: typed.mediaUrls || [],
+    privacy: typed.visibility, createdAt: typed.publishedAt, publishedAt: typed.publishedAt,
+    postType: typed.postType, placeId: typed.placeId, publishStatus: typed.publishStatus,
+    authorScore: typed.review?.authorScore,
+  };
+}
+export function toPost(input: PostDto | PlaceLinkedPostDto, people: Person[], currentUserId: string): Post {
+  const dto = normalizePostDto(input);
   return {
     id: dto.id, authorId: dto.authorId, author: people.find(person => person.id === dto.authorId)?.name || dto.authorId,
     text: dto.content || "", theme: "blue", time: dto.createdAt ? new Date(dto.createdAt).toLocaleString("vi") : "",
@@ -20,6 +32,9 @@ export function toPost(dto: PostDto, people: Person[], currentUserId: string): P
     own: dto.authorId === currentUserId, sharedPostId: dto.sharedPostId,
     audience: ({ PUBLIC: "Public", FRIENDS: "Friends", PRIVATE: "Only Me", CUSTOM: "Custom" } as Record<string, string>)[dto.privacy || "PUBLIC"],
     media: (dto.mediaUrls || []).map(url => ({ url, type: /\.(mp4|webm|mov)(\?|$)/i.test(url) ? "video" : "image", name: decodeURIComponent(url.split("/").at(-1)?.split("?")[0] || "Media") })),
+    ...(dto.postType ? { postType: dto.postType } : {}),
+    ...(dto.placeId ? { placeId: dto.placeId } : {}),
+    ...(dto.authorScore ? { score: dto.authorScore } : {}),
   };
 }
 export function toComment(dto: CommentDto, people: Person[]): PostComment {

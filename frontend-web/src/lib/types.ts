@@ -1,3 +1,5 @@
+import type { PlaceTarget, PostKind } from "./place-post";
+
 export type Person = {
   id: string;
   cover?: string;
@@ -55,12 +57,18 @@ export type Post = {
   location?: string;
   audience?: string;
   own?: boolean;
+  /** PB-16 place-linked fields; absent on legacy Posts. */
+  postType?: "SHARE" | "REVIEW";
+  placeId?: string;
+  score?: number;
 };
 export type Preview = Attachment & { layoutId?: string };
 export type ComposerDraft = {
   text: string;
   attachment: Attachment | null;
-  location?: string;
+  target?: PlaceTarget;
+  postType?: PostKind;
+  score?: number;
   audience: string | null;
 };
 export type LocalReport = {

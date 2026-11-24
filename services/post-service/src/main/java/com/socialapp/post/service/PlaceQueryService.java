@@ -3,6 +3,8 @@ package com.socialapp.post.service;
 import com.socialapp.common.exception.ResourceNotFoundException;
 import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.ForbiddenException;
+import com.socialapp.common.exception.UnauthorizedException;
+import com.socialapp.post.dto.CategoryResponse;
 import com.socialapp.common.dto.PageResponse;
 import com.socialapp.common.security.CurrentUserContext;
 import com.socialapp.post.dto.PlaceResponse;
@@ -22,6 +24,10 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class PlaceQueryService {
     private final PlaceReadRepository places;
+
+    public List<CategoryResponse> categories() {
+        return places.categories();
+    }
 
     public PlaceResponse getPlace(String id) {
         var place = isAdmin() ? places.findById(id) : places.findVisibleById(id);
@@ -53,6 +59,7 @@ public class PlaceQueryService {
 
     @Transactional
     public PlaceResponse updatePlace(String id, PlacePatchRequest patch) {
+        if (!CurrentUserContext.isAuthenticated()) throw new UnauthorizedException("Authentication required");
         if (!isAdmin()) throw new ForbiddenException("Admin role required");
         if (patch == null || (patch.name() == null && patch.primaryCategoryId() == null
                 && patch.secondaryCategoryIds() == null && patch.businessStatus() == null && patch.location() == null)) {

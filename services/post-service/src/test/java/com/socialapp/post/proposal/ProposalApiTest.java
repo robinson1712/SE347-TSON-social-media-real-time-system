@@ -70,6 +70,20 @@ class ProposalApiTest {
         return service.create(request, UUID.randomUUID().toString());
     }
     void image(String owner,String type) { doReturn(ApiResponse.success(new ProposalMediaClient.Media("img",owner,type))).when(media).get("img"); }
+    @Test void minePendingListsOnlyTheCallersPendingProposals() throws Exception {
+        image("alice","image/jpeg");
+        var mine=create(request("Địa chỉ A",null,null,List.of("img")));
+        jdbc.update("insert into place_proposals(id,proposer_id,name,primary_category_id,address,status) values ('bob-p','bob','B','cafe','x','PENDING')");
+        jdbc.update("insert into places(id" + (postgres() ? ",name,primary_category_id" : "") + ") values ('pl'" + (postgres() ? ",'Done','cafe'" : "") + ")");
+        jdbc.update("insert into place_proposals(id,proposer_id,name,primary_category_id,address,status,place_id) values ('done','alice','D','cafe','x','APPROVED','pl')");
+        mvc.perform(get("/api/place-proposals/mine")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].id").value(mine.id()))
+                .andExpect(jsonPath("$.data[0].status").value("PENDING"));
+        mvc.perform(get("/api/place-proposals/mine").param("size","0")).andExpect(status().isBadRequest());
+        CurrentUserContext.clearForTests();
+        mvc.perform(get("/api/place-proposals/mine")).andExpect(status().isUnauthorized());
+    }
     @Test void persistsPendingWithTraceableImagesAndNoPublicPlace() {
         image("alice","image/jpeg");
         var p=create(request("Địa chỉ",10.7,106.6,List.of("img")));

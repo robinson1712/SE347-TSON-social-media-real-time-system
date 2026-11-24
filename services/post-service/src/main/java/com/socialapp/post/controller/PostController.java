@@ -13,6 +13,7 @@ import com.socialapp.post.dto.PlaceLinkedPostPayload;
 import com.socialapp.post.dto.ShareRequest;
 import com.socialapp.post.dto.UpdatePostRequest;
 import com.socialapp.post.entity.Post;
+import com.socialapp.post.service.PostPayloadFailure;
 import com.socialapp.post.service.PostService;
 import com.socialapp.post.service.PlaceLinkedPostService;
 import lombok.RequiredArgsConstructor;
@@ -45,6 +46,13 @@ public class PostController {
     private final ObjectMapper objectMapper;
     private final PlaceLinkedPostService placeLinkedPosts;
 
+    /**
+     * Cutover switch (PB-01 §3): new user Posts must reference a Place or a pending Proposal.
+     * Only re-enable the legacy unlinked create/share paths as a rollback measure.
+     */
+    @org.springframework.beans.factory.annotation.Value("${posts.legacy-create-enabled:false}")
+    private boolean legacyCreateEnabled;
+
     @PostMapping
     public ResponseEntity<?> createPost(@RequestBody JsonNode body,
                                        @RequestHeader(name = "Idempotency-Key", required = false) String key) {
@@ -61,6 +69,7 @@ public class PostController {
             return ResponseEntity.status(HttpStatus.CREATED)
                     .body(ApiResponse.success(placeLinkedPosts.create(body, key)));
         }
+        rejectUnlinkedCreate();
         rejectActorFields(body);
         Post post = postService.createPost(bindLegacy(body, CreatePostRequest.class));
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success("Post created", post));
@@ -89,6 +98,14 @@ public class PostController {
         rejectActorFields(body);
         if (PlaceLinkedPostPayload.isTyped(body)) throw new BadRequestException("Legacy PUT cannot change place-linked Post fields");
         return ResponseEntity.ok(ApiResponse.success("Post updated", postService.updatePost(id, bindLegacy(body, UpdatePostRequest.class))));
+    }
+
+    private void rejectUnlinkedCreate() {
+        if (!CurrentUserContext.isAuthenticated()) throw new UnauthorizedException("Authentication required");
+        if (!legacyCreateEnabled) {
+            throw new PostPayloadFailure(422, "INVALID_PLACE_REFERENCE",
+                    "A new Post must reference exactly one Place or pending Place proposal");
+        }
     }
 
     private static void rejectActorFields(JsonNode body) {
@@ -134,6 +151,7 @@ public class PostController {
 
     @PostMapping("/{id}/share")
     public ResponseEntity<ApiResponse<Post>> sharePost(@PathVariable String id, @RequestBody ShareRequest request) {
+        rejectUnlinkedCreate();
         Post shared = postService.sharePost(id, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success("Post shared", shared));
     }

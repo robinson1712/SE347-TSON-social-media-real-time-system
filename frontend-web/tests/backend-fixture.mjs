@@ -34,7 +34,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
     state = {
       requests: [], wsEvents: [], profiles: [profile(own, 'Thiên Sơn'), profile('user-2', 'Bạn Kiểm Thử'), profile('user-3', 'Người gửi lời mời')],
       posts: [post('post-1', 'user-2', 'Bài viết từ backend'), post('post-2', own, 'Bài viết của Thiên Sơn')],
-      comments: [], reactions: [], saved: [], reports: [], uploads: [], proposals: [],
+      comments: [], reactions: [], saved: [], reports: [], uploads: [], proposals: [], postKeys: [],
       friendships: [{ id: 'friendship-1', requesterId: 'user-3', addresseeId: own, status: 'PENDING', createdAt: now, respondedAt: null }, { id: 'friendship-2', requesterId: 'user-2', addresseeId: own, status: 'ACCEPTED', createdAt: now, respondedAt: now }],
       follows: [{ followerId: own, followeeId: 'user-2' }, { followerId: 'user-2', followeeId: own }], blocks: [], dismissed: [],
       conversations: [{ id: 'conversation-1', type: 'PRIVATE', participantIds: [own, 'user-2'], lastMessagePreview: 'Tin nhắn từ backend', lastMessageAt: now, createdAt: now }],
@@ -94,24 +94,30 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       if (action === 'block' && ['POST', 'DELETE'].includes(method)) { state.blocks = state.blocks.filter(b => !(b.userId === actor && b.targetId === uid)); if (method === 'POST') state.blocks.push({ userId: actor, targetId: uid }); return null; }
     }
     if ((match = path.match(/^\/api\/users\/([^/]+)$/)) && method === 'GET') return find('profiles', match[1]);
-    if (path === '/api/feed/me' && method === 'GET') return page(state.posts.filter(p => !p.groupId && !p.pageId), query).content;
+    // PB-16 AC3: Posts waiting on a Proposal never reach feed, search, batch or author lists.
+    const listed = p => !p.publishStatus || p.publishStatus === 'PUBLISHED';
+    if (path === '/api/feed/me' && method === 'GET') return page(state.posts.filter(p => !p.groupId && !p.pageId && listed(p)), query).content;
     if (path === '/api/feed/seen' && method === 'POST') return null;
-    if (path === '/api/posts/batch' && method === 'GET') return state.posts.filter(p => (query.get('ids') || '').split(',').includes(p.id));
-    if (path === '/api/posts/search' && method === 'GET') return page(state.posts.filter(p => p.privacy === 'PUBLIC' && p.content.toLowerCase().includes((query.get('q') || '').toLowerCase())), query);
-    if ((match = path.match(/^\/api\/posts\/(author|page)\/([^/]+)$/)) && method === 'GET') return page(state.posts.filter(p => p[`${match[1]}Id`] === match[2]), query);
+    if (path === '/api/posts/batch' && method === 'GET') return state.posts.filter(p => listed(p) && (query.get('ids') || '').split(',').includes(p.id));
+    if (path === '/api/posts/search' && method === 'GET') return page(state.posts.filter(p => listed(p) && p.privacy === 'PUBLIC' && p.content.toLowerCase().includes((query.get('q') || '').toLowerCase())), query);
+    if ((match = path.match(/^\/api\/posts\/(author|page)\/([^/]+)$/)) && method === 'GET') return page(state.posts.filter(p => listed(p) && p[`${match[1]}Id`] === match[2]), query);
+    if (path === '/api/place-proposals/mine' && method === 'GET') return state.proposals.filter(p => p.actor === actor && p.proposal.status === 'PENDING').map(p => p.proposal);
+    // PB-16: unlinked legacy create/repost is rejected; place-linked create is handled with its Idempotency-Key below.
     if ((path === '/api/posts' || /^\/api\/posts\/[^/]+\/share$/.test(path)) && method === 'POST') {
-      const sharedPostId = path.match(/^\/api\/posts\/([^/]+)\/share$/)?.[1];
-      valid(body.content?.trim() || body.mediaUrls?.length || sharedPostId, 'A post requires at least content or media');
-      valid(!body.privacy || ['PUBLIC', 'FRIENDS', 'PRIVATE', 'CUSTOM'].includes(body.privacy), 'Invalid privacy');
-      valid(body.privacy !== 'CUSTOM' || body.customAudienceUserIds?.length, 'CUSTOM requires audience');
-      valid(body.groupId == null, 'Group posts are no longer supported');
-      const post = { id: id('post'), authorId: actor, content: body.content || '', mediaUrls: body.mediaUrls || [], privacy: body.privacy || 'PUBLIC', customAudienceUserIds: body.customAudienceUserIds || [], taggedUserIds: body.taggedUserIds || [], groupId: null, pageId: body.pageId || null, sharedPostId: sharedPostId || null, sharedReelId: null, pinned: false, commentCount: 0, reactionCount: 0, shareCount: 0, createdAt: stamp(), updatedAt: stamp() };
-      if (sharedPostId) find('posts', sharedPostId).shareCount++;
-      state.posts.unshift(post); return post;
+      throw Object.assign(new Error('A new Post must reference exactly one Place or pending Place proposal'), { status: 422, code: 'INVALID_PLACE_REFERENCE' });
     }
     if ((match = path.match(/^\/api\/posts\/([^/]+)(\/pin)?$/))) {
-      const post = find('posts', match[1]); if (method === 'GET' && !match[2]) return post;
+      const post = find('posts', match[1]);
+      if (method === 'GET' && !match[2] && post.postType) {
+        // Place-linked read contract (PB-02): pending Posts are owner-only.
+        valid(post.publishStatus === 'PUBLISHED' || post.authorId === actor, 'Post not found', 404);
+        return { postId: post.id, postType: post.postType, author: { id: post.authorId }, visibility: post.privacy, placeId: post.placeId || undefined,
+          placeProposalId: post.placeProposalId || undefined, publishStatus: post.publishStatus, publishedAt: post.createdAt, content: post.content || undefined,
+          mediaUrls: post.mediaUrls, ...(post.postType === 'REVIEW' ? { review: { authorScore: post.authorScore } } : {}) };
+      }
+      if (method === 'GET' && !match[2]) return post;
       valid(post.authorId === actor, 'Only author may change post', 403);
+      if (post.postType && method === 'PUT') throw Object.assign(new Error('Place-linked Posts must be updated through their typed PATCH endpoint'), { status: 409, code: 'USE_TYPED_PATCH' });
       if (match[2] && ['PUT', 'DELETE'].includes(method)) { post.pinned = method === 'PUT'; return post; }
       if (method === 'PUT') { for (const field of ['content', 'mediaUrls', 'privacy', 'customAudienceUserIds', 'taggedUserIds']) if (body[field] != null) post[field] = body[field]; post.updatedAt = stamp(); return post; }
       if (method === 'DELETE') { state.posts = state.posts.filter(p => p !== post); return null; }
@@ -191,7 +197,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
     res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,Idempotency-Key'); res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
     if (method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
-    const reply = (status, data, success = true) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(success ? { success: true, message: 'OK', ...(data == null ? {} : { data }), timestamp: stamp() } : { success: false, message: data, timestamp: stamp() })); };
+    const reply = (status, data, success = true, code) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(success ? { success: true, message: 'OK', ...(data == null ? {} : { data }), timestamp: stamp() } : { success: false, message: data, ...(code ? { code } : {}), timestamp: stamp() })); };
     let body = {}, entry;
     try {
       const chunks = []; for await (const chunk of req) chunks.push(chunk); const raw = Buffer.concat(chunks);
@@ -203,6 +209,16 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         body = { multipart: true, purpose: url.searchParams.get('purpose') || parts.find(part => /name="purpose"/.test(part))?.split('\r\n\r\n')[1]?.trim(), file: /filename="([^"]*)"/.exec(file)?.[1], contentType: /Content-Type: ([^\r]+)/i.exec(file)?.[1], sizeBytes: metadataEnd < 0 ? 0 : file.slice(metadataEnd + 4).replace(/\r\n$/, '').length, requestSize: raw.length };
       }
       if (path === '/__test/reset' && method === 'POST') { reset(); reply(200, { reset: true }); return; }
+      if (path === '/__test/seed-legacy-post' && method === 'POST') {
+        // Pre-PB-16 data: an unlinked legacy row (e.g. PRIVATE) that can no longer be created through the API.
+        const now = stamp();
+        const post = { id: id('post'), authorId: body.authorId || own, content: body.content || '', mediaUrls: body.mediaUrls || [], privacy: body.privacy || 'PUBLIC', customAudienceUserIds: [], taggedUserIds: [], groupId: null, pageId: null, sharedPostId: null, sharedReelId: null, pinned: false, commentCount: 0, reactionCount: 0, shareCount: 0, createdAt: now, updatedAt: now };
+        state.posts.unshift(post); reply(200, post); return;
+      }
+      if (path === '/__test/seed-proposal' && method === 'POST') {
+        const proposal = { id: id('proposal'), name: body.name || 'Đề xuất kiểm thử', primaryCategoryId: 'cafe', address: 'Chờ duyệt', status: 'PENDING', createdAt: stamp() };
+        state.proposals.push({ actor: body.actor || own, key: `seed-${proposal.id}`, body: {}, proposal }); reply(200, proposal); return;
+      }
       if (path === '/__test/fail-next' && method === 'POST') { valid(body.path && body.method, 'path and method required'); failures.push({ ...body, method: body.method.toUpperCase() }); reply(200, { armed: true }); return; }
       if (path === '/__test/replay-message' && method === 'POST') {
         const message = find('messages', body.id), conversation = find('conversations', message.conversationId);
@@ -212,7 +228,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       if (path === '/__test/state' && method === 'GET') { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(state)); return; }
       if (path.startsWith('/media/') && method === 'GET') { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(png); return; }
       entry = { method, path, query: Object.fromEntries(url.searchParams), body, status: 0 };
-      if (path === '/api/place-proposals') entry.idempotencyKey = req.headers['idempotency-key'];
+      if (path === '/api/place-proposals' || path === '/api/posts') entry.idempotencyKey = req.headers['idempotency-key'];
       state.requests.push(entry);
       const failIndex = failures.findIndex(f => f.method === method && f.path === path);
       if (failIndex !== -1) { const failure = failures.splice(failIndex, 1)[0]; throw Object.assign(new Error(failure.message || 'Lỗi backend kiểm thử'), { status: failure.status || 500 }); }
@@ -224,9 +240,19 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         const otp = resetRequests.get(body.email);
         valid(otp && !otp.used, 'OTP không hợp lệ');
         valid(otp.attempts < 5, 'OTP không hợp lệ', 429);
-        if (body.otp !== '246810') { otp.attempts++; valid(false, 'OTP không hợp lệ', otp.attempts >= 5 ? 429 : 400); }
+        if (body.otp !== '246810') { otp.attempts++; valid(false, 'OTP không hợp lệ', 400); }
         fixturePasswords.set(body.email, body.newPassword); otp.used = true;
         entry.status = 200; reply(200, null); return;
+      }
+      if (path === '/api/auth/password/change' && method === 'POST') {
+        const caller = req.headers.authorization?.replace(/^Bearer /, '');
+        valid(['access-user-1', 'access-user-2'].includes(caller), 'Missing or invalid access token', 401);
+        const accountId = caller.replace('access-', ''), email = accountId === own ? 'son@example.test' : 'friend@example.test';
+        valid(typeof body.newPassword === 'string' && body.newPassword.length >= 8, 'Mật khẩu cần ít nhất 8 ký tự và tối đa 72 byte UTF-8');
+        valid(body.currentPassword === fixturePasswords.get(email), 'Mật khẩu hiện tại không đúng');
+        valid(body.newPassword !== body.currentPassword, 'Mật khẩu mới phải khác mật khẩu hiện tại');
+        fixturePasswords.set(email, body.newPassword);
+        entry.status = 200; reply(200, { accountId, email, accessToken: caller, refreshToken: `refresh-${accountId}` }); return;
       }
       if (path === '/api/auth/login' && method === 'POST') {
         valid(fixturePasswords.has(body.email) && body.password === fixturePasswords.get(body.email), 'Email hoặc mật khẩu không đúng', 401);
@@ -235,6 +261,11 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       if (path === '/api/auth/refresh' && method === 'POST') { valid(['refresh-user-1', 'refresh-user-2'].includes(body.refreshToken), 'Invalid refresh token', 401); entry.status = 200; reply(200, { accessToken: body.refreshToken.replace('refresh-', 'access-') }); return; }
       if (path === '/api/auth/logout' && method === 'POST') { entry.status = 200; reply(200, null); return; }
       const token = req.headers.authorization?.replace(/^Bearer /, '');
+      if (method === 'GET' && path === '/api/places') {
+        const q = (url.searchParams.get('q') || '').toLowerCase();
+        const all = [{ id: 'place-test', name: 'Café từ SE347', primaryCategoryId: 'cafe', businessStatus: 'ACTIVE', recordStatus: 'ACTIVE', location: { address: '268 Lý Thường Kiệt', latitude: null, longitude: null } }];
+        entry.status = 200; reply(200, page(all.filter(p => !q || p.name.toLowerCase().includes(q)), url.searchParams)); return;
+      }
       const publicPlace = method === 'GET' && path.match(/^\/api\/places\/([^/]+)(?:\/(posts|rating))?$/);
       if (publicPlace) {
         valid(!token || ['access-user-1', 'access-user-2'].includes(token), 'Invalid access token', 401);
@@ -274,6 +305,43 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         state.proposals.push({ actor, key, body, proposal });
         entry.status = 201; reply(201, proposal); return;
       }
+      if (method === 'POST' && path === '/api/posts' && ['postType', 'placeId', 'placeProposalId', 'visibility', 'review', 'mediaIds'].some(field => Object.hasOwn(body, field))) {
+        const reject = (code, status = 422) => { throw Object.assign(new Error(`Invalid place-linked Post payload: ${code}`), { status, code }); };
+        const key = entry.idempotencyKey;
+        valid(typeof key === 'string' && key.length > 0 && key.length <= 128, 'Idempotency-Key is required for place-linked Posts');
+        const previous = state.postKeys.find(item => item.actor === actor && item.key === key);
+        if (previous) {
+          if (JSON.stringify(previous.body) !== JSON.stringify(body)) reject('IDEMPOTENCY_KEY_REUSED', 409);
+          entry.status = 201; reply(201, previous.response); return;
+        }
+        if (!['SHARE', 'REVIEW'].includes(body.postType)) reject('INVALID_POST_PAYLOAD');
+        const linked = ['placeId', 'placeProposalId'].filter(field => Object.hasOwn(body, field));
+        if (linked.length !== 1 || typeof body[linked[0]] !== 'string' || !body[linked[0]].trim()) reject('INVALID_PLACE_REFERENCE');
+        if (!['PUBLIC', 'FRIENDS'].includes(body.visibility)) reject('INVALID_VISIBILITY');
+        if (body.postType === 'SHARE' && Object.hasOwn(body, 'review')) reject('INVALID_POST_PAYLOAD');
+        const score = body.review?.authorScore;
+        if (body.postType === 'REVIEW' && !(Number.isInteger(score) && score >= 1 && score <= 5)) reject('INVALID_REVIEW_SCORE');
+        if (!body.content?.trim() && !body.mediaIds?.length) reject('INVALID_POST_PAYLOAD');
+        const mediaUrls = (body.mediaIds || []).map(mediaId => {
+          const upload = state.uploads.find(item => item.id === mediaId);
+          if (!upload || upload.ownerId !== actor) reject('INVALID_POST_PAYLOAD');
+          return upload.url;
+        });
+        if (body.placeId && body.placeId !== 'place-test') reject('PLACE_NOT_FOUND', 404);
+        if (body.placeProposalId) {
+          const proposal = state.proposals.find(item => item.proposal.id === body.placeProposalId);
+          if (!proposal) reject('RESOURCE_NOT_FOUND', 404);
+          if (proposal.actor !== actor) reject('PERMISSION_DENIED', 403);
+          if (proposal.proposal.status !== 'PENDING') reject('PROPOSAL_ALREADY_DECIDED', 409);
+        }
+        const pending = Boolean(body.placeProposalId), now = stamp();
+        const post = { id: id('post'), authorId: actor, content: body.content || '', mediaUrls, privacy: body.visibility, customAudienceUserIds: [], taggedUserIds: [], groupId: null, pageId: null, sharedPostId: null, sharedReelId: null, pinned: false, commentCount: 0, reactionCount: 0, shareCount: 0, createdAt: now, updatedAt: now,
+          postType: body.postType, placeId: body.placeId || null, placeProposalId: body.placeProposalId || null, publishStatus: pending ? 'PENDING_PLACE' : 'PUBLISHED', authorScore: score ?? null };
+        state.posts.unshift(post);
+        const response = { postId: post.id, postType: post.postType, ...(pending ? { placeProposalId: post.placeProposalId } : { placeId: post.placeId }), visibility: post.privacy, publishStatus: post.publishStatus, editCount: 0, version: 1 };
+        state.postKeys.push({ actor, key, body, response });
+        entry.status = 201; reply(201, response); return;
+      }
       if (/^\/api\/media\/[^/]+\/content\/[^/]+$/.test(path) && method === 'GET') {
         const upload = state.uploads.find(item => item.url === path); valid(upload, 'Media not found', 404);
         const linked = state.posts.filter(post => post.mediaUrls.includes(path));
@@ -284,7 +352,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       const data = dispatch(method, path, url.searchParams, body, actor);
       entry.status = method === 'POST' && ['/api/posts', '/api/comments', '/api/chat/conversations', '/api/moderation/reports'].includes(path) ? 201 : 200;
       if (/^\/api\/users\/[^/]+\/friend-ids$/.test(path)) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); } else reply(entry.status, data);
-    } catch (error) { if (entry) entry.status = error.status || 500; reply(error.status || 500, error.message, false); }
+    } catch (error) { if (entry) entry.status = error.status || 500; reply(error.status || 500, error.message, false, error.code); }
   });
   const ws = new WebSocketServer({ noServer: true, handleProtocols: protocols => protocols.has('v12.stomp') ? 'v12.stomp' : false });
   server.on('upgrade', (req, socket, head) => {
