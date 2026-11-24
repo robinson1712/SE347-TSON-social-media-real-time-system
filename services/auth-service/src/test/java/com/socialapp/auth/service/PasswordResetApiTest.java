@@ -80,6 +80,31 @@ class PasswordResetApiTest {
     }
     String code() { awaitRequests(); var m=java.util.regex.Pattern.compile("[0-9]{6}").matcher(messages.get(messages.size()-1).getText()); assertThat(m.find()).isTrue(); return m.group(); }
     String wrong(String code) { return code.equals("000000")?"111111":"000000"; }
+    String lastRecipient() { awaitRequests(); return messages.get(messages.size()-1).getTo()[0]; }
+    @Test void otpLookupIgnoresCaseAndSurroundingSpacesLikeLogin() {
+        reset.request("  ALICE@Example.TEST "); String otp=code();
+        assertThat(lastRecipient()).isEqualTo("alice@example.test");
+        reset.reset(" Alice@EXAMPLE.test ",otp,"new-password");
+        assertThat(auth.login(new LoginRequest("ALICE@example.test","new-password")).accountId()).isEqualTo(id);
+    }
+    @Test void legacyAccountStoredWithUppercaseStillReceivesAndConfirmsOtp() {
+        String legacy=accounts.saveAndFlush(Account.builder().email("Bob.Legacy@Example.test")
+            .passwordHash(encoder.encode("old-password")).fullName("Bob").build()).getId();
+        reset.request("bob.legacy@example.test"); String otp=code();
+        assertThat(lastRecipient()).isEqualTo("Bob.Legacy@Example.test");
+        reset.reset("BOB.LEGACY@EXAMPLE.TEST",otp,"new-password");
+        assertThat(auth.login(new LoginRequest("bob.legacy@example.test","new-password")).accountId()).isEqualTo(legacy);
+        assertThat(auth.login(new LoginRequest("Bob.Legacy@Example.test","new-password")).accountId()).isEqualTo(legacy);
+    }
+    @Test void legacyEmailsDifferingOnlyByCaseAreMatchedExactlyNeverGuessed() {
+        accounts.saveAndFlush(Account.builder().email("Carol@example.test").passwordHash(encoder.encode("old-password")).fullName("C1").build());
+        accounts.saveAndFlush(Account.builder().email("carol@EXAMPLE.test").passwordHash(encoder.encode("old-password")).fullName("C2").build());
+        reset.request("CAROL@example.test"); awaitRequests();
+        assertThat(messages).isEmpty();
+        reset.request("carol@EXAMPLE.test");
+        assertThat(lastRecipient()).isEqualTo("carol@EXAMPLE.test");
+        assertThat(messages).hasSize(1);
+    }
     @Test void emailOtpChangesPasswordAndRevokesOldRefreshTokens() {
         var oldSession=auth.login(new LoginRequest("alice@example.test","old-password"));
         reset.request("alice@example.test"); String otp=code();

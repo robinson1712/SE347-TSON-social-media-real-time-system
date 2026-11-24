@@ -54,7 +54,7 @@ public class PasswordResetService {
     }
 
     private Delivery issue(String email) {
-        var account=accounts.findByEmailForUpdate(email);
+        var account=accounts.findByEmailForSignInForUpdate(email);
         if (account.isEmpty() || account.get().getStatus()!=AccountStatus.ACTIVE) return null;
         String id=account.get().getId();
         var previous=otps.findById(id);
@@ -77,7 +77,7 @@ public class PasswordResetService {
     public void reset(String email,String code,String newPassword) {
         configured();
         NewPasswordRule.require(newPassword);
-        var account=accounts.findByEmailForUpdate(email.trim());
+        var account=accounts.findByEmailForSignInForUpdate(email);
         if (account.isEmpty() || account.get().getStatus()!=AccountStatus.ACTIVE) throw invalid();
         var row=otps.findById(account.get().getId()).orElseThrow(this::invalid);
         if (row.isUsed() || !row.getExpiresAt().isAfter(passwordResetClock.instant())) throw invalid();

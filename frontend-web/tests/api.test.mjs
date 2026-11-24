@@ -301,6 +301,32 @@ test('wrong or exhausted OTP stays an error without an auth refresh', async t =>
   assert.equal(calls.length, 1);
   assert.equal(client.getSession(), null);
 });
+test('register exposes backend error codes and field errors as Vietnamese messages', available, async t => {
+  const { authErrorMessage } = await import('../src/lib/api-client.ts');
+  const responses = [
+    { status: 409, body: { success: false, code: 'PHONE_ALREADY_IN_USE', message: 'Phone number already in use' } },
+    { status: 409, body: { success: false, code: 'EMAIL_ALREADY_IN_USE', message: 'Email already in use' } },
+    { status: 422, body: { success: false, code: 'VALIDATION_ERROR', message: 'Invalid request data', errors: { phone: 'must not be blank', email: 7 } } },
+    { status: 422, body: { success: false, code: 'VALIDATION_ERROR', message: 'Invalid request data', errors: ['bad'] } },
+  ];
+  const { client, calls } = await fixture(t, () => responses.shift());
+  const input = { email: 'one@example.test', password: 'secret', fullName: 'One', phone: '0901234567' };
+  const errors = [];
+  for (let i = 0; i < 4; i++) await client.register(input).catch(error => errors.push(error));
+  assert.equal(calls.length, 4);
+  assert.deepEqual(calls[0].body, input);
+  assert.ok(errors.every(error => error instanceof ApiError));
+  assert.deepEqual(errors.map(error => [error.status, error.code]), [[409, 'PHONE_ALREADY_IN_USE'], [409, 'EMAIL_ALREADY_IN_USE'], [422, 'VALIDATION_ERROR'], [422, 'VALIDATION_ERROR']]);
+  assert.deepEqual(errors[2].fieldErrors, { phone: 'must not be blank' });
+  assert.equal(errors[3].fieldErrors, undefined);
+  assert.match(authErrorMessage(errors[0]), /Số điện thoại này đã gắn/);
+  assert.match(authErrorMessage(errors[1]), /Email này đã được dùng/);
+  assert.equal(authErrorMessage(errors[2]), 'Vui lòng kiểm tra lại số điện thoại.');
+  assert.equal(authErrorMessage(errors[3]), 'Thông tin chưa hợp lệ. Vui lòng kiểm tra lại.');
+  assert.equal(client.getSession(), null);
+  assert.equal(authErrorMessage(new ApiError('Backend says', 500)), 'Backend says');
+  assert.equal(authErrorMessage('boom'), 'Không thể kết nối. Hãy thử lại.');
+});
 test('password change is authenticated and switches this tab to the new session', async t => {
   const renewed = { ...session, accessToken: 'access-new', refreshToken: 'refresh-new' };
   const { client, calls } = await fixture(t, () => ({ body: { success: true, data: renewed } }));

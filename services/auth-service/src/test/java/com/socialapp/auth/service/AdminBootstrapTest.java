@@ -85,7 +85,7 @@ class AdminBootstrapTest {
 
     @Test
     void existingEmailCannotBePromotedByBootstrap() {
-        when(accounts.existsByEmail(request.email())).thenReturn(true);
+        when(accounts.existsByEmailIgnoreCase(request.email())).thenReturn(true);
         assertThatThrownBy(() -> service.bootstrapAdmin(request, SECRET)).isInstanceOf(ConflictException.class);
         verify(accounts, never()).saveAndFlush(any());
         verifyNoInteractions(kafka);

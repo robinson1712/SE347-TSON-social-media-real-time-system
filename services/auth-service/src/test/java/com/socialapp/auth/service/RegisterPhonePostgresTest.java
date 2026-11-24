@@ -12,6 +12,9 @@ import com.socialapp.common.security.JwtTokenProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
@@ -44,6 +47,7 @@ import static org.mockito.Mockito.*;
 @EnabledIfEnvironmentVariable(named = "RUN_NATIVE_POSTGRES_TESTS", matches = "true")
 @Import({AuthService.class, AdminBootstrapToken.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
+@ExtendWith(OutputCaptureExtension.class)
 class RegisterPhonePostgresTest {
     @Autowired private AuthService service;
     @Autowired private AccountRepository accounts;
@@ -61,7 +65,7 @@ class RegisterPhonePostgresTest {
     }
 
     @Test
-    void concurrentRegistrationsWithOnePhoneInDifferentNotationsCommitExactlyOneAccount() throws Exception {
+    void concurrentRegistrationsWithOnePhoneInDifferentNotationsCommitExactlyOneAccount(CapturedOutput output) throws Exception {
         // Both requests pass existsByPhoneAndStatus before either inserts: only the index can stop the second.
         CountDownLatch bothPassedPhoneCheck = new CountDownLatch(2);
         when(encoder.encode(anyString())).thenAnswer(invocation -> {
@@ -80,6 +84,10 @@ class RegisterPhonePostgresTest {
             assertThat(accounts.count()).isEqualTo(1);
             assertThat(refreshTokens.count()).isEqualTo(1);
             verify(kafka, times(1)).send(eq(KafkaTopics.USER_REGISTERED), any(UserRegisteredEvent.class));
+            // AC2: the losing insert hits uk_accounts_active_phone; the log may name the constraint
+            // but must never contain the phone number (PostgreSQL "Detail: Key (phone)=(...)").
+            assertThat(output.getAll()).contains("uk_accounts_active_phone")
+                    .doesNotContain("+84901234567", "84901234567", "0901234567", "90 123 4567", "Key (phone)");
         } finally {
             executor.shutdownNow();
         }

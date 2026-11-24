@@ -70,6 +70,29 @@ class JwtAuthenticationFilterTest {
     }
 
     @Test
+    void activeUserAccessTokenCanCreateAPostUntilItExpires() {
+        String token = tokenProvider.generateAccessToken("active-user", List.of("USER"));
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/posts").header("Authorization", "Bearer " + token).build());
+
+        filter.filter(exchange, chain).block();
+
+        org.mockito.ArgumentCaptor<ServerWebExchange> forwarded = org.mockito.ArgumentCaptor.forClass(ServerWebExchange.class);
+        verify(chain).filter(forwarded.capture());
+        assertThat(forwarded.getValue().getRequest().getHeaders().getFirst("X-User-Id")).isEqualTo("active-user");
+        assertThat(forwarded.getValue().getRequest().getHeaders().getFirst("X-User-Roles")).isEqualTo("USER");
+
+        String expired = new JwtTokenProvider(SECRET, -1_000, 60_000).generateAccessToken("active-user", List.of("USER"));
+        MockServerWebExchange afterExpiry = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/posts").header("Authorization", "Bearer " + expired).build());
+
+        filter.filter(afterExpiry, chain).block();
+
+        assertThat(afterExpiry.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        verify(chain).filter(any());
+    }
+
+    @Test
     void rejectsRefreshTokensForProtectedRoutes() {
         String refresh = tokenProvider.generateRefreshToken("alice");
         MockServerWebExchange exchange = MockServerWebExchange.from(

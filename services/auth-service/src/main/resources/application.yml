@@ -9,6 +9,11 @@ spring:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/auth_db
     username: ${DB_USER:sma}
     password: ${DB_PASSWORD:sma}
+    hikari:
+      data-source-properties:
+        # PostgreSQL appends "Detail: Key (phone)=(...)" to constraint errors and Hibernate logs it.
+        # Keep only the message/constraint name so phone numbers and emails never reach the logs.
+        logServerErrorDetail: false
   jpa:
     hibernate:
       ddl-auto: validate
