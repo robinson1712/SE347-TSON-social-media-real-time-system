@@ -268,4 +268,60 @@ class FeedQueryServiceTest {
         verifyNoInteractions(setOperations);
         verify(redisTemplate, never()).expire(anyString(), any(Duration.class));
     }
+
+    @Test
+    void postDtoPreservesPlaceLinkedFieldsAndOmitsThemForLegacyPosts() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+        String placeLinkedJson = """
+                {
+                  "id": "post-review-1",
+                  "authorId": "author1",
+                  "content": "Review quán",
+                  "mediaUrls": [],
+                  "privacy": "PUBLIC",
+                  "taggedUserIds": [],
+                  "commentCount": 0,
+                  "reactionCount": 1,
+                  "pinned": false,
+                  "shareCount": 0,
+                  "createdAt": "2026-11-24T10:00:00Z",
+                  "postType": "REVIEW",
+                  "placeId": "place-1",
+                  "version": 2
+                }
+                """;
+        PostDto placeLinked = mapper.readValue(placeLinkedJson, PostDto.class);
+        assertThat(placeLinked.postType()).isEqualTo("REVIEW");
+        assertThat(placeLinked.placeId()).isEqualTo("place-1");
+        assertThat(placeLinked.version()).isEqualTo(2L);
+        var serializedTyped = mapper.readTree(mapper.writeValueAsString(placeLinked));
+        assertThat(serializedTyped.path("postType").asText()).isEqualTo("REVIEW");
+        assertThat(serializedTyped.path("placeId").asText()).isEqualTo("place-1");
+        assertThat(serializedTyped.path("version").asLong()).isEqualTo(2L);
+
+        String legacyPrivateJson = """
+                {
+                  "id": "post-legacy-1",
+                  "authorId": "author1",
+                  "content": "Bài cũ riêng tư",
+                  "mediaUrls": [],
+                  "privacy": "PRIVATE",
+                  "taggedUserIds": [],
+                  "commentCount": 0,
+                  "reactionCount": 0,
+                  "pinned": false,
+                  "shareCount": 0,
+                  "createdAt": "2026-10-01T08:00:00Z"
+                }
+                """;
+        PostDto legacy = mapper.readValue(legacyPrivateJson, PostDto.class);
+        assertThat(legacy.privacy()).isEqualTo("PRIVATE");
+        assertThat(legacy.postType()).isNull();
+        assertThat(legacy.placeId()).isNull();
+        assertThat(legacy.version()).isNull();
+        var serializedLegacy = mapper.readTree(mapper.writeValueAsString(legacy));
+        assertThat(serializedLegacy.has("postType")).isFalse();
+        assertThat(serializedLegacy.has("placeId")).isFalse();
+        assertThat(serializedLegacy.has("version")).isFalse();
+    }
 }

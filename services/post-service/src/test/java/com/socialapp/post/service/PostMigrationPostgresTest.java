@@ -11,6 +11,7 @@ import com.socialapp.common.exception.ResourceNotFoundException;
 import com.socialapp.post.client.UserServiceClient;
 import com.socialapp.post.entity.Post;
 import com.socialapp.post.controller.PlaceController;
+import com.socialapp.post.repository.PlaceLinkedPostRepository;
 import com.socialapp.post.repository.PlaceReadRepository;
 import com.socialapp.post.repository.PostRepository;
 import org.flywaydb.core.Flyway;
@@ -148,6 +149,55 @@ class PostMigrationPostgresTest {
                 for (var id : List.of("PRIVATE", "CUSTOM", "FRIENDS")) {
                     assertThatThrownBy(() -> service.getVisiblePost(id, "stranger"))
                             .isInstanceOf(ResourceNotFoundException.class);
+                }
+                // PB-20 AC5: an accepted friend still cannot read PRIVATE or a CUSTOM post outside the allow-list.
+                for (var id : List.of("PRIVATE", "CUSTOM")) {
+                    assertThatThrownBy(() -> service.getVisiblePost(id, "friend"))
+                            .isInstanceOf(ResourceNotFoundException.class);
+                }
+
+                // PB-20 AC5: verify HTTP PostController reads preserve PRIVATE/CUSTOM with no Place coercion.
+                var jdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
+                var linkedPosts = new PlaceLinkedPostService(new PlaceLinkedPostRepository(jdbc, schema),
+                        mock(com.socialapp.post.client.PostMediaClient.class),
+                        mock(com.socialapp.post.client.PostAccountClient.class),
+                        mock(com.socialapp.post.client.PostRelationshipClient.class),
+                        new ObjectMapper().findAndRegisterModules());
+                var mvc = MockMvcBuilders.standaloneSetup(new PostController(service, new ObjectMapper().findAndRegisterModules(), linkedPosts))
+                        .setControllerAdvice(new com.socialapp.post.controller.PostPayloadExceptionHandler(), new GlobalExceptionHandler())
+                        .build();
+                try {
+                    CurrentUserContext.clearForTests();
+                    mvc.perform(get("/api/posts/PRIVATE")).andExpect(status().isUnauthorized());
+                    mvc.perform(get("/api/posts/CUSTOM")).andExpect(status().isUnauthorized());
+
+                    CurrentUserContext.setForTests("author", List.of("USER"));
+                    mvc.perform(get("/api/posts/PRIVATE")).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.data.id").value("PRIVATE"))
+                            .andExpect(jsonPath("$.data.privacy").value("PRIVATE"))
+                            .andExpect(jsonPath("$.data.placeId").doesNotExist())
+                            .andExpect(jsonPath("$.data.postType").doesNotExist());
+                    mvc.perform(get("/api/posts/CUSTOM")).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.data.id").value("CUSTOM"))
+                            .andExpect(jsonPath("$.data.privacy").value("CUSTOM"))
+                            .andExpect(jsonPath("$.data.customAudienceUserIds[0]").value("allowed"))
+                            .andExpect(jsonPath("$.data.placeId").doesNotExist())
+                            .andExpect(jsonPath("$.data.postType").doesNotExist());
+
+                    CurrentUserContext.setForTests("allowed", List.of("USER"));
+                    mvc.perform(get("/api/posts/CUSTOM")).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.data.privacy").value("CUSTOM"));
+                    mvc.perform(get("/api/posts/PRIVATE")).andExpect(status().isNotFound());
+
+                    CurrentUserContext.setForTests("friend", List.of("USER"));
+                    mvc.perform(get("/api/posts/PRIVATE")).andExpect(status().isNotFound());
+                    mvc.perform(get("/api/posts/CUSTOM")).andExpect(status().isNotFound());
+
+                    CurrentUserContext.setForTests("stranger", List.of("USER"));
+                    mvc.perform(get("/api/posts/PRIVATE")).andExpect(status().isNotFound());
+                    mvc.perform(get("/api/posts/CUSTOM")).andExpect(status().isNotFound());
+                } finally {
+                    CurrentUserContext.clearForTests();
                 }
             }
             try (var connection = DriverManager.getConnection(url, user, password)) {

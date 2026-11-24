@@ -288,7 +288,17 @@ export function PostCard({
           <Link
             className="post-time"
             href={`/post/${post.id}`}
-            data-post-visibility={post.audience === "Public" ? "PUBLIC" : post.audience === "Friends" ? "FRIENDS" : undefined}
+            data-post-visibility={
+              post.audience === "Public"
+                ? "PUBLIC"
+                : post.audience === "Friends"
+                  ? "FRIENDS"
+                  : post.audience === "Only Me"
+                    ? "PRIVATE"
+                    : post.audience === "Custom"
+                      ? "CUSTOM"
+                      : undefined
+            }
           >
             {post.time}
             {post.audience ? ` · ${visibilityLabel(post.audience)}` : ""}

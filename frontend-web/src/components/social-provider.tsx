@@ -116,7 +116,7 @@ function useSocialState(session: Session | null) {
     setPosts(current => current.map(post => post.id === postId ? { ...post, comments, commentCount: comments.length } : post));
   }), [perform, ensureProfiles]);
   const loadPost = useCallback((id: string) => perform(async () => {
-    const post = await api.request<PostDto>(`/api/posts/${encodeURIComponent(id)}`, { retryRateLimit: true });
+    const post = await api.request<PostDto | PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(id)}`, { retryRateLimit: true });
     await hydratePosts([post]);
   }), [perform, hydratePosts]);
   const loadProfile = useCallback((id: string) => perform(async () => {
@@ -282,7 +282,7 @@ function useSocialState(session: Session | null) {
     setPosts(current => current.filter(post => post.id !== id)); setFeedIds(current => current.filter(post => post !== id)); setSaved(current => current.filter(post => post !== id));
   }), [perform]);
   const addComment = useCallback((postId: string, text: string, parentId?: string) => perform(async () => {
-    const post = await api.request<PostDto>(`/api/posts/${encodeURIComponent(postId)}`);
+    const post = normalizePostDto(await api.request<PostDto | PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(postId)}`));
     const dto = await api.request<CommentDto>("/api/comments", { method: "POST", body: { targetType: "POST", targetId: postId, targetOwnerId: post.authorId, content: text.trim(), parentCommentId: parentId } });
     const comment = toComment(dto, [...profileCache.current.values()]);
     setPosts(current => current.map(item => item.id === postId ? { ...item, comments: unique([...item.comments, comment]), commentCount: (item.commentCount ?? item.comments.length) + 1 } : item));

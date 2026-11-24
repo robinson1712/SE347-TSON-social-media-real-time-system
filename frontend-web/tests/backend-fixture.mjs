@@ -150,7 +150,15 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
           content: post.content || undefined, mediaUrls: post.mediaUrls,
           ...(post.postType === 'REVIEW' ? { review: { authorScore: post.authorScore, attributes: post.reviewAttributes || [] } } : {}) };
       }
-      if (method === 'GET' && !match[2]) return post;
+      if (method === 'GET' && !match[2]) {
+        // Legacy PRIVATE/CUSTOM ACL (PB-20 AC5): PRIVATE is author-only; CUSTOM is author or explicit allow-list.
+        if (post.authorId !== actor) {
+          if (post.privacy === 'PRIVATE') valid(false, 'Post not found', 404);
+          if (post.privacy === 'CUSTOM') valid((post.customAudienceUserIds || []).includes(actor), 'Post not found', 404);
+          if (post.privacy === 'FRIENDS') valid(friends(post.authorId).includes(actor), 'Post not found', 404);
+        }
+        return post;
+      }
       valid(post.authorId === actor, 'Only author may change post', 403);
       if (post.postType && method === 'PUT') throw Object.assign(new Error('Place-linked Posts must be updated through their typed PATCH endpoint'), { status: 409, code: 'USE_TYPED_PATCH' });
       if (match[2] && ['PUT', 'DELETE'].includes(method)) { post.pinned = method === 'PUT'; return post; }
@@ -245,9 +253,9 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       }
       if (path === '/__test/reset' && method === 'POST') { reset(); reply(200, { reset: true }); return; }
       if (path === '/__test/seed-legacy-post' && method === 'POST') {
-        // Pre-PB-16 data: an unlinked legacy row (e.g. PRIVATE) that can no longer be created through the API.
+        // Pre-PB-16 data: an unlinked legacy row (e.g. PRIVATE/CUSTOM) that can no longer be created through the API.
         const now = stamp();
-        const post = { id: id('post'), authorId: body.authorId || own, content: body.content || '', mediaUrls: body.mediaUrls || [], privacy: body.privacy || 'PUBLIC', customAudienceUserIds: [], taggedUserIds: [], groupId: null, pageId: null, sharedPostId: null, sharedReelId: null, pinned: false, commentCount: 0, reactionCount: 0, shareCount: 0, createdAt: now, updatedAt: now };
+        const post = { id: id('post'), authorId: body.authorId || own, content: body.content || '', mediaUrls: body.mediaUrls || [], privacy: body.privacy || 'PUBLIC', customAudienceUserIds: Array.isArray(body.customAudienceUserIds) ? body.customAudienceUserIds : [], taggedUserIds: [], groupId: null, pageId: null, sharedPostId: null, sharedReelId: null, pinned: false, commentCount: 0, reactionCount: 0, shareCount: 0, createdAt: now, updatedAt: now };
         state.posts.unshift(post); reply(200, post); return;
       }
       if (path === '/__test/seed-proposal' && method === 'POST') {

@@ -1,12 +1,13 @@
 export type PageDto<T> = { content: T[]; page?: number; size?: number; totalElements?: number; totalPages?: number; last?: boolean };
 export type ProfileDto = { id: string; fullName?: string; avatarUrl?: string; coverUrl?: string; bio?: string; location?: string; readReceiptsEnabled?: boolean };
-export type PostDto = { id: string; authorId: string; content?: string; mediaUrls?: string[]; privacy?: string; pageId?: string; sharedPostId?: string; createdAt?: string; reactionCount?: number; commentCount?: number; shareCount?: number; pinned?: boolean;
+export type PostDto = { id: string; authorId: string; content?: string; mediaUrls?: string[]; privacy?: string; customAudienceUserIds?: string[]; pageId?: string; sharedPostId?: string; createdAt?: string; updatedAt?: string | null; reactionCount?: number; commentCount?: number; shareCount?: number; pinned?: boolean;
   postType?: "SHARE" | "REVIEW"; placeId?: string; publishStatus?: string; publishedAt?: string; version?: number };
 /** GET /api/posts/{id} for a place-linked Post (PB-02 contract): different field names than the legacy entity. */
-export type PlaceLinkedPostDto = { postId: string; postType: "SHARE" | "REVIEW"; author: { id: string }; visibility: string; placeId?: string; publishStatus: string; publishedAt?: string; version?: number;
-  content?: string; mediaUrls?: string[]; review?: { authorScore: number; attributes?: { attributeId: string; score: number }[] } };
-export type PlaceDto = { id: string; name: string; primaryCategoryId?: string; businessStatus?: string; location?: { address?: string | null } };
-export type ProposalDto = { id: string; name: string; status: string; primaryCategoryId?: string; address?: string | null };
+export type PlaceLinkedPostDto = { postId: string; postType: "SHARE" | "REVIEW"; author?: { id: string; displayName?: string } | null; authorDisplay?: string; visibility: string; placeId?: string; placeProposalId?: string; publishStatus: string; publishedAt?: string; version?: number; editCount?: number; accessMode?: "FULL" | "OWNER_STATE" | "ANONYMOUS_READ_ONLY"; discardReason?: string; retryAt?: string;
+  content?: string; mediaUrls?: string[]; permissions?: { canViewAuthor: boolean; canReact: boolean; canComment: boolean; canRate: boolean }; review?: { authorScore: number; attributes?: { attributeId: string; score: number }[] } };
+export type CategoryDto = { id: string; name: string };
+export type PlaceDto = { id: string; name: string; primaryCategoryId?: string; secondaryCategoryIds?: string[]; businessStatus?: "ACTIVE" | "TEMPORARILY_CLOSED" | "PERMANENTLY_CLOSED" | "RELOCATED" | string; recordStatus?: "ACTIVE" | "MERGED" | "ARCHIVED" | string; location?: { address?: string | null; latitude?: number | null; longitude?: number | null } };
+export type ProposalDto = { id: string; name: string; status: "PENDING" | "APPROVED" | "REJECTED" | string; primaryCategoryId?: string; secondaryCategoryIds?: string[]; imageIds?: string[]; address?: string | null; latitude?: number | null; longitude?: number | null; createdAt?: string; placeId?: string; rejectionReason?: string };
 export type AttributeDto = { id: string; name: string };
 export type CommentDto = { id: string; authorId: string; content: string; parentCommentId?: string; createdAt: string };
 export type MessageDto = { id: string; conversationId: string; senderId: string; content?: string; mediaUrl?: string; sentAt: string; readBy?: string[]; deleted?: boolean };

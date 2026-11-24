@@ -726,6 +726,99 @@ class Sprint2PlaceToPostFlowPostgresTest {
                 .andExpect(jsonPath("$.data.content[0].id").value(reviewId));
     }
 
+    @Test
+    void pb20Ac5LegacyPrivateAndCustomPostsSurviveIntegrationWithoutPlaceOrVisibilityMutation() throws Exception {
+        // Seed pre-Place legacy PRIVATE & CUSTOM posts directly as existing DB rows before Sprint 2 writes.
+        String legacyPrivateId = "legacy-private-pb20";
+        String legacyCustomId = "legacy-custom-pb20";
+        String allowedViewer = "user-custom-allowed";
+        jdbc.update("""
+                insert into posts(id, author_id, content, privacy, pinned, comment_count, reaction_count, share_count, created_at, updated_at)
+                values (?, ?, 'Bài viết legacy PRIVATE trước khi có Place', 'PRIVATE', false, 0, 0, 0, now(), now()),
+                       (?, ?, 'Bài viết legacy CUSTOM chỉ cho allow-list', 'CUSTOM', false, 0, 0, 0, now(), now())
+                """, legacyPrivateId, PROPOSER, legacyCustomId, PROPOSER);
+        jdbc.update("insert into post_custom_audience(post_id, user_id) values (?, ?)", legacyCustomId, allowedViewer);
+
+        // Execute normal Sprint 2 Place/Proposal/Post writes alongside the legacy rows.
+        String proposalId = createProposal("Cà Phê PB-20 Coexist", "img-place-1", "pb20-ac5-prop");
+        String placeId = json(mvc.perform(post("/api/place-proposals/" + proposalId + "/decision")
+                        .header("X-User-Id", ADMIN)
+                        .header("X-User-Roles", "ADMIN")
+                        .header("Idempotency-Key", "pb20-ac5-approve")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"APPROVE\"}"))
+                .andExpect(status().isOk())
+                .andReturn()).path("data").path("placeId").asText();
+        mvc.perform(post("/api/posts")
+                        .header("X-User-Id", PROPOSER)
+                        .header("X-User-Roles", "USER")
+                        .header("Idempotency-Key", "pb20-ac5-share")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"postType\":\"SHARE\",\"visibility\":\"PUBLIC\",\"placeId\":\"" + placeId + "\",\"content\":\"Share mới PB-20\"}"))
+                .andExpect(status().isCreated());
+
+        // 1. Author reads both legacy posts intact: privacy stays PRIVATE / CUSTOM, placeId and postType stay absent.
+        mvc.perform(get("/api/posts/" + legacyPrivateId)
+                        .header("X-User-Id", PROPOSER).header("X-User-Roles", "USER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(legacyPrivateId))
+                .andExpect(jsonPath("$.data.privacy").value("PRIVATE"))
+                .andExpect(jsonPath("$.data.placeId").doesNotExist())
+                .andExpect(jsonPath("$.data.postType").doesNotExist());
+        mvc.perform(get("/api/posts/" + legacyCustomId)
+                        .header("X-User-Id", PROPOSER).header("X-User-Roles", "USER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(legacyCustomId))
+                .andExpect(jsonPath("$.data.privacy").value("CUSTOM"))
+                .andExpect(jsonPath("$.data.customAudienceUserIds[0]").value(allowedViewer))
+                .andExpect(jsonPath("$.data.placeId").doesNotExist())
+                .andExpect(jsonPath("$.data.postType").doesNotExist());
+
+        // 2. Guest gets 401; friend (not in custom allow-list) and stranger get 404 on BOTH PRIVATE and CUSTOM.
+        mvc.perform(get("/api/posts/" + legacyPrivateId)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/posts/" + legacyCustomId)).andExpect(status().isUnauthorized());
+        for (String blockedViewer : List.of(FRIEND, STRANGER)) {
+            mvc.perform(get("/api/posts/" + legacyPrivateId)
+                            .header("X-User-Id", blockedViewer).header("X-User-Roles", "USER"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(get("/api/posts/" + legacyCustomId)
+                            .header("X-User-Id", blockedViewer).header("X-User-Roles", "USER"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(get("/api/posts/batch").param("ids", legacyPrivateId + "," + legacyCustomId)
+                            .header("X-User-Id", blockedViewer).header("X-User-Roles", "USER"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.length()").value(0));
+        }
+
+        // 3. Allowed viewer in customAudienceUserIds reads CUSTOM with privacy preserved, but is blocked from PRIVATE.
+        mvc.perform(get("/api/posts/" + legacyCustomId)
+                        .header("X-User-Id", allowedViewer).header("X-User-Roles", "USER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.privacy").value("CUSTOM"))
+                .andExpect(jsonPath("$.data.placeId").doesNotExist());
+        mvc.perform(get("/api/posts/" + legacyPrivateId)
+                        .header("X-User-Id", allowedViewer).header("X-User-Roles", "USER"))
+                .andExpect(status().isNotFound());
+
+        // 4. Typed visibility PATCH does not touch legacy rows, and DB columns stay null + original privacy.
+        mvc.perform(patch("/api/posts/" + legacyPrivateId + "/visibility")
+                        .header("X-User-Id", PROPOSER).header("X-User-Roles", "USER")
+                        .header("Idempotency-Key", "pb20-ac5-no-coerce")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"visibility\":\"PUBLIC\",\"expectedVersion\":1}"))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForMap("select privacy, place_id, post_type, publish_status from posts where id=?", legacyPrivateId))
+                .containsEntry("privacy", "PRIVATE")
+                .containsEntry("place_id", null)
+                .containsEntry("post_type", null)
+                .containsEntry("publish_status", null);
+        assertThat(jdbc.queryForMap("select privacy, place_id, post_type, publish_status from posts where id=?", legacyCustomId))
+                .containsEntry("privacy", "CUSTOM")
+                .containsEntry("place_id", null)
+                .containsEntry("post_type", null)
+                .containsEntry("publish_status", null);
+    }
+
     private String createProposal(String name, String imageId, String key) throws Exception {
         String body = """
                 {
