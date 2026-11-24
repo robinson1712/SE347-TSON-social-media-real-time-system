@@ -11,6 +11,32 @@ const images = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 const videos = ['video/mp4', 'video/webm', 'video/quicktime'];
 const chatFiles = ['audio/webm', 'audio/ogg', 'audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/x-wav', 'application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/zip', 'application/x-zip-compressed', 'text/plain'];
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
+const fixtureCategories = [
+  { id: 'cafe', name: 'Café' },
+  { id: 'fashion-store', name: 'Fashion Store' },
+  { id: 'restaurant-food', name: 'Restaurant/Food' },
+];
+const fixtureCategoryAttributes = {
+  cafe: [
+    { id: 'drink-quality', name: 'Chất lượng đồ uống' },
+    { id: 'quiet-space', name: 'Không gian yên tĩnh' },
+    { id: 'service-quality', name: 'Chất lượng phục vụ' },
+    { id: 'study-work-friendly', name: 'Phù hợp học tập/làm việc' },
+  ],
+  'restaurant-food': [
+    { id: 'comfortable-space', name: 'Không gian thoải mái' },
+    { id: 'food-quality', name: 'Chất lượng món ăn' },
+    { id: 'hygiene', name: 'Vệ sinh' },
+    { id: 'staff-attitude', name: 'Thái độ nhân viên' },
+  ],
+  'fashion-store': [
+    { id: 'fitting-room-experience', name: 'Trải nghiệm phòng thử' },
+    { id: 'staff-attitude', name: 'Thái độ nhân viên' },
+    { id: 'style-variety', name: 'Đa dạng mẫu mã' },
+    { id: 'value-for-money', name: 'Tương xứng giá – chất lượng' },
+  ],
+};
+const validTokens = ['access-user-1', 'access-user-2', 'access-user-3'];
 const valid = (condition, message, status = 400) => { if (!condition) throw Object.assign(new Error(message), { status }); };
 export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399), host = '127.0.0.1' } = {}) {
   const origin = `http://${host}:${port}`;
@@ -26,7 +52,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
   function reset() {
     for (const socket of sockets) socket.close();
     sequence = 10; failures = [];
-    fixturePasswords = new Map([["son@example.test", "Passw0rd!test"], ["friend@example.test", "Passw0rd!test"]]);
+    fixturePasswords = new Map([["son@example.test", "Passw0rd!test"], ["friend@example.test", "Passw0rd!test"], ["stranger@example.test", "Passw0rd!test"]]);
     resetRequests = new Map();
     const now = stamp();
     const profile = (uid, name) => ({ id: uid, fullName: name, avatarUrl: `${origin}/media/avatar.png`, coverUrl: `${origin}/media/cover.png`, bio: 'Hồ sơ từ backend', location: 'TP. Hồ Chí Minh', workplace: 'UIT', dob: '2000-01-01', gender: 'OTHER', readReceiptsEnabled: true, createdAt: now, updatedAt: now });
@@ -34,7 +60,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
     state = {
       requests: [], wsEvents: [], profiles: [profile(own, 'Thiên Sơn'), profile('user-2', 'Bạn Kiểm Thử'), profile('user-3', 'Người gửi lời mời')],
       posts: [post('post-1', 'user-2', 'Bài viết từ backend'), post('post-2', own, 'Bài viết của Thiên Sơn')],
-      comments: [], reactions: [], saved: [], reports: [], uploads: [], proposals: [], postKeys: [],
+      comments: [], reactions: [], saved: [], reports: [], uploads: [], proposals: [], postKeys: [], visibilityKeys: [],
       friendships: [{ id: 'friendship-1', requesterId: 'user-3', addresseeId: own, status: 'PENDING', createdAt: now, respondedAt: null }, { id: 'friendship-2', requesterId: 'user-2', addresseeId: own, status: 'ACCEPTED', createdAt: now, respondedAt: now }],
       follows: [{ followerId: own, followeeId: 'user-2' }, { followerId: 'user-2', followeeId: own }], blocks: [], dismissed: [],
       conversations: [{ id: 'conversation-1', type: 'PRIVATE', participantIds: [own, 'user-2'], lastMessagePreview: 'Tin nhắn từ backend', lastMessageAt: now, createdAt: now }],
@@ -109,11 +135,15 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
     if ((match = path.match(/^\/api\/posts\/([^/]+)(\/pin)?$/))) {
       const post = find('posts', match[1]);
       if (method === 'GET' && !match[2] && post.postType) {
-        // Place-linked read contract (PB-02): pending Posts are owner-only.
+        // Place-linked read contract (PB-02): pending Posts are owner-only; FRIENDS only author or friend.
         valid(post.publishStatus === 'PUBLISHED' || post.authorId === actor, 'Post not found', 404);
+        if (post.publishStatus === 'PUBLISHED' && post.authorId !== actor && post.privacy === 'FRIENDS') {
+          valid(friends(post.authorId).includes(actor), 'Post not found', 404);
+        }
         return { postId: post.id, postType: post.postType, author: { id: post.authorId }, visibility: post.privacy, placeId: post.placeId || undefined,
-          placeProposalId: post.placeProposalId || undefined, publishStatus: post.publishStatus, publishedAt: post.createdAt, content: post.content || undefined,
-          mediaUrls: post.mediaUrls, ...(post.postType === 'REVIEW' ? { review: { authorScore: post.authorScore } } : {}) };
+          placeProposalId: post.placeProposalId || undefined, publishStatus: post.publishStatus, publishedAt: post.createdAt, version: post.version || 1,
+          content: post.content || undefined, mediaUrls: post.mediaUrls,
+          ...(post.postType === 'REVIEW' ? { review: { authorScore: post.authorScore, attributes: post.reviewAttributes || [] } } : {}) };
       }
       if (method === 'GET' && !match[2]) return post;
       valid(post.authorId === actor, 'Only author may change post', 403);
@@ -195,9 +225,9 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, origin), path = url.pathname, method = req.method;
     res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,Idempotency-Key'); res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,Idempotency-Key'); res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
     if (method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
-    const reply = (status, data, success = true, code) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(success ? { success: true, message: 'OK', ...(data == null ? {} : { data }), timestamp: stamp() } : { success: false, message: data, ...(code ? { code } : {}), timestamp: stamp() })); };
+    const reply = (status, data, success = true, code, details) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(success ? { success: true, message: 'OK', ...(data == null ? {} : { data }), timestamp: stamp() } : { success: false, message: data, ...(code ? { code } : {}), ...(details ? { details } : {}), timestamp: stamp() })); };
     let body = {}, entry;
     try {
       const chunks = []; for await (const chunk of req) chunks.push(chunk); const raw = Buffer.concat(chunks);
@@ -228,10 +258,10 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       if (path === '/__test/state' && method === 'GET') { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(state)); return; }
       if (path.startsWith('/media/') && method === 'GET') { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(png); return; }
       entry = { method, path, query: Object.fromEntries(url.searchParams), body, status: 0 };
-      if (path === '/api/place-proposals' || path === '/api/posts') entry.idempotencyKey = req.headers['idempotency-key'];
+      if (path === '/api/place-proposals' || path === '/api/posts' || /^\/api\/posts\/[^/]+\/visibility$/.test(path)) entry.idempotencyKey = req.headers['idempotency-key'];
       state.requests.push(entry);
       const failIndex = failures.findIndex(f => f.method === method && f.path === path);
-      if (failIndex !== -1) { const failure = failures.splice(failIndex, 1)[0]; throw Object.assign(new Error(failure.message || 'Lỗi backend kiểm thử'), { status: failure.status || 500 }); }
+      if (failIndex !== -1) { const failure = failures.splice(failIndex, 1)[0]; throw Object.assign(new Error(failure.message || 'Lỗi backend kiểm thử'), { status: failure.status || 500, code: failure.code, details: failure.details }); }
       if (path === '/api/auth/password-reset/request' && method === 'POST') {
         if (fixturePasswords.has(body.email) && !resetRequests.has(body.email)) resetRequests.set(body.email, { attempts: 0, used: false });
         entry.status = 202; reply(202, null); return;
@@ -256,11 +286,22 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       }
       if (path === '/api/auth/login' && method === 'POST') {
         valid(fixturePasswords.has(body.email) && body.password === fixturePasswords.get(body.email), 'Email hoặc mật khẩu không đúng', 401);
-        const accountId = body.email === 'son@example.test' ? own : 'user-2'; entry.status = 200; reply(200, { accountId, email: body.email, accessToken: `access-${accountId}`, refreshToken: `refresh-${accountId}` }); return;
+        const accountId = body.email === 'son@example.test' ? own : body.email === 'friend@example.test' ? 'user-2' : 'user-3'; entry.status = 200; reply(200, { accountId, email: body.email, accessToken: `access-${accountId}`, refreshToken: `refresh-${accountId}` }); return;
       }
-      if (path === '/api/auth/refresh' && method === 'POST') { valid(['refresh-user-1', 'refresh-user-2'].includes(body.refreshToken), 'Invalid refresh token', 401); entry.status = 200; reply(200, { accessToken: body.refreshToken.replace('refresh-', 'access-') }); return; }
+      if (path === '/api/auth/refresh' && method === 'POST') { valid(['refresh-user-1', 'refresh-user-2', 'refresh-user-3'].includes(body.refreshToken), 'Invalid refresh token', 401); entry.status = 200; reply(200, { accessToken: body.refreshToken.replace('refresh-', 'access-') }); return; }
       if (path === '/api/auth/logout' && method === 'POST') { entry.status = 200; reply(200, null); return; }
       const token = req.headers.authorization?.replace(/^Bearer /, '');
+      if (method === 'GET' && path === '/api/categories') {
+        valid(!token || validTokens.includes(token), 'Invalid access token', 401);
+        entry.status = 200; reply(200, fixtureCategories); return;
+      }
+      const categoryAttrMatch = method === 'GET' && path.match(/^\/api\/categories\/([^/]+)\/attributes$/);
+      if (categoryAttrMatch) {
+        valid(!token || validTokens.includes(token), 'Invalid access token', 401);
+        const attrs = fixtureCategoryAttributes[categoryAttrMatch[1]];
+        valid(Boolean(attrs), 'Category not found', 404);
+        entry.status = 200; reply(200, attrs); return;
+      }
       if (method === 'GET' && path === '/api/places') {
         const q = (url.searchParams.get('q') || '').toLowerCase();
         const all = [{ id: 'place-test', name: 'Café từ SE347', primaryCategoryId: 'cafe', businessStatus: 'ACTIVE', recordStatus: 'ACTIVE', location: { address: '268 Lý Thường Kiệt', latitude: null, longitude: null } }];
@@ -268,11 +309,11 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       }
       const publicPlace = method === 'GET' && path.match(/^\/api\/places\/([^/]+)(?:\/(posts|rating))?$/);
       if (publicPlace) {
-        valid(!token || ['access-user-1', 'access-user-2'].includes(token), 'Invalid access token', 401);
+        valid(!token || validTokens.includes(token), 'Invalid access token', 401);
         valid(publicPlace[1] === 'place-test', 'Place not found', 404);
         entry.viewer = token ? token.replace('access-', '') : 'guest';
         entry.status = 200;
-        const detail = { id: 'place-test', name: 'Café từ SE347', location: { address: '268 Lý Thường Kiệt' } };
+        const detail = { id: 'place-test', name: 'Café từ SE347', primaryCategoryId: 'cafe', location: { address: '268 Lý Thường Kiệt' } };
         const review = { postId: 'review-test', postType: 'REVIEW', content: 'Đánh giá từ dữ liệu ứng dụng' };
         const placeRead = publicPlace[2];
         const shares = Array.from({ length: 20 }, (_, i) => ({ postId: String(i), postType: 'SHARE' }));
@@ -284,7 +325,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
           : placeRead === 'rating' ? { placeId: 'place-test', rating: 4.25, nReview: 1, summaryVersion: 1 } : detail);
         return;
       }
-      valid(['access-user-1', 'access-user-2'].includes(token), 'Missing or invalid access token', 401);
+      valid(validTokens.includes(token), 'Missing or invalid access token', 401);
       const actor = token.replace('access-', '');
       if (method === 'POST' && path === '/api/place-proposals') {
         const key = entry.idempotencyKey;
@@ -327,20 +368,83 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
           if (!upload || upload.ownerId !== actor) reject('INVALID_POST_PAYLOAD');
           return upload.url;
         });
+        let targetCategory = 'cafe';
         if (body.placeId && body.placeId !== 'place-test') reject('PLACE_NOT_FOUND', 404);
         if (body.placeProposalId) {
           const proposal = state.proposals.find(item => item.proposal.id === body.placeProposalId);
           if (!proposal) reject('RESOURCE_NOT_FOUND', 404);
           if (proposal.actor !== actor) reject('PERMISSION_DENIED', 403);
           if (proposal.proposal.status !== 'PENDING') reject('PROPOSAL_ALREADY_DECIDED', 409);
+          targetCategory = proposal.proposal.primaryCategoryId || 'cafe';
+        }
+        const reviewAttributes = [];
+        if (body.postType === 'REVIEW' && body.review?.attributes !== undefined) {
+          if (!Array.isArray(body.review.attributes) || body.review.attributes.length > 12) reject('INVALID_ATTRIBUTE');
+          const allowedAttrIds = new Set((fixtureCategoryAttributes[targetCategory] || []).map(a => a.id));
+          const seen = new Set();
+          for (const answer of body.review.attributes) {
+            if (!answer || typeof answer !== 'object' || Object.keys(answer).some(k => !['attributeId', 'score'].includes(k))
+              || typeof answer.attributeId !== 'string' || !allowedAttrIds.has(answer.attributeId)
+              || seen.has(answer.attributeId) || !Number.isInteger(answer.score) || answer.score < 1 || answer.score > 5) {
+              reject('INVALID_ATTRIBUTE');
+            }
+            seen.add(answer.attributeId);
+            reviewAttributes.push({ attributeId: answer.attributeId, score: answer.score });
+          }
         }
         const pending = Boolean(body.placeProposalId), now = stamp();
         const post = { id: id('post'), authorId: actor, content: body.content || '', mediaUrls, privacy: body.visibility, customAudienceUserIds: [], taggedUserIds: [], groupId: null, pageId: null, sharedPostId: null, sharedReelId: null, pinned: false, commentCount: 0, reactionCount: 0, shareCount: 0, createdAt: now, updatedAt: now,
-          postType: body.postType, placeId: body.placeId || null, placeProposalId: body.placeProposalId || null, publishStatus: pending ? 'PENDING_PLACE' : 'PUBLISHED', authorScore: score ?? null };
+          postType: body.postType, placeId: body.placeId || null, placeProposalId: body.placeProposalId || null, publishStatus: pending ? 'PENDING_PLACE' : 'PUBLISHED', version: 1, authorScore: score ?? null, reviewAttributes };
         state.posts.unshift(post);
         const response = { postId: post.id, postType: post.postType, ...(pending ? { placeProposalId: post.placeProposalId } : { placeId: post.placeId }), visibility: post.privacy, publishStatus: post.publishStatus, editCount: 0, version: 1 };
         state.postKeys.push({ actor, key, body, response });
         entry.status = 201; reply(201, response); return;
+      }
+      const visibilityMatch = method === 'PATCH' && path.match(/^\/api\/posts\/([^/]+)\/visibility$/);
+      if (visibilityMatch) {
+        const reject = (code, status = 422, message = `Invalid visibility patch: ${code}`, details) => {
+          throw Object.assign(new Error(message), { status, code, details });
+        };
+        const key = entry.idempotencyKey;
+        valid(typeof key === 'string' && key.length > 0 && key.length <= 128, 'Idempotency-Key is required for visibility updates');
+        if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !['visibility', 'expectedVersion'].includes(k))) {
+          reject('INVALID_POST_PAYLOAD');
+        }
+        if (!['PUBLIC', 'FRIENDS'].includes(body.visibility)) reject('INVALID_VISIBILITY');
+        if (!Number.isInteger(body.expectedVersion) || body.expectedVersion < 1) reject('INVALID_POST_PAYLOAD');
+        const postId = visibilityMatch[1];
+        const previous = state.visibilityKeys.find(item => item.actor === actor && item.key === key);
+        if (previous) {
+          if (previous.postId !== postId || JSON.stringify(previous.body) !== JSON.stringify(body)) reject('IDEMPOTENCY_KEY_REUSED', 409);
+          entry.status = 200; reply(200, previous.response); return;
+        }
+        const post = state.posts.find(item => item.id === postId && item.postType);
+        if (!post) reject('RESOURCE_NOT_FOUND', 404, 'Post not found');
+        if (post.publishStatus !== 'PUBLISHED') {
+          if (post.authorId !== actor) reject('RESOURCE_NOT_FOUND', 404, 'Post not found');
+          reject('INVALID_POST_PAYLOAD', 409, 'Only published posts can change visibility');
+        }
+        if (post.authorId !== actor) reject('PERMISSION_DENIED', 403, 'Only the author can change post visibility');
+        const currentVersion = post.version || 1;
+        if (body.expectedVersion !== currentVersion) {
+          reject('CONCURRENT_MODIFICATION', 409, 'Post version has changed', { currentVersion });
+        }
+        if (post.privacy === 'PUBLIC' && body.visibility === 'FRIENDS') {
+          reject('VISIBILITY_DOWNGRADE_NOT_ALLOWED', 409, 'Cannot change visibility from PUBLIC to FRIENDS after publication');
+        }
+        if (post.privacy === 'FRIENDS' && body.visibility === 'PUBLIC') {
+          post.privacy = 'PUBLIC';
+          post.version = currentVersion + 1;
+          post.updatedAt = stamp();
+        }
+        const response = {
+          postId: post.id, postType: post.postType, author: { id: post.authorId }, visibility: post.privacy,
+          placeId: post.placeId || undefined, publishStatus: post.publishStatus, publishedAt: post.createdAt,
+          version: post.version || 1, content: post.content || undefined, mediaUrls: post.mediaUrls,
+          ...(post.postType === 'REVIEW' ? { review: { authorScore: post.authorScore, attributes: post.reviewAttributes || [] } } : {}),
+        };
+        state.visibilityKeys.push({ actor, key, postId, body, response });
+        entry.status = 200; reply(200, response); return;
       }
       if (/^\/api\/media\/[^/]+\/content\/[^/]+$/.test(path) && method === 'GET') {
         const upload = state.uploads.find(item => item.url === path); valid(upload, 'Media not found', 404);
@@ -352,7 +456,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       const data = dispatch(method, path, url.searchParams, body, actor);
       entry.status = method === 'POST' && ['/api/posts', '/api/comments', '/api/chat/conversations', '/api/moderation/reports'].includes(path) ? 201 : 200;
       if (/^\/api\/users\/[^/]+\/friend-ids$/.test(path)) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); } else reply(entry.status, data);
-    } catch (error) { if (entry) entry.status = error.status || 500; reply(error.status || 500, error.message, false, error.code); }
+    } catch (error) { if (entry) entry.status = error.status || 500; reply(error.status || 500, error.message, false, error.code, error.details); }
   });
   const ws = new WebSocketServer({ noServer: true, handleProtocols: protocols => protocols.has('v12.stomp') ? 'v12.stomp' : false });
   server.on('upgrade', (req, socket, head) => {

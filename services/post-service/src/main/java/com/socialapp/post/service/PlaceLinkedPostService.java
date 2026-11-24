@@ -147,6 +147,63 @@ public class PlaceLinkedPostService {
         return json;
     }
 
+    @Transactional
+    public JsonNode updateVisibility(String id, JsonNode body, String key) {
+        String actor = CurrentUserContext.getUserId();
+        if (actor == null || actor.isBlank()) fail(401, "UNAUTHENTICATED", "Authentication required");
+        PlaceLinkedPostPayload.visibilityPatchError(body).ifPresent(code -> fail(422, code, "Invalid visibility patch payload"));
+        if (key == null || key.isBlank() || key.length() > 128) fail(400, "BAD_REQUEST", "Idempotency-Key is required (1–128 characters)");
+        var account = accounts.get(actor);
+        if (account == null || !account.success() || account.data() == null
+                || !actor.equals(account.data().id()) || !"ACTIVE".equals(account.data().status())) {
+            fail(403, "PERMISSION_DENIED", "Account is not active");
+        }
+        String hash = hash(id + ":" + canonical(body));
+        posts.lock("patch-visibility:" + actor + ":" + key);
+        var replay = posts.replay(actor, "UPDATE_POST_VISIBILITY", key);
+        if (replay.isPresent()) {
+            if (!hash.equals(replay.get().get("request_hash"))) fail(409, "IDEMPOTENCY_KEY_REUSED", "Key already used with another payload");
+            return parse((String) replay.get().get("body"));
+        }
+        var row = posts.findForUpdate(id)
+                .orElseThrow(() -> new PostPayloadFailure(404, "RESOURCE_NOT_FOUND", "Post not found"));
+        boolean owner = actor.equals(row.get("author_id"));
+        String status = (String) row.get("publish_status");
+        if (!"PUBLISHED".equals(status)) {
+            if (!owner || "DELETED".equals(status)) fail(404, "RESOURCE_NOT_FOUND", "Post not found");
+            fail(409, "INVALID_POST_PAYLOAD", "Only published posts can change visibility");
+        }
+        if (!owner) fail(403, "PERMISSION_DENIED", "Only the author can change post visibility");
+        String placeId = (String) row.get("place_id");
+        var target = posts.place(placeId)
+                .orElseThrow(() -> new PostPayloadFailure(404, "PLACE_NOT_FOUND", "Place not found"));
+        if (!"ACTIVE".equals(target.get("record_status"))) fail(404, "PLACE_NOT_FOUND", "Place not found");
+        String businessStatus = (String) target.get("business_status");
+        if (!"ACTIVE".equals(businessStatus) && !"TEMPORARILY_CLOSED".equals(businessStatus)) {
+            throw new PostPayloadFailure(409, "PLACE_CLOSED", "Place does not allow updates to this Post", Map.of("businessStatus", businessStatus));
+        }
+        long currentVersion = ((Number) row.get("version")).longValue();
+        long expectedVersion = body.get("expectedVersion").longValue();
+        if (expectedVersion != currentVersion) {
+            throw new PostPayloadFailure(409, "CONCURRENT_MODIFICATION", "Post version has changed", Map.of("currentVersion", currentVersion));
+        }
+        String currentVisibility = (String) row.get("privacy");
+        String targetVisibility = body.get("visibility").textValue();
+        if ("PUBLIC".equals(currentVisibility) && "FRIENDS".equals(targetVisibility)) {
+            fail(409, "VISIBILITY_DOWNGRADE_NOT_ALLOWED", "Cannot change visibility from PUBLIC to FRIENDS after publication");
+        }
+        Map<String, Object> updated = row;
+        if ("FRIENDS".equals(currentVisibility) && "PUBLIC".equals(targetVisibility)) {
+            long nextVersion = posts.updateVisibility(id, "PUBLIC", clock.instant());
+            updated = new LinkedHashMap<>(row);
+            updated.put("privacy", "PUBLIC");
+            updated.put("version", nextVersion);
+        }
+        JsonNode json = fullView(updated, id, actor);
+        posts.remember(actor, "UPDATE_POST_VISIBILITY", key, hash, 200, json.toString());
+        return json;
+    }
+
     public Optional<JsonNode> read(String id, String viewer) {
         return posts.find(id).map(row -> {
             boolean owner = row.get("author_id").equals(viewer);
@@ -166,26 +223,31 @@ public class PlaceLinkedPostService {
                     }
                 }
             }
-            var result = new LinkedHashMap<String, Object>();
-            result.put("postId", id);
-            result.put("postType", row.get("post_type"));
-            result.put("visibility", row.get("privacy"));
-            result.put("placeId", row.get("place_id"));
-            result.put("publishStatus", "PUBLISHED");
-            result.put("publishedAt", ((java.sql.Timestamp) row.get("published_at")).toInstant().toString());
-            result.put("accessMode", "FULL");
-            result.put("author", Map.of("id", row.get("author_id")));
-            if (row.get("content") != null) result.put("content", row.get("content"));
-            result.put("mediaUrls", posts.mediaUrls(id));
-            boolean authenticated = viewer != null && !viewer.isBlank();
-            boolean interactive = authenticated && posts.interactive((String) row.get("place_id"));
-            result.put("permissions", Map.of("canViewAuthor", true, "canReact", interactive,
-                    "canComment", interactive, "canRate", false));
-            if ("REVIEW".equals(row.get("post_type"))) {
-                result.put("review", Map.of("authorScore", row.get("author_score"), "attributes", posts.attributes(id)));
-            }
-            return mapper.valueToTree(result);
+            return fullView(row, id, viewer);
         });
+    }
+
+    private JsonNode fullView(Map<String, Object> row, String id, String viewer) {
+        var result = new LinkedHashMap<String, Object>();
+        result.put("postId", id);
+        result.put("postType", row.get("post_type"));
+        result.put("visibility", row.get("privacy"));
+        result.put("placeId", row.get("place_id"));
+        result.put("publishStatus", "PUBLISHED");
+        result.put("publishedAt", ((java.sql.Timestamp) row.get("published_at")).toInstant().toString());
+        result.put("version", ((Number) row.get("version")).longValue());
+        result.put("accessMode", "FULL");
+        result.put("author", Map.of("id", row.get("author_id")));
+        if (row.get("content") != null) result.put("content", row.get("content"));
+        result.put("mediaUrls", posts.mediaUrls(id));
+        boolean authenticated = viewer != null && !viewer.isBlank();
+        boolean interactive = authenticated && posts.interactive((String) row.get("place_id"));
+        result.put("permissions", Map.of("canViewAuthor", true, "canReact", interactive,
+                "canComment", interactive, "canRate", false));
+        if ("REVIEW".equals(row.get("post_type"))) {
+            result.put("review", Map.of("authorScore", row.get("author_score"), "attributes", posts.attributes(id)));
+        }
+        return mapper.valueToTree(result);
     }
 
     private Map<String, Object> ownerState(Map<String, Object> row) {

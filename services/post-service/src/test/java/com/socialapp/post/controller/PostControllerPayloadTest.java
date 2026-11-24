@@ -24,6 +24,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -132,6 +133,47 @@ class PostControllerPayloadTest {
                             .content("{\"content\":\"Legacy\",\"" + field + "\":null}"))
                     .andExpect(status().isBadRequest());
         }
+        verifyNoInteractions(service);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            {"visibility":"PRIVATE","expectedVersion":1} | INVALID_VISIBILITY
+            {"visibility":"PUBLIC"} | INVALID_POST_PAYLOAD
+            {"visibility":"PUBLIC","expectedVersion":0} | INVALID_POST_PAYLOAD
+            {"visibility":"PUBLIC","expectedVersion":1.5} | INVALID_POST_PAYLOAD
+            {"visibility":"PUBLIC","expectedVersion":1,"content":"hack"} | INVALID_POST_PAYLOAD
+            {"visibility":"PUBLIC","expectedVersion":1,"authorId":"other"} | INVALID_POST_PAYLOAD
+            """)
+    void visibilityPatchRejectsInvalidPayloadBeforeCallingService(String body, String code) throws Exception {
+        mvc.perform(patch("/api/posts/post-1/visibility").header("Idempotency-Key", "vis-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value(code));
+        verifyNoInteractions(typed, service);
+    }
+
+    @Test
+    void visibilityPatchRequiresAuthenticationAndIdempotencyKey() throws Exception {
+        String valid = "{\"visibility\":\"PUBLIC\",\"expectedVersion\":1}";
+        CurrentUserContext.clearForTests();
+        mvc.perform(patch("/api/posts/post-1/visibility").header("Idempotency-Key", "vis-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(valid))
+                .andExpect(status().isUnauthorized());
+
+        CurrentUserContext.setForTests("member", java.util.List.of("USER"));
+        mvc.perform(patch("/api/posts/post-1/visibility")
+                        .contentType(MediaType.APPLICATION_JSON).content(valid))
+                .andExpect(status().isBadRequest());
+
+        when(typed.updateVisibility(eq("post-1"), any(), eq("vis-1")))
+                .thenReturn(new ObjectMapper().readTree("{\"postId\":\"post-1\",\"visibility\":\"PUBLIC\",\"version\":2}"));
+        mvc.perform(patch("/api/posts/post-1/visibility").header("Idempotency-Key", "vis-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(valid))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.visibility").value("PUBLIC"))
+                .andExpect(jsonPath("$.data.version").value(2));
+        verify(typed).updateVisibility(eq("post-1"), any(), eq("vis-1"));
         verifyNoInteractions(service);
     }
 }

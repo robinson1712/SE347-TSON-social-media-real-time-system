@@ -1,4 +1,4 @@
-import type { PlaceTarget, PostKind } from "./place-post";
+import type { PlaceTarget, PostKind, ReviewAttributeAnswer, ReviewAttributeDraft } from "./place-post";
 
 export type Person = {
   id: string;
@@ -57,10 +57,12 @@ export type Post = {
   location?: string;
   audience?: string;
   own?: boolean;
-  /** PB-16 place-linked fields; absent on legacy Posts. */
+  /** PB-16 / PB-17 place-linked fields; absent on legacy Posts. */
   postType?: "SHARE" | "REVIEW";
   placeId?: string;
   score?: number;
+  version?: number;
+  reviewAttributes?: ReviewAttributeAnswer[];
 };
 export type Preview = Attachment & { layoutId?: string };
 export type ComposerDraft = {
@@ -69,6 +71,9 @@ export type ComposerDraft = {
   target?: PlaceTarget;
   postType?: PostKind;
   score?: number;
+  scoreInput?: string;
+  attributes?: ReviewAttributeDraft[];
+  attributesOpen?: boolean;
   audience: string | null;
 };
 export type LocalReport = {

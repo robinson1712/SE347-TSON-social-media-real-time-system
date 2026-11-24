@@ -420,6 +420,128 @@ class PlaceLinkedPostPostgresTest {
         }
     }
 
+    // ---- PB-17: one-way visibility patch & seeded review attributes ----
+
+    @Test
+    void pb17Ac5VisibilitySupportsOneWayFriendsToPublicAndRejectsDowngradeAndInvalidStates() throws Exception {
+        String id = mapper.readTree(send("friends-review", body("REVIEW", false).toString())
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.visibility").value("FRIENDS"))
+                .andExpect(jsonPath("$.data.version").value(1))
+                .andReturn().getResponse().getContentAsString()).path("data").path("postId").asText();
+
+        // Stranger and guest cannot read a FRIENDS post directly; friend can.
+        when(relationships.get("actor", "stranger")).thenReturn(new PostRelationshipClient.Relationship(false, false));
+        CurrentUserContext.setForTests("stranger", List.of("USER"));
+        mvc.perform(get("/api/posts/" + id)).andExpect(status().isNotFound());
+        mvc.perform(patch("/api/posts/" + id + "/visibility").header("Idempotency-Key", "stranger-patch")
+                        .contentType("application/json").content("{\"visibility\":\"PUBLIC\",\"expectedVersion\":1}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("PERMISSION_DENIED"));
+        CurrentUserContext.clearForTests();
+        mvc.perform(get("/api/posts/" + id)).andExpect(status().isNotFound());
+
+        // Author stale expectedVersion fails with CONCURRENT_MODIFICATION without changing visibility.
+        CurrentUserContext.setForTests("actor", List.of("USER"));
+        mvc.perform(patch("/api/posts/" + id + "/visibility").header("Idempotency-Key", "stale-v")
+                        .contentType("application/json").content("{\"visibility\":\"PUBLIC\",\"expectedVersion\":2}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONCURRENT_MODIFICATION"))
+                .andExpect(jsonPath("$.details.currentVersion").value(1));
+
+        // Same-value patch is idempotent and does not increment version.
+        mvc.perform(patch("/api/posts/" + id + "/visibility").header("Idempotency-Key", "noop-friends")
+                        .contentType("application/json").content("{\"visibility\":\"FRIENDS\",\"expectedVersion\":1}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.visibility").value("FRIENDS"))
+                .andExpect(jsonPath("$.data.version").value(1));
+
+        // FRIENDS -> PUBLIC succeeds, increments version, and replays identically on the same key.
+        String upgradeBody = "{\"visibility\":\"PUBLIC\",\"expectedVersion\":1}";
+        mvc.perform(patch("/api/posts/" + id + "/visibility").header("Idempotency-Key", "upgrade-1")
+                        .contentType("application/json").content(upgradeBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.visibility").value("PUBLIC"))
+                .andExpect(jsonPath("$.data.version").value(2));
+        mvc.perform(patch("/api/posts/" + id + "/visibility").header("Idempotency-Key", "upgrade-1")
+                        .contentType("application/json").content(upgradeBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.visibility").value("PUBLIC"))
+                .andExpect(jsonPath("$.data.version").value(2));
+        mvc.perform(patch("/api/posts/" + id + "/visibility").header("Idempotency-Key", "upgrade-1")
+                        .contentType("application/json").content("{\"visibility\":\"FRIENDS\",\"expectedVersion\":2}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"));
+
+        // Stranger and guest can now read the upgraded PUBLIC post.
+        CurrentUserContext.setForTests("stranger", List.of("USER"));
+        mvc.perform(get("/api/posts/" + id)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.visibility").value("PUBLIC"))
+                .andExpect(jsonPath("$.data.version").value(2));
+        CurrentUserContext.clearForTests();
+        mvc.perform(get("/api/posts/" + id)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.visibility").value("PUBLIC"));
+
+        // PUBLIC -> FRIENDS is rejected with 409 VISIBILITY_DOWNGRADE_NOT_ALLOWED and DB stays PUBLIC v2.
+        CurrentUserContext.setForTests("actor", List.of("USER"));
+        mvc.perform(patch("/api/posts/" + id + "/visibility").header("Idempotency-Key", "downgrade-1")
+                        .contentType("application/json").content("{\"visibility\":\"FRIENDS\",\"expectedVersion\":2}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("VISIBILITY_DOWNGRADE_NOT_ALLOWED"));
+        assertThat(jdbc.queryForObject("select privacy from posts where id=?", String.class, id)).isEqualTo("PUBLIC");
+        assertThat(jdbc.queryForObject("select version from posts where id=?", Long.class, id)).isEqualTo(2L);
+
+        // Permanently closed place blocks visibility mutations.
+        String shareId = mapper.readTree(send("friends-share", body("SHARE", false).toString())
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("data").path("postId").asText();
+        jdbc.update("update places set business_status='PERMANENTLY_CLOSED' where id='place'");
+        mvc.perform(patch("/api/posts/" + shareId + "/visibility").header("Idempotency-Key", "closed-upgrade")
+                        .contentType("application/json").content("{\"visibility\":\"PUBLIC\",\"expectedVersion\":1}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PLACE_CLOSED"))
+                .andExpect(jsonPath("$.details.businessStatus").value("PERMANENTLY_CLOSED"));
+        assertThat(jdbc.queryForObject("select privacy from posts where id=?", String.class, shareId)).isEqualTo("FRIENDS");
+
+        // Unpublished pending post cannot change visibility via this endpoint.
+        String pendingId = mapper.readTree(send("pending-share", body("SHARE", true).toString())
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("data").path("postId").asText();
+        mvc.perform(patch("/api/posts/" + pendingId + "/visibility").header("Idempotency-Key", "pending-vis")
+                        .contentType("application/json").content("{\"visibility\":\"PUBLIC\",\"expectedVersion\":1}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INVALID_POST_PAYLOAD"));
+    }
+
+    @Test
+    void pb17Ac6SeededAttributesPersistOnlyAnsweredEntriesAndNeverDefaultMissingToThree() throws Exception {
+        // Partial answers on a cafe review persist only the selected attribute (never score 3 for omitted ones).
+        String partialId = mapper.readTree(send("seeded-attr-1", """
+                {"postType":"REVIEW","visibility":"PUBLIC","placeId":"place","content":"Đồ uống ngon",
+                 "review":{"authorScore":4,"attributes":[{"attributeId":"drink-quality","score":5}]}}
+                """).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("data").path("postId").asText();
+        assertThat(jdbc.queryForList("select attribute_id || ':' || score from review_attribute_answers where review_post_id=?",
+                String.class, partialId)).containsExactly("drink-quality:5");
+        mvc.perform(get("/api/posts/" + partialId)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.review.attributes.length()").value(1))
+                .andExpect(jsonPath("$.data.review.attributes[0].attributeId").value("drink-quality"))
+                .andExpect(jsonPath("$.data.review.attributes[0].score").value(5));
+
+        // Zero attributes on another cafe place leave review_attribute_answers completely empty.
+        jdbc.update("insert into places(id,name,primary_category_id) values ('place-2','Cafe 2','cafe')");
+        String zeroAttrId = mapper.readTree(send("seeded-attr-0", """
+                {"postType":"REVIEW","visibility":"PUBLIC","placeId":"place-2","content":"Không chọn thuộc tính",
+                 "review":{"authorScore":5}}
+                """).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("data").path("postId").asText();
+        assertThat(jdbc.queryForObject("select count(*) from review_attribute_answers where review_post_id=?",
+                Integer.class, zeroAttrId)).isZero();
+        mvc.perform(get("/api/posts/" + zeroAttrId)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.review.attributes.length()").value(0));
+
+        // Attribute from another category (fashion-store) is rejected for a cafe Place.
+        jdbc.update("insert into places(id,name,primary_category_id) values ('place-3','Cafe 3','cafe')");
+        send("wrong-domain-attr", """
+                {"postType":"REVIEW","visibility":"PUBLIC","placeId":"place-3","content":"Sai lĩnh vực",
+                 "review":{"authorScore":4,"attributes":[{"attributeId":"style-variety","score":4}]}}
+                """).andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("INVALID_ATTRIBUTE"));
+    }
+
     private long count(String table) { return jdbc.queryForObject("select count(*) from " + table, Long.class); }
 
     private void assertCode(org.assertj.core.api.ThrowableAssert.ThrowingCallable action, String code) {

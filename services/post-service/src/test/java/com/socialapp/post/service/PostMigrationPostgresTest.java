@@ -47,11 +47,24 @@ class PostMigrationPostgresTest {
     void cleanDatabaseRunsBothMigrationsAndEnforcesConstraints() throws Exception {
         inSchema(schema -> {
             var flyway = flyway(schema, false);
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(5);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(6);
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             var seedJdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
             assertThat(seedJdbc.queryForList("select id from " + schema + ".categories order by id", String.class))
                     .containsExactly("cafe", "fashion-store", "restaurant-food");
+            assertThat(seedJdbc.queryForObject("select count(*) from " + schema + ".attribute_definitions", Integer.class))
+                    .isEqualTo(11);
+            assertThat(seedJdbc.queryForObject("select count(*) from " + schema + ".category_attributes", Integer.class))
+                    .isEqualTo(12);
+            assertThat(seedJdbc.queryForList(
+                    "select attribute_id from " + schema + ".category_attributes where category_id='cafe' order by attribute_id",
+                    String.class)).containsExactly("drink-quality", "quiet-space", "service-quality", "study-work-friendly");
+            assertThat(seedJdbc.queryForList(
+                    "select attribute_id from " + schema + ".category_attributes where category_id='restaurant-food' order by attribute_id",
+                    String.class)).containsExactly("comfortable-space", "food-quality", "hygiene", "staff-attitude");
+            assertThat(seedJdbc.queryForList(
+                    "select attribute_id from " + schema + ".category_attributes where category_id='fashion-store' order by attribute_id",
+                    String.class)).containsExactly("fitting-room-experience", "staff-attitude", "style-variety", "value-for-money");
             try (var factory = hibernate(schema, "validate"); var session = factory.openSession()) {
                 assertThat(session.createQuery("from Post", Post.class).list()).isEmpty();
             }
@@ -107,7 +120,7 @@ class PostMigrationPostgresTest {
                 tx.commit();
             }
             assertThatThrownBy(() -> flyway(schema, false).migrate()).isInstanceOf(FlywayException.class);
-            assertThat(flyway(schema, true).migrate().migrationsExecuted).isEqualTo(4);
+            assertThat(flyway(schema, true).migrate().migrationsExecuted).isEqualTo(5);
             assertThat(flyway(schema, false).migrate().migrationsExecuted).isZero();
 
             try (var factory = hibernate(schema, "validate"); var session = factory.openSession()) {
@@ -348,12 +361,14 @@ class PostMigrationPostgresTest {
             execute(schema, "insert into place_proposals(id,proposer_id,name,primary_category_id,status,place_id) values ('p1','alice','Cafe','cafe','APPROVED','approved')");
             execute(schema, "insert into place_proposals(id,proposer_id,name,primary_category_id) values ('p2','bob','Cafe','cafe')");
             execute(schema, "insert into posts(id,author_id,privacy,post_type,place_proposal_id,publish_status,version,edit_count) values ('pending','bob','PUBLIC','SHARE','p2','PENDING_PLACE',1,0)");
-            assertThat(flyway(schema, false).migrate().migrationsExecuted).isOne();
+            assertThat(flyway(schema, false).migrate().migrationsExecuted).isEqualTo(2);
             var jdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
             assertThat(jdbc.queryForList("select id || ':' || coalesce(source_proposal_id,'-') from " + schema + ".places order by id", String.class))
                     .containsExactly("approved:p1", "manual:-");
             assertThat(jdbc.queryForObject("select publish_status from " + schema + ".posts where id='pending'", String.class))
                     .isEqualTo("PENDING_PLACE");
+            assertThat(jdbc.queryForObject("select count(*) from " + schema + ".category_attributes", Integer.class))
+                    .isEqualTo(12);
         });
     }
 
@@ -428,7 +443,7 @@ class PostMigrationPostgresTest {
                 session.persist(Post.builder().id("legacy").authorId("author").content("old post").privacy(Privacy.PUBLIC).build());
                 tx.commit();
             }
-            assertThat(flyway(schema, true).migrate().migrationsExecuted).isEqualTo(4);
+            assertThat(flyway(schema, true).migrate().migrationsExecuted).isEqualTo(5);
             var jdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
             String history = "select count(*) from " + schema + ".flyway_schema_history";
             int historyBefore = jdbc.queryForObject(history, Integer.class);
