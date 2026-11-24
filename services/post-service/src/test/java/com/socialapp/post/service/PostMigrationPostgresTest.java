@@ -47,7 +47,7 @@ class PostMigrationPostgresTest {
     void cleanDatabaseRunsBothMigrationsAndEnforcesConstraints() throws Exception {
         inSchema(schema -> {
             var flyway = flyway(schema, false);
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(5);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(6);
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             var seedJdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
             assertThat(seedJdbc.queryForList("select id from " + schema + ".categories order by id", String.class))
@@ -107,7 +107,7 @@ class PostMigrationPostgresTest {
                 tx.commit();
             }
             assertThatThrownBy(() -> flyway(schema, false).migrate()).isInstanceOf(FlywayException.class);
-            assertThat(flyway(schema, true).migrate().migrationsExecuted).isEqualTo(4);
+            assertThat(flyway(schema, true).migrate().migrationsExecuted).isEqualTo(5);
             assertThat(flyway(schema, false).migrate().migrationsExecuted).isZero();
 
             try (var factory = hibernate(schema, "validate"); var session = factory.openSession()) {
@@ -317,22 +317,26 @@ class PostMigrationPostgresTest {
     void repeatedApprovalCannotCreateSecondPlaceForOneProposal() throws Exception {
         inSchema(schema -> {
             flyway(schema, false).migrate();
-            execute(schema, "insert into place_proposals(id,proposer_id,name,primary_category_id) values ('p1','alice','Cafe','cafe'),('p2','bob','Cafe','cafe')");
+            execute(schema, "insert into place_proposals(id,proposer_id,name,primary_category_id) values ('p1','alice','Cafe','cafe'),('p2','bob','Cafe','cafe'),('p3','carol','Cafe','cafe')");
             execute(schema, "insert into places(id,name,primary_category_id,source_proposal_id) values ('place-1','Cafe','cafe','p1')");
             // A replayed approval of p1 must not produce a second Place.
             assertRejected(schema, "23505", "insert into places(id,name,primary_category_id,source_proposal_id) values ('place-2','Cafe','cafe','p1')");
             assertRejected(schema, "23503", "insert into places(id,name,primary_category_id,source_proposal_id) values ('place-3','Cafe','cafe','missing')");
             execute(schema, "update place_proposals set status='APPROVED', place_id='place-1' where id='p1'");
-            // Another proposal cannot be approved onto the same Place row.
-            assertRejected(schema, "23505", "update place_proposals set status='APPROVED', place_id='place-1' where id='p2'");
+            // PB-15 AC3: another duplicate proposal can be approved and linked onto an existing Place.
+            execute(schema, "update place_proposals set status='APPROVED', place_id='place-1' where id='p2'");
             // APPROVED always carries a Place, PENDING never does.
-            assertRejected(schema, "23514", "update place_proposals set status='APPROVED' where id='p2'");
+            assertRejected(schema, "23514", "update place_proposals set status='APPROVED' where id='p3'");
             // Branches of the same chain stay separate rows.
             execute(schema, "insert into places(id,name,primary_category_id,address) values ('branch-2','Cafe','cafe','Other street')");
+            // PB-15 V6: discard metadata is only valid on DISCARDED posts, and REVIEW_COOLDOWN requires retry_at.
+            assertRejected(schema, "23514", "insert into posts(id,author_id,privacy,post_type,place_proposal_id,publish_status,version,discard_reason) values ('bad-cd','alice','PUBLIC','REVIEW','p3','DISCARDED',1,'REVIEW_COOLDOWN')");
+            assertRejected(schema, "23514", "insert into posts(id,author_id,privacy,post_type,place_id,publish_status,published_at,version,edit_count,discard_reason) values ('bad-pub','alice','PUBLIC','SHARE','place-1','PUBLISHED',now(),1,0,'PROPOSAL_REJECTED')");
+            execute(schema, "insert into posts(id,author_id,privacy,post_type,place_proposal_id,publish_status,version,discard_reason,discard_retry_at) values ('good-cd','alice','PUBLIC','REVIEW','p3','DISCARDED',1,'REVIEW_COOLDOWN',now())");
 
             var jdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
             assertThat(jdbc.queryForList("select indexname from pg_indexes where schemaname = ?", String.class, schema))
-                    .contains("uq_places_source_proposal", "uq_place_proposals_place", "idx_places_active_name",
+                    .contains("uq_places_source_proposal", "idx_place_proposals_place", "idx_places_active_name",
                             "idx_places_active_category", "idx_place_secondary_categories_category",
                             "idx_place_proposals_pending", "idx_place_proposals_proposer", "idx_community_ratings_rater",
                             "idx_review_attribute_answers_attribute", "idx_posts_place_status", "idx_posts_proposal_status");
@@ -348,7 +352,7 @@ class PostMigrationPostgresTest {
             execute(schema, "insert into place_proposals(id,proposer_id,name,primary_category_id,status,place_id) values ('p1','alice','Cafe','cafe','APPROVED','approved')");
             execute(schema, "insert into place_proposals(id,proposer_id,name,primary_category_id) values ('p2','bob','Cafe','cafe')");
             execute(schema, "insert into posts(id,author_id,privacy,post_type,place_proposal_id,publish_status,version,edit_count) values ('pending','bob','PUBLIC','SHARE','p2','PENDING_PLACE',1,0)");
-            assertThat(flyway(schema, false).migrate().migrationsExecuted).isOne();
+            assertThat(flyway(schema, false).migrate().migrationsExecuted).isEqualTo(2);
             var jdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
             assertThat(jdbc.queryForList("select id || ':' || coalesce(source_proposal_id,'-') from " + schema + ".places order by id", String.class))
                     .containsExactly("approved:p1", "manual:-");
@@ -428,7 +432,7 @@ class PostMigrationPostgresTest {
                 session.persist(Post.builder().id("legacy").authorId("author").content("old post").privacy(Privacy.PUBLIC).build());
                 tx.commit();
             }
-            assertThat(flyway(schema, true).migrate().migrationsExecuted).isEqualTo(4);
+            assertThat(flyway(schema, true).migrate().migrationsExecuted).isEqualTo(5);
             var jdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
             String history = "select count(*) from " + schema + ".flyway_schema_history";
             int historyBefore = jdbc.queryForObject(history, Integer.class);

@@ -15,4 +15,5 @@ public final class KafkaTopics {
     public static final String CONTENT_REMOVED = "content-removed-events";
     public static final String POST_TAGGED = "post-tagged-events";
     public static final String FOLLOW = "follow-events";
+    public static final String PLACE_PROPOSAL_NOTIFICATION = "place-proposal-notification-events";
 }

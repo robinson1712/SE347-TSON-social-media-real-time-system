@@ -144,6 +144,15 @@ public class PlaceReadRepository {
         return findVisibleById(id).orElseThrow(() -> new ResourceNotFoundException("Place not found"));
     }
 
+    public PlaceResponse archive(String id) {
+        int updated = jdbc.update("update " + placesTable
+                + " set record_status = 'ARCHIVED', updated_at = current_timestamp where id = ? and record_status = 'ACTIVE'", id);
+        if (updated == 0) {
+            throw new ResourceNotFoundException("Place not found");
+        }
+        return findById(id).orElseThrow(() -> new ResourceNotFoundException("Place not found"));
+    }
+
     private static final RowMapper<PlaceResponse> PLACE_MAPPER = (rs, row) -> {
             var categories = rs.getArray("secondary_ids");
             try {
