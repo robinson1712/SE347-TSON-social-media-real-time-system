@@ -1,8 +1,10 @@
 name: Publish staging bootstrap bundle
 
 # The repository is private, so the VM cannot download startup scripts from GitHub.
-# This workflow packs the files apply-startup-fix.sh needs at one reviewed SHA and stores
-# them in the private release container, where the VM reads them with its managed identity.
+# This workflow packs the files apply-startup-fix.sh needs at one main SHA that already passed
+# the required CI/CD build and test jobs, and stores them in the private release container,
+# where the VM reads them with its managed identity. Manual dispatch only works once this file
+# is on main, so it runs after merge and before the backend publisher is enabled.
 on:
   workflow_dispatch:
     inputs:
@@ -13,6 +15,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   id-token: write
 
 concurrency:
@@ -40,6 +43,11 @@ jobs:
       - name: Confirm the checkout is exactly that SHA
         run: test "$(git rev-parse HEAD)" = "$REVISION"
 
+      - name: Require that SHA on main with successful CI/CD build and test jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 infra/azure/bootstrap_gate.py --revision "$REVISION"
+
       - name: Pack bootstrap files reproducibly
         run: |
           printf '%s\n' "$REVISION" > REVISION
@@ -65,28 +73,39 @@ jobs:
           AZURE_STORAGE_ACCOUNT: ${{ vars.AZURE_RELEASE_STORAGE_ACCOUNT }}
         run: |
           checksum=$(cat "$RUNNER_TEMP/bootstrap.sha256")
-          exists=$(az storage blob exists --account-name "$AZURE_STORAGE_ACCOUNT" --container-name releases \
-            --name "bootstrap/$REVISION.sha256" --auth-mode login --only-show-errors --query exists -o tsv)
-          if [ "${exists,,}" = "true" ]; then
-            az storage blob download --account-name "$AZURE_STORAGE_ACCOUNT" --container-name releases \
-              --name "bootstrap/$REVISION.sha256" --file "$RUNNER_TEMP/existing.sha256" \
-              --auth-mode login --only-show-errors --output none
-            if [ "$(tr -d '[:space:]' < "$RUNNER_TEMP/existing.sha256")" != "$checksum" ]; then
-              echo "A different bootstrap bundle is already published for $REVISION."
+          blob() {
+            az storage blob "$1" --account-name "$AZURE_STORAGE_ACCOUNT" --container-name releases               --auth-mode login --only-show-errors "${@:2}"
+          }
+          exists() {
+            local state
+            state=$(blob exists --name "$1" --query exists -o tsv)
+            state=${state,,}
+            [ "$state" = true ] || [ "$state" = false ] || { echo "Cannot determine whether $1 exists." >&2; return 2; }
+            [ "$state" = true ]
+          }
+          # A rerun after a partial upload must finish the missing part, never overwrite a published one.
+          # Each blob that already exists is downloaded and must match this run's reproducible bundle.
+          # The checksum is written last: the VM treats a bundle without it as not published.
+          for kind in tar.gz sha256; do
+            name="bootstrap/$REVISION.$kind"
+            if exists "$name"; then
+              blob download --name "$name" --file "$RUNNER_TEMP/existing.$kind" --output none
+              if [ "$kind" = sha256 ]; then
+                found=$(tr -d '[:space:]' < "$RUNNER_TEMP/existing.$kind")
+              else
+                found=$(sha256sum "$RUNNER_TEMP/existing.$kind" | cut -d ' ' -f 1)
+              fi
+              if [ "$found" != "$checksum" ]; then
+                echo "$name already exists with a different checksum; refusing to overwrite it."
+                exit 1
+              fi
+              echo "$name already published with the same checksum."
+            elif [ $? -eq 1 ]; then
+              blob upload --name "$name" --file "$RUNNER_TEMP/bootstrap.$kind" --overwrite false --output none
+              echo "Uploaded $name."
+            else
               exit 1
             fi
-            echo "Bootstrap bundle for $REVISION already published with the same checksum."
-          elif [ "${exists,,}" = "false" ]; then
-            az storage blob upload --account-name "$AZURE_STORAGE_ACCOUNT" --container-name releases \
-              --name "bootstrap/$REVISION.tar.gz" --file "$RUNNER_TEMP/bootstrap.tar.gz" \
-              --auth-mode login --overwrite false --only-show-errors --output none
-            # The checksum is written last: the VM treats a bundle without it as not published.
-            az storage blob upload --account-name "$AZURE_STORAGE_ACCOUNT" --container-name releases \
-              --name "bootstrap/$REVISION.sha256" --file "$RUNNER_TEMP/bootstrap.sha256" \
-              --auth-mode login --overwrite false --only-show-errors --output none
-          else
-            echo "Cannot determine whether the bootstrap bundle exists."
-            exit 1
-          fi
+          done
           echo "### Staging bootstrap bundle" >> "$GITHUB_STEP_SUMMARY"
           echo "Revision \`$REVISION\`, sha256 \`$checksum\`. Run apply-startup-fix.sh on the VM with this SHA." >> "$GITHUB_STEP_SUMMARY"
