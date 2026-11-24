@@ -12,3 +12,6 @@ export type MessageDto = { id: string; conversationId: string; senderId: string;
 export type ConversationDto = { id: string; type: string; participantIds: string[]; name?: string; lastMessagePreview?: string; lastMessageAt?: string; unreadCount?: number };
 export type NotificationDto = { id: string; recipientId: string; actorId?: string; type: string; targetId?: string; targetType?: string; message?: string; read?: boolean; createdAt: string };
 export type FriendshipDto = { id: string; requesterId: string; addresseeId: string; status: string };
+export type RelationshipState = "NONE" | "PENDING_SENT" | "PENDING_RECEIVED" | "FRIENDS";
+export type FriendshipStatusDto = { status: RelationshipState; friendshipId: string | null; blocked?: boolean };
+export type FollowStatusDto = { following: boolean; followerCount?: number; followingCount?: number };

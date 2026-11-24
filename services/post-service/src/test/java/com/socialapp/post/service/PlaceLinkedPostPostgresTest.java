@@ -188,6 +188,30 @@ class PlaceLinkedPostPostgresTest {
     }
 
     @Test
+    void pb28SharePublicAndFriendsEnforceAcceptedFriendshipAndBlockMatrix() throws Exception {
+        String shareFriendsId = service.create(body("SHARE", false), "pb28-share-friends").path("postId").asText();
+        var publicBody = (com.fasterxml.jackson.databind.node.ObjectNode) body("SHARE", false);
+        publicBody.put("visibility", "PUBLIC");
+        String sharePublicId = service.create(publicBody, "pb28-share-public").path("postId").asText();
+
+        when(relationships.get("actor", "accepted-friend")).thenReturn(new PostRelationshipClient.Relationship(false, true));
+        when(relationships.get("actor", "follower-or-pending")).thenReturn(new PostRelationshipClient.Relationship(false, false));
+        when(relationships.get("actor", "blocked")).thenReturn(new PostRelationshipClient.Relationship(true, false));
+
+        // Accepted friend reads both PUBLIC and SHARE FRIENDS.
+        assertThat(service.read(sharePublicId, "accepted-friend").orElseThrow().path("visibility").asText()).isEqualTo("PUBLIC");
+        assertThat(service.read(shareFriendsId, "accepted-friend").orElseThrow().path("visibility").asText()).isEqualTo("FRIENDS");
+
+        // Follower / pending / unfollowed non-friend reads PUBLIC, never SHARE FRIENDS.
+        assertThat(service.read(sharePublicId, "follower-or-pending").orElseThrow().path("visibility").asText()).isEqualTo("PUBLIC");
+        assertCode(() -> service.read(shareFriendsId, "follower-or-pending"), "RESOURCE_NOT_FOUND");
+
+        // Blocked viewer cannot read either PUBLIC or SHARE FRIENDS.
+        assertCode(() -> service.read(sharePublicId, "blocked"), "RESOURCE_NOT_FOUND");
+        assertCode(() -> service.read(shareFriendsId, "blocked"), "RESOURCE_NOT_FOUND");
+    }
+
+    @Test
     void cooldownSurvivesDeletionAndAllowsExactlyThirtyDays() throws Exception {
         var review = body("REVIEW", false);
         String id = service.create(review, "initial").path("postId").asText();

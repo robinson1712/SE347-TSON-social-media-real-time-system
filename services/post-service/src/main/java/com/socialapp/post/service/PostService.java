@@ -204,7 +204,7 @@ public class PostService {
     }
 
     public Page<Post> getPostsByAuthor(String authorId, Pageable pageable) {
-        return filterVisible(postRepository.findByAuthorId(authorId, pageable), CurrentUserContext.getUserId());
+        return filterVisible(postRepository.findByAuthorId(authorId, pageable), blankToNull(CurrentUserContext.getUserId()));
     }
 
     public Post pinPost(String id) {
@@ -325,15 +325,19 @@ public class PostService {
     /** Author always sees their own post regardless of privacy. */
     private boolean canView(Post post, String viewerId) {
         if (postRepository.isUnpublished(post.getId())) return false;
-        if (viewerId != null && !post.getAuthorId().equals(viewerId) && postRepository.isPlaceLinked(post.getId())) {
-            var relationship = typedRelationships.get(post.getAuthorId(), viewerId);
+        com.socialapp.post.client.PostRelationshipClient.Relationship relationship = null;
+        if (viewerId != null && !post.getAuthorId().equals(viewerId)
+                && (postRepository.isPlaceLinked(post.getId()) || typedRelationships != null)) {
+            relationship = typedRelationships.get(post.getAuthorId(), viewerId);
             if (relationship == null || relationship.blocked()) return false;
         }
         boolean privacyAllows = viewerId != null && post.getAuthorId().equals(viewerId)
                 || switch (post.getPrivacy()) {
                     case PUBLIC -> true;
                     case PRIVATE -> false;
-                    case FRIENDS -> viewerId != null && userServiceClient.getFriendIds(post.getAuthorId()).contains(viewerId);
+                    case FRIENDS -> viewerId != null && (relationship != null
+                            ? relationship.friends()
+                            : userServiceClient.getFriendIds(post.getAuthorId()).contains(viewerId));
                     case CUSTOM -> viewerId != null && post.getCustomAudienceUserIds().contains(viewerId);
                 };
         if (!privacyAllows) {

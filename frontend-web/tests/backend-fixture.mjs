@@ -26,7 +26,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
   function reset() {
     for (const socket of sockets) socket.close();
     sequence = 10; failures = [];
-    fixturePasswords = new Map([["son@example.test", "Passw0rd!test"], ["friend@example.test", "Passw0rd!test"]]);
+    fixturePasswords = new Map([["son@example.test", "Passw0rd!test"], ["friend@example.test", "Passw0rd!test"], ["invite@example.test", "Passw0rd!test"]]);
     resetRequests = new Map();
     const now = stamp();
     const profile = (uid, name) => ({ id: uid, fullName: name, avatarUrl: `${origin}/media/avatar.png`, coverUrl: `${origin}/media/cover.png`, bio: 'Hồ sơ từ backend', location: 'TP. Hồ Chí Minh', workplace: 'UIT', dob: '2000-01-01', gender: 'OTHER', readReceiptsEnabled: true, createdAt: now, updatedAt: now });
@@ -49,6 +49,22 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
   };
   const friendship = (actor, target) => state.friendships.find(f => [f.requesterId, f.addresseeId].includes(actor) && [f.requesterId, f.addresseeId].includes(target));
   const friends = actor => state.friendships.filter(f => f.status === 'ACCEPTED' && [f.requesterId, f.addresseeId].includes(actor)).map(f => f.requesterId === actor ? f.addresseeId : f.requesterId);
+  const isBlocked = (userA, userB) => state.blocks.some(b => (b.userId === userA && b.targetId === userB) || (b.userId === userB && b.targetId === userA));
+  const listed = p => !p.publishStatus || p.publishStatus === 'PUBLISHED';
+  const canReadPost = (p, viewer, { allowLegacyPrivateMetadata = false } = {}) => {
+    if (!listed(p)) return false;
+    if (viewer && p.authorId === viewer) return true;
+    if (viewer && isBlocked(p.authorId, viewer)) return false;
+    if (p.privacy === 'PUBLIC') return true;
+    if (p.privacy === 'FRIENDS') return Boolean(viewer && friends(p.authorId).includes(viewer));
+    if (p.privacy === 'PRIVATE') return Boolean(allowLegacyPrivateMetadata && !p.postType);
+    if (p.privacy === 'CUSTOM') return Boolean(viewer && p.customAudienceUserIds?.includes(viewer));
+    return false;
+  };
+  const validAccessTokens = ['access-user-1', 'access-user-2', 'access-user-3'];
+  const validRefreshTokens = ['refresh-user-1', 'refresh-user-2', 'refresh-user-3'];
+  const emailByAccount = { [own]: 'son@example.test', 'user-2': 'friend@example.test', 'user-3': 'invite@example.test' };
+  const accountByEmail = { 'son@example.test': own, 'friend@example.test': 'user-2', 'invite@example.test': 'user-3' };
   function target(type, key) {
     return find(({ POST: 'posts', COMMENT: 'comments' })[type] || '', key);
   }
@@ -59,7 +75,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
   function dispatch(method, path, query, body, actor) {
     let match;
     const pair = item => item.targetType === (body.targetType || query.get('targetType')) && item.targetId === (body.targetId || query.get('targetId')) && item.userId === actor;
-    if (path === '/api/auth/me' && method === 'GET') return { id: actor, email: actor === own ? 'son@example.test' : 'friend@example.test', roles: ['USER'], status: 'ACTIVE' };
+    if (path === '/api/auth/me' && method === 'GET') return { id: actor, email: emailByAccount[actor] || 'friend@example.test', roles: ['USER'], status: 'ACTIVE' };
     if (path === '/api/users/me' && method === 'GET') return find('profiles', actor);
     if (path === '/api/users/me' && method === 'PUT') {
       const item = find('profiles', actor);
@@ -73,12 +89,14 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
     if (path === '/api/users/me/friends' && method === 'GET') return page(state.profiles.filter(p => friends(actor).includes(p.id)), query);
     if (path === '/api/users/me/friend-requests' && method === 'GET') return page(state.friendships.filter(f => f.addresseeId === actor && f.status === 'PENDING'), query);
     if (path === '/api/users/me/blocked' && method === 'GET') return page(state.profiles.filter(p => state.blocks.some(b => b.userId === actor && b.targetId === p.id)), query);
-    if (path === '/api/users/me/suggestions' && method === 'GET') return state.profiles.filter(p => p.id !== actor && !friendship(actor, p.id) && !state.dismissed.includes(p.id)).slice(0, Number(query.get('limit') || 10)).map(profile => ({ profile, mutualFriendCount: 0 }));
+    if (path === '/api/users/me/suggestions' && method === 'GET') return state.profiles.filter(p => p.id !== actor && !friendship(actor, p.id) && !isBlocked(actor, p.id) && !state.dismissed.includes(p.id)).slice(0, Number(query.get('limit') || 10)).map(profile => ({ profile, mutualFriendCount: 0 }));
     if ((match = path.match(/^\/api\/users\/me\/suggestions\/([^/]+)$/)) && method === 'DELETE') { state.dismissed.push(match[1]); return null; }
     if ((match = path.match(/^\/api\/users\/friend-requests\/([^/]+)\/(accept|decline)$/)) && method === 'PUT') {
       const item = find('friendships', match[1]); valid([item.requesterId, item.addresseeId].includes(actor), 'Not a party', 403);
       if (match[2] === 'accept') {
-        valid(item.addresseeId === actor, 'Only addressee may accept', 403); item.status = 'ACCEPTED'; item.respondedAt = stamp();
+        valid(item.addresseeId === actor, 'Only addressee may accept', 403);
+        valid(!isBlocked(item.requesterId, item.addresseeId), 'Cannot accept friend request; a block exists between these users', 409);
+        item.status = 'ACCEPTED'; item.respondedAt = stamp();
         for (const [a, b] of [[item.requesterId, item.addresseeId], [item.addresseeId, item.requesterId]]) if (!state.follows.some(f => f.followerId === a && f.followeeId === b)) state.follows.push({ followerId: a, followeeId: b });
       } else { item.status = 'DECLINED'; item.respondedAt = stamp(); state.friendships = state.friendships.filter(f => f !== item); }
       return item;
@@ -87,20 +105,46 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
     if ((match = path.match(/^\/api\/users\/([^/]+)\/(friend-request|friendship-status|friend-ids|follow|follow-status|block)$/))) {
       const uid = match[1], action = match[2]; find('profiles', uid);
       if (action === 'friend-ids' && method === 'GET') return friends(uid);
-      if (action === 'friendship-status' && method === 'GET') { const f = friendship(actor, uid); return { status: !f ? 'NONE' : f.status === 'ACCEPTED' ? 'FRIENDS' : f.requesterId === actor ? 'PENDING_SENT' : 'PENDING_RECEIVED', friendshipId: f?.id || null }; }
-      if (action === 'friend-request' && method === 'POST') { valid(uid !== actor && !friendship(actor, uid), 'Friendship already exists', 409); const f = { id: id('friendship'), requesterId: actor, addresseeId: uid, status: 'PENDING', createdAt: stamp(), respondedAt: null }; state.friendships.push(f); return f; }
-      if (action === 'follow-status' && method === 'GET') return { following: state.follows.some(f => f.followerId === actor && f.followeeId === uid), followerCount: state.follows.filter(f => f.followeeId === uid).length, followingCount: state.follows.filter(f => f.followerId === uid).length };
-      if (action === 'follow' && ['POST', 'DELETE'].includes(method)) { state.follows = state.follows.filter(f => !(f.followerId === actor && f.followeeId === uid)); if (method === 'POST') state.follows.push({ followerId: actor, followeeId: uid }); return null; }
-      if (action === 'block' && ['POST', 'DELETE'].includes(method)) { state.blocks = state.blocks.filter(b => !(b.userId === actor && b.targetId === uid)); if (method === 'POST') state.blocks.push({ userId: actor, targetId: uid }); return null; }
+      if (action === 'friendship-status' && method === 'GET') {
+        if (isBlocked(actor, uid)) return { status: 'NONE', friendshipId: null, blocked: true };
+        const f = friendship(actor, uid);
+        return { status: !f ? 'NONE' : f.status === 'ACCEPTED' ? 'FRIENDS' : f.requesterId === actor ? 'PENDING_SENT' : 'PENDING_RECEIVED', friendshipId: f?.id || null, blocked: false };
+      }
+      if (action === 'friend-request' && method === 'POST') {
+        valid(uid !== actor && !friendship(actor, uid), 'Friendship already exists', 409);
+        valid(!isBlocked(actor, uid), 'Cannot send a friend request; a block exists between these users', 409);
+        const f = { id: id('friendship'), requesterId: actor, addresseeId: uid, status: 'PENDING', createdAt: stamp(), respondedAt: null }; state.friendships.push(f); return f;
+      }
+      if (action === 'follow-status' && method === 'GET') return { following: !isBlocked(actor, uid) && state.follows.some(f => f.followerId === actor && f.followeeId === uid), followerCount: state.follows.filter(f => f.followeeId === uid).length, followingCount: state.follows.filter(f => f.followerId === uid).length };
+      if (action === 'follow' && ['POST', 'DELETE'].includes(method)) {
+        if (method === 'POST') {
+          valid(uid !== actor, 'Cannot follow yourself', 409);
+          valid(!isBlocked(actor, uid), 'Cannot follow user; a block exists between these users', 409);
+          if (!state.follows.some(f => f.followerId === actor && f.followeeId === uid)) state.follows.push({ followerId: actor, followeeId: uid });
+          return null;
+        }
+        state.follows = state.follows.filter(f => !(f.followerId === actor && f.followeeId === uid));
+        return null;
+      }
+      if (action === 'block' && ['POST', 'DELETE'].includes(method)) {
+        if (method === 'POST') {
+          valid(uid !== actor, 'Cannot block yourself', 409);
+          if (!state.blocks.some(b => b.userId === actor && b.targetId === uid)) state.blocks.push({ userId: actor, targetId: uid });
+          state.friendships = state.friendships.filter(f => !([f.requesterId, f.addresseeId].includes(actor) && [f.requesterId, f.addresseeId].includes(uid)));
+          state.follows = state.follows.filter(f => !((f.followerId === actor && f.followeeId === uid) || (f.followerId === uid && f.followeeId === actor)));
+          return null;
+        }
+        state.blocks = state.blocks.filter(b => !(b.userId === actor && b.targetId === uid));
+        return null;
+      }
     }
     if ((match = path.match(/^\/api\/users\/([^/]+)$/)) && method === 'GET') return find('profiles', match[1]);
-    // PB-16 AC3: Posts waiting on a Proposal never reach feed, search, batch or author lists.
-    const listed = p => !p.publishStatus || p.publishStatus === 'PUBLISHED';
-    if (path === '/api/feed/me' && method === 'GET') return page(state.posts.filter(p => !p.groupId && !p.pageId && listed(p)), query).content;
+    // PB-16 AC3 + PB-28: Posts waiting on a Proposal never reach feed, search, batch or author lists; FRIENDS & Block follow the matrix.
+    if (path === '/api/feed/me' && method === 'GET') return page(state.posts.filter(p => !p.groupId && !p.pageId && canReadPost(p, actor, { allowLegacyPrivateMetadata: true })), query).content;
     if (path === '/api/feed/seen' && method === 'POST') return null;
-    if (path === '/api/posts/batch' && method === 'GET') return state.posts.filter(p => listed(p) && (query.get('ids') || '').split(',').includes(p.id));
+    if (path === '/api/posts/batch' && method === 'GET') return state.posts.filter(p => canReadPost(p, actor) && (query.get('ids') || '').split(',').includes(p.id));
     if (path === '/api/posts/search' && method === 'GET') return page(state.posts.filter(p => listed(p) && p.privacy === 'PUBLIC' && p.content.toLowerCase().includes((query.get('q') || '').toLowerCase())), query);
-    if ((match = path.match(/^\/api\/posts\/(author|page)\/([^/]+)$/)) && method === 'GET') return page(state.posts.filter(p => listed(p) && p[`${match[1]}Id`] === match[2]), query);
+    if ((match = path.match(/^\/api\/posts\/(author|page)\/([^/]+)$/)) && method === 'GET') return page(state.posts.filter(p => p[`${match[1]}Id`] === match[2] && canReadPost(p, actor)), query);
     if (path === '/api/place-proposals/mine' && method === 'GET') return state.proposals.filter(p => p.actor === actor && p.proposal.status === 'PENDING').map(p => p.proposal);
     // PB-16: unlinked legacy create/repost is rejected; place-linked create is handled with its Idempotency-Key below.
     if ((path === '/api/posts' || /^\/api\/posts\/[^/]+\/share$/.test(path)) && method === 'POST') {
@@ -109,13 +153,13 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
     if ((match = path.match(/^\/api\/posts\/([^/]+)(\/pin)?$/))) {
       const post = find('posts', match[1]);
       if (method === 'GET' && !match[2] && post.postType) {
-        // Place-linked read contract (PB-02): pending Posts are owner-only.
-        valid(post.publishStatus === 'PUBLISHED' || post.authorId === actor, 'Post not found', 404);
+        // Place-linked read contract (PB-02/PB-28): pending Posts are owner-only; FRIENDS & Block enforced.
+        valid(post.authorId === actor || (post.publishStatus === 'PUBLISHED' && canReadPost(post, actor)), 'Post not found', 404);
         return { postId: post.id, postType: post.postType, author: { id: post.authorId }, visibility: post.privacy, placeId: post.placeId || undefined,
           placeProposalId: post.placeProposalId || undefined, publishStatus: post.publishStatus, publishedAt: post.createdAt, content: post.content || undefined,
           mediaUrls: post.mediaUrls, ...(post.postType === 'REVIEW' ? { review: { authorScore: post.authorScore } } : {}) };
       }
-      if (method === 'GET' && !match[2]) return post;
+      if (method === 'GET' && !match[2]) { valid(canReadPost(post, actor), 'Post not found', 404); return post; }
       valid(post.authorId === actor, 'Only author may change post', 403);
       if (post.postType && method === 'PUT') throw Object.assign(new Error('Place-linked Posts must be updated through their typed PATCH endpoint'), { status: 409, code: 'USE_TYPED_PATCH' });
       if (match[2] && ['PUT', 'DELETE'].includes(method)) { post.pinned = method === 'PUT'; return post; }
@@ -246,8 +290,8 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       }
       if (path === '/api/auth/password/change' && method === 'POST') {
         const caller = req.headers.authorization?.replace(/^Bearer /, '');
-        valid(['access-user-1', 'access-user-2'].includes(caller), 'Missing or invalid access token', 401);
-        const accountId = caller.replace('access-', ''), email = accountId === own ? 'son@example.test' : 'friend@example.test';
+        valid(validAccessTokens.includes(caller), 'Missing or invalid access token', 401);
+        const accountId = caller.replace('access-', ''), email = emailByAccount[accountId] || 'friend@example.test';
         valid(typeof body.newPassword === 'string' && body.newPassword.length >= 8, 'Mật khẩu cần ít nhất 8 ký tự và tối đa 72 byte UTF-8');
         valid(body.currentPassword === fixturePasswords.get(email), 'Mật khẩu hiện tại không đúng');
         valid(body.newPassword !== body.currentPassword, 'Mật khẩu mới phải khác mật khẩu hiện tại');
@@ -256,9 +300,9 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       }
       if (path === '/api/auth/login' && method === 'POST') {
         valid(fixturePasswords.has(body.email) && body.password === fixturePasswords.get(body.email), 'Email hoặc mật khẩu không đúng', 401);
-        const accountId = body.email === 'son@example.test' ? own : 'user-2'; entry.status = 200; reply(200, { accountId, email: body.email, accessToken: `access-${accountId}`, refreshToken: `refresh-${accountId}` }); return;
+        const accountId = accountByEmail[body.email] || 'user-2'; entry.status = 200; reply(200, { accountId, email: body.email, accessToken: `access-${accountId}`, refreshToken: `refresh-${accountId}` }); return;
       }
-      if (path === '/api/auth/refresh' && method === 'POST') { valid(['refresh-user-1', 'refresh-user-2'].includes(body.refreshToken), 'Invalid refresh token', 401); entry.status = 200; reply(200, { accessToken: body.refreshToken.replace('refresh-', 'access-') }); return; }
+      if (path === '/api/auth/refresh' && method === 'POST') { valid(validRefreshTokens.includes(body.refreshToken), 'Invalid refresh token', 401); entry.status = 200; reply(200, { accessToken: body.refreshToken.replace('refresh-', 'access-') }); return; }
       if (path === '/api/auth/logout' && method === 'POST') { entry.status = 200; reply(200, null); return; }
       const token = req.headers.authorization?.replace(/^Bearer /, '');
       if (method === 'GET' && path === '/api/places') {
@@ -268,23 +312,28 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       }
       const publicPlace = method === 'GET' && path.match(/^\/api\/places\/([^/]+)(?:\/(posts|rating))?$/);
       if (publicPlace) {
-        valid(!token || ['access-user-1', 'access-user-2'].includes(token), 'Invalid access token', 401);
+        valid(!token || validAccessTokens.includes(token), 'Invalid access token', 401);
         valid(publicPlace[1] === 'place-test', 'Place not found', 404);
-        entry.viewer = token ? token.replace('access-', '') : 'guest';
+        const viewer = token ? token.replace('access-', '') : null;
+        entry.viewer = viewer || 'guest';
         entry.status = 200;
         const detail = { id: 'place-test', name: 'Café từ SE347', location: { address: '268 Lý Thường Kiệt' } };
         const review = { postId: 'review-test', postType: 'REVIEW', content: 'Đánh giá từ dữ liệu ứng dụng' };
         const placeRead = publicPlace[2];
+        const postTypeFilter = url.searchParams.get('postType');
+        const dynamicPosts = state.posts
+          .filter(p => p.placeId === publicPlace[1] && (!postTypeFilter || p.postType === postTypeFilter) && canReadPost(p, viewer))
+          .map(p => ({ postId: p.id, postType: p.postType, visibility: p.privacy, content: p.content, author: { id: p.authorId } }));
         const shares = Array.from({ length: 20 }, (_, i) => ({ postId: String(i), postType: 'SHARE' }));
         const reviews = [review, ...Array.from({ length: 20 }, (_, i) => ({
           postId: 'older-review-' + i, postType: 'REVIEW', content: 'Đánh giá cũ ' + (i + 1),
         }))];
-        const items = url.searchParams.get('postType') === 'REVIEW' ? reviews : [...shares, ...reviews];
+        const items = postTypeFilter === 'REVIEW' ? [...dynamicPosts, ...reviews] : [...dynamicPosts, ...shares, ...reviews];
         reply(200, placeRead === 'posts' ? page(items, url.searchParams)
           : placeRead === 'rating' ? { placeId: 'place-test', rating: 4.25, nReview: 1, summaryVersion: 1 } : detail);
         return;
       }
-      valid(['access-user-1', 'access-user-2'].includes(token), 'Missing or invalid access token', 401);
+      valid(validAccessTokens.includes(token), 'Missing or invalid access token', 401);
       const actor = token.replace('access-', '');
       if (method === 'POST' && path === '/api/place-proposals') {
         const key = entry.idempotencyKey;
@@ -358,8 +407,8 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, origin);
     const token = req.headers['sec-websocket-protocol']?.split(',').map(value => value.trim()).find(value => value.startsWith('auth.'))?.slice(5);
-    state.wsEvents.push({ event: 'upgrade', endpoint: url.pathname, tokenValid: ['access-user-1', 'access-user-2'].includes(token), at: stamp() });
-    if (url.search || !['/ws/websocket', '/ws-notifications/websocket'].includes(url.pathname) || !['access-user-1', 'access-user-2'].includes(token)) { socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n'); return; }
+    state.wsEvents.push({ event: 'upgrade', endpoint: url.pathname, tokenValid: validAccessTokens.includes(token), at: stamp() });
+    if (url.search || !['/ws/websocket', '/ws-notifications/websocket'].includes(url.pathname) || !validAccessTokens.includes(token)) { socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n'); return; }
     ws.handleUpgrade(req, socket, head, client => { client.actor = token.replace('access-', ''); client.endpoint = url.pathname; ws.emit('connection', client, req); });
   });
   function frame(socket, command, headers = {}, body = '') { socket.send(`${command}\n${Object.entries(headers).map(([k, v]) => `${k}:${v}`).join('\n')}\n\n${body}\0`); }

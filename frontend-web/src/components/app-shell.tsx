@@ -22,6 +22,7 @@ import { Composer } from "./composer";
 import { Viewers } from "./viewers";
 import { decodeRoute } from "@/lib/route";
 import { assetUrl } from "@/lib/adapters";
+import { isBlockedRelation } from "@/lib/relationships";
 function internalPath(path: string | null | undefined) {
   return path?.startsWith("/") && !path.startsWith("//") && !path.includes("\\")
     ? path
@@ -112,6 +113,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     self,
     people,
     following,
+    blocked,
+    relationships,
     toggleFollow,
     requests,
     conversations,
@@ -403,7 +406,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <section className="sidebar-section suggestions-section">
                 <h3 className="sidebar-section-title">Suggestions</h3>
                 <div className="suggestions-list">
-                  {people.filter((person) => person.id && person.id !== self.id).slice(0, 3).map((person) => (
+                  {people.filter((person) => person.id && person.id !== self.id && !isBlockedRelation(person.id, blocked, relationships)).slice(0, 3).map((person) => (
                     <div key={person.id} className="suggestion-row">
                       <Link
                         href={`/profile/${encodeURIComponent(person.id!)}`}
@@ -429,7 +432,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                         className="follow-action-btn"
                         data-user={person.id}
                         aria-pressed={following.includes(person.id!)}
-                        disabled={!!pending}
+                        disabled={!!pending || isBlockedRelation(person.id, blocked, relationships)}
                         onClick={() => void runAction(person.id!, () => toggleFollow(person.id!))}
                       >
                         {following.includes(person.id!)
