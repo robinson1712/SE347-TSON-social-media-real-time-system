@@ -12,7 +12,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 class CommentTargetAccessServiceTest {
 
-    /** Reels/Stories were removed from SE214 P0: legacy targets must read as "not found". */
+    /** Reels/Stories were removed from P0: legacy targets must read as "not found". */
     @ParameterizedTest
     @EnumSource(value = TargetType.class, names = {"REEL", "STORY"})
     void retiredTargets_areTreatedAsMissing(TargetType type) {

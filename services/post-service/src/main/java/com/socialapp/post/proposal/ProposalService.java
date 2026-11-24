@@ -165,6 +165,16 @@ public class ProposalService {
                 (rs, n) -> view(rs), size, (long)page * size));
     }
 
+    /** The caller's own PENDING proposals, newest first — the targets a SHARE/REVIEW may wait on. */
+    @Transactional(readOnly = true)
+    public List<ProposalView> minePending(int page, int size) {
+        String actor = actor();
+        if (page < 0 || size < 1 || size > 100) throw failure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Phân trang không hợp lệ");
+        return details(jdbc.query("select * from place_proposals where proposer_id=? and status='PENDING' "
+                        + "order by created_at desc,id limit ? offset ?",
+                (rs, n) -> view(rs), actor, size, (long)page * size));
+    }
+
     private ProposalView view(ResultSet rs) throws SQLException {
         String id = rs.getString("id");
         return new ProposalView(id, rs.getString("status"), rs.getString("name"), rs.getString("primary_category_id"),

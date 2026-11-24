@@ -6,6 +6,7 @@ import jakarta.validation.constraints.Past;
 import jakarta.validation.constraints.Pattern;
 
 import java.time.LocalDate;
+import java.util.Locale;
 
 public record RegisterRequest(
         @NotBlank @Email String email,
@@ -17,4 +18,10 @@ public record RegisterRequest(
         String gender,
         @Past LocalDate dob
 ) {
+    /** Bỏ khoảng trắng đầu/cuối của email/họ tên/số điện thoại và đưa email về chữ thường; mật khẩu giữ nguyên. */
+    public RegisterRequest {
+        email = email == null ? null : email.strip().toLowerCase(Locale.ROOT);
+        fullName = fullName == null ? null : fullName.strip();
+        phone = phone == null ? null : phone.strip();
+    }
 }

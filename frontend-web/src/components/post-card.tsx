@@ -311,7 +311,8 @@ export function PostCard({
             </DropdownMenuItem>
             {own && (
               <>
-                <DropdownMenuItem onSelect={() => { setEditText(post.text); setDialog("edit"); }}>Edit Post</DropdownMenuItem>
+                {/* Place-linked Posts reject legacy PUT (USE_TYPED_PATCH); their typed edit flow is a separate story. */}
+                {!post.postType && <DropdownMenuItem onSelect={() => { setEditText(post.text); setDialog("edit"); }}>Edit Post</DropdownMenuItem>}
                 <DropdownMenuItem onSelect={() => setDialog("delete")}>Delete Post</DropdownMenuItem>
               </>
             )}
@@ -365,7 +366,15 @@ export function PostCard({
             />
           ),
         )}
-      {post.location && <p className="post-location">📍 {post.location}</p>}
+      {(post.location || post.postType) && (
+        <p className="post-location" data-post-type={post.postType}>
+          {post.postType === "REVIEW" ? "Đánh giá" : post.postType === "SHARE" ? "Chia sẻ" : ""}
+          {post.postType === "REVIEW" && post.score ? ` ${"★".repeat(post.score)}${"☆".repeat(5 - post.score)}` : ""}
+          {post.location && (post.placeId
+            ? <> · 📍 <Link className="underline" href={`/places/${encodeURIComponent(post.placeId)}`}>{post.location}</Link></>
+            : <> · 📍 {post.location}</>)}
+        </p>
+      )}
       <div className="post-actions-footer">
         <div
           ref={reactionRef}

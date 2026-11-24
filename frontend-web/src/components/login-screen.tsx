@@ -12,6 +12,7 @@ import { Input } from "./ui/input";
 import { PasswordResetDialog } from "./password-reset-dialog";
 import { initialPeople } from "@/lib/data";
 import { useSocial } from "./social-provider";
+import { authErrorMessage } from "@/lib/api-client";
 
 const vibes = [
   { name: "Chill thôi", icon: Music2, message: "Cứ thong thả. Tụi mình ở đây." },
@@ -51,7 +52,7 @@ export function LoginScreen() {
       setPassword("");
       router.replace("/");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Không thể kết nối. Hãy thử lại.");
+      setError(authErrorMessage(cause));
       passwordRef.current?.focus();
     } finally { submitting.current = false; setPending(false); }
   }

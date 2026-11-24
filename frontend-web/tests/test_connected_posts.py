@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import urllib.error
 import urllib.request
 
 from test_next import BASE_URL, click, input_text, poll, escape
@@ -51,13 +52,48 @@ async def run(browser):
 
     await click(browser, "#composerToggle")
     await input_text(browser, "#shareTextInput", "Fixture post draft")
+    # PB-16 AC1: the composer refuses a Post without a Place and sends nothing.
+    await click(browser, "#sendPostBtn")
+    await poll(browser, "document.querySelector('.toast')?.textContent.includes('Chọn địa điểm')", "a Post without a Place is blocked")
+    assert not any(r["method"] == "POST" and r["path"] == "/api/posts" for r in control("/__test/state")["requests"]), "no Post request without a Place"
+    await click(browser, "#locationToolBtn")
+    await poll(browser, "document.querySelector('[data-place-id=\"place-test\"]')", "Place search lists backend Places", 10)
+    await click(browser, '[data-place-id="place-test"]')
+    await poll(browser, "document.querySelector('#composerPlace')?.textContent.includes('Café từ SE347')", "selected Place is shown in the composer")
     fail("/api/posts")
     await click(browser, "#sendPostBtn")
     await poll(browser, "document.querySelector('.toast')?.textContent.includes('Fixture: POST /api/posts failed') && !document.querySelector('#sendPostBtn').disabled", "post error is visible")
     assert await browser.evaluate("document.querySelector('#shareTextInput').value === 'Fixture post draft'")
     await click(browser, "#sendPostBtn")
     await poll(browser, "document.querySelector('#shareTextInput').value === '' && [...document.querySelectorAll('[data-post-text]')].some(el => el.textContent.trim() === 'Fixture post draft')", "retry publishes draft")
-    print("PASS create-post HTTP failure preserves draft, successful retry clears it", flush=True)
+    await poll(browser, "[...document.querySelectorAll('.post-location')].some(el => el.textContent.includes('Chia sẻ') && el.textContent.includes('Café từ SE347'))", "published SHARE shows its Place")
+    attempts = [r for r in control("/__test/state")["requests"] if r["method"] == "POST" and r["path"] == "/api/posts"]
+    assert len(attempts) == 2 and attempts[0]["idempotencyKey"] and attempts[0]["idempotencyKey"] == attempts[1]["idempotencyKey"], "a retry reuses the same Idempotency-Key"
+    assert attempts[1]["body"] == {"postType": "SHARE", "placeId": "place-test", "visibility": "PUBLIC", "content": "Fixture post draft"}, attempts[1]["body"]
+    print("PASS PB-16 SHARE requires a Place; HTTP failure preserves draft, retry reuses its key and publishes", flush=True)
+
+    # PB-16 AC2/AC3: a REVIEW needs a 1-5 score; on a pending Proposal it is saved but stays out of the feed.
+    seeded = control("/__test/seed-proposal", {"name": "Quán chờ duyệt"})["data"]
+    await input_text(browser, "#shareTextInput", "Review chờ duyệt")
+    await click(browser, "#postTypeREVIEW")
+    await click(browser, "#locationToolBtn")
+    await poll(browser, f"document.querySelector('[data-proposal-id=\"{seeded['id']}\"]')", "own pending Proposal is offered", 10)
+    await click(browser, f'[data-proposal-id="{seeded["id"]}"]')
+    await poll(browser, "document.querySelector('#composerPlace')?.textContent.includes('(chờ duyệt)')", "pending Proposal is marked in the composer")
+    await click(browser, "#sendPostBtn")
+    await poll(browser, "document.querySelector('.toast')?.textContent.includes('Chọn điểm đánh giá')", "a REVIEW without a score is blocked")
+    await click(browser, '#reviewScore [data-score="4"]')
+    await click(browser, "#sendPostBtn")
+    await poll(browser, "document.querySelector('.toast')?.textContent.includes('được duyệt') && document.querySelector('#shareTextInput').value === ''", "pending REVIEW is saved and the draft is cleared")
+    assert not await browser.evaluate("[...document.querySelectorAll('[data-post-text]')].some(el => el.textContent.trim() === 'Review chờ duyệt')"), "a pending REVIEW must not enter the feed"
+    pending = next(p for p in control("/__test/state")["posts"] if p["content"] == "Review chờ duyệt")
+    assert pending["publishStatus"] == "PENDING_PLACE" and pending["postType"] == "REVIEW" and pending["authorScore"] == 4 and pending["placeProposalId"] == seeded["id"] and pending["placeId"] is None, pending
+    try:
+        control(f"/api/posts/{pending['id']}", token=other_session["accessToken"])
+        raise AssertionError("another account must not read a pending REVIEW")
+    except urllib.error.HTTPError as error:
+        assert error.code == 404, error.code
+    print("PASS PB-16 REVIEW score required; REVIEW on a pending Proposal is owner-only and hidden from the feed", flush=True)
 
     control("/__test/fail-next", {"path": "/api/feed/me", "method": "GET", "status": 401, "message": "expired access token"})
     control("/__test/fail-next", {"path": "/api/auth/refresh", "method": "POST", "status": 503, "message": "temporary auth outage"})

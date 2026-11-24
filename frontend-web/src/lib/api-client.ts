@@ -12,7 +12,28 @@ const signOutKey = (accountId: string) => SIGN_OUT_PREFIX + accountId;
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) { super(message); this.status = status; this.name = "ApiError"; }
+  /** Mã lỗi ổn định từ backend (ví dụ PHONE_ALREADY_IN_USE); không có khi backend không gửi. */
+  code?: string;
+  /** Lỗi theo trường từ backend: tên trường → lý do. */
+  fieldErrors?: Record<string, string>;
+  constructor(message: string, status: number, code?: string, fieldErrors?: Record<string, string>) {
+    super(message); this.status = status; this.name = "ApiError"; this.code = code; this.fieldErrors = fieldErrors;
+  }
+}
+
+/** Thông báo tiếng Việt cho lỗi đăng ký/đăng nhập theo mã lỗi của backend. */
+export function authErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) return error instanceof Error ? error.message : "Không thể kết nối. Hãy thử lại.";
+  if (error.code === "PHONE_ALREADY_IN_USE") return "Số điện thoại này đã gắn với một tài khoản đang hoạt động.";
+  if (error.code === "EMAIL_ALREADY_IN_USE") return "Email này đã được dùng cho một tài khoản khác.";
+  if (error.code === "VALIDATION_ERROR") {
+    const fields = Object.keys(error.fieldErrors ?? {});
+    const labels: Record<string, string> = { email: "email", phone: "số điện thoại", password: "mật khẩu", fullName: "họ và tên" };
+    const named = fields.map(field => labels[field]).filter(Boolean);
+    return named.length ? `Vui lòng kiểm tra lại ${named.join(", ")}.` : "Thông tin chưa hợp lệ. Vui lòng kiểm tra lại.";
+  }
+  if (error.code === "UNAUTHORIZED" && error.status === 401) return "Email hoặc mật khẩu không đúng, hoặc tài khoản đang bị hạn chế.";
+  return error.message;
 }
 export class SessionChangedError extends Error {
   constructor() { super("Phiên đăng nhập đã thay đổi. Vui lòng thử lại."); this.name = "SessionChangedError"; }
@@ -191,13 +212,17 @@ export class ApiClient {
       }
     }
     if (response.status === 204) return undefined as T;
-    let envelope: { success?: boolean; message?: string; data?: T };
+    let envelope: { success?: boolean; message?: string; data?: T; code?: unknown; errors?: unknown };
     try { envelope = await response.json(); }
     catch { throw new ApiError(`API không trả JSON (HTTP ${response.status}). Kiểm tra gateway/proxy.`, response.status); }
     if (epoch !== this.epoch) throw new SessionChangedError();
     if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) throw new ApiError("API trả JSON không đúng định dạng.", response.status);
     if (!response.ok || envelope.success !== true) {
-      throw new ApiError(envelope.message || `Yêu cầu thất bại (HTTP ${response.status}).`, response.status);
+      const code = typeof envelope.code === "string" ? envelope.code : undefined;
+      const errors = envelope.errors && typeof envelope.errors === "object" && !Array.isArray(envelope.errors)
+        ? Object.fromEntries(Object.entries(envelope.errors).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+        : undefined;
+      throw new ApiError(envelope.message || `Yêu cầu thất bại (HTTP ${response.status}).`, response.status, code, errors);
     }
     return envelope.data as T;
   }
@@ -205,24 +230,32 @@ export class ApiClient {
     if (!this.refreshPromise) {
       const epoch = this.epoch;
       const refreshToken = this.session?.refreshToken;
-      this.refreshPromise = (async () => {
+      // changePassword() rotates tokens without a new epoch. A refresh sent with the replaced
+      // token is stale: its result (even a 401 from revocation) must not touch the new session;
+      // the caller simply retries with the current tokens.
+      const superseded = () => epoch === this.epoch && !!this.session && this.session.refreshToken !== refreshToken;
+      let promise: Promise<void> | null = null;
+      promise = (async () => {
         try {
           if (!refreshToken) throw new ApiError("Vui lòng đăng nhập lại.", 401);
           const tokens = await this.request<{ accessToken: string; refreshToken?: string }>("/api/auth/refresh", {
             method: "POST", body: { refreshToken }, anonymous: true,
           });
           if (epoch !== this.epoch || !this.session) throw new SessionChangedError();
+          if (superseded()) return;
           this.session = { ...this.session, ...tokens };
           this.persist();
         } catch (error) {
+          if (superseded()) return;
           if (epoch === this.epoch && error instanceof ApiError && (error.status === 401 || error.status === 403)) {
             this.setSession(null);
           }
           throw error;
         } finally {
-          if (epoch === this.epoch) this.refreshPromise = null;
+          if (this.refreshPromise === promise) this.refreshPromise = null;
         }
       })();
+      this.refreshPromise = promise;
     }
     return this.refreshPromise;
   }
@@ -231,6 +264,17 @@ export class ApiClient {
   }
   async confirmPasswordReset(email: string, otp: string, newPassword: string) {
     return this.request<void>("/api/auth/password-reset/confirm", { method: "POST", anonymous: true, body: { email, otp, newPassword } });
+  }
+  /** Backend revokes every earlier refresh token; this tab continues on the tokens it returns. */
+  async changePassword(currentPassword: string, newPassword: string) {
+    const epoch = this.epoch;
+    const tokens = await this.request<Session>("/api/auth/password/change", { method: "POST", body: { currentPassword, newPassword } });
+    if (epoch !== this.epoch || !this.session || this.session.accountId !== tokens.accountId) throw new SessionChangedError();
+    // Same account with rotated credentials: like refresh(), keep the epoch so the signed-in UI is not remounted.
+    this.session = { ...this.session, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
+    this.refreshPromise = null;
+    this.persist();
+    return this.session;
   }
   async login(email: string, password: string) {
     const session = await this.request<Session>("/api/auth/login", { method: "POST", body: { email, password }, anonymous: true });

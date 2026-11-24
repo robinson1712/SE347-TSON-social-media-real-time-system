@@ -60,7 +60,7 @@ $CloudEnvironment = @{
     # 32 random bytes and remove the value after bootstrapping over SSH/loopback.
     ADMIN_BOOTSTRAP_TOKEN = ""
 
-    # SE214-20: baseline OTP confirmed by PM; credentials stay outside Git.
+    # Password reset OTP: approved policy is 10 minutes and 5 wrong attempts; credentials stay outside Git.
     PASSWORD_RESET_OTP_TTL = "10m"
     PASSWORD_RESET_MAX_ATTEMPTS = "5"
     PASSWORD_RESET_FROM = ""

@@ -25,7 +25,7 @@ Runner reset fixture và mở Chrome profile mới cho từng module. Mỗi modu
 
 Chrome có tối đa 45 giây để ghi `DevToolsActivePort` và cung cấp page có WebSocket qua endpoint DevTools. Runner thăm dò tín hiệu sẵn sàng, không khởi động lại browser hoặc chạy lại tour để che lỗi. Profile mới bỏ qua first-run/default-browser prompts; Chrome thoát sớm sẽ fail ngay kèm exit code. Khi thất bại, stderr (tối đa 8000 byte cuối) được in vào log CI trước khi dọn process/profile.
 
-Regression khởi động browser (SE214-78, GitHub #24):
+Regression khởi động browser:
 
 ```sh
 python -m unittest discover -s tests -p 'test_chrome_startup.py' -v

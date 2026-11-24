@@ -48,7 +48,7 @@ public class PostService {
         if (authorId == null || authorId.isBlank()) {
             throw new UnauthorizedException("Authentication required");
         }
-        // Groups are outside the SE214 P0 scope (group-service was removed);
+        // Groups are outside the P0 scope (group-service was removed);
         // new group-targeted posts are rejected instead of silently going public.
         if (request.groupId() != null) {
             throw new BadRequestException("Group posts are no longer supported");
@@ -340,7 +340,7 @@ public class PostService {
             return false;
         }
         // Legacy group posts: group-service (and with it group membership/visibility)
-        // was removed from SE214 P0, so membership can no longer be verified.
+        // was removed from P0, so membership can no longer be verified.
         // Fail closed — only the author keeps read access; the row is preserved.
         return post.getGroupId() == null || post.getGroupId().isBlank()
                 || viewerId != null && post.getAuthorId().equals(viewerId);

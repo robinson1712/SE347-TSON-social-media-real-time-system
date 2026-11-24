@@ -100,7 +100,7 @@ class MediaServiceTest {
 
     @Test
     void upload_purposeIsCaseInsensitiveAndTrimmed() throws Exception {
-        MultipartFile file = new MockMultipartFile("file", "pic.jpg", "image/jpeg", "data".getBytes());
+        MultipartFile file = new MockMultipartFile("file", "clip.mp4", "video/mp4", "data".getBytes());
         when(mediaFileRepository.save(any(MediaFile.class))).thenAnswer(inv -> inv.getArgument(0));
 
         mediaService.upload("user-1", file, "  post ");
@@ -115,10 +115,10 @@ class MediaServiceTest {
         MultipartFile file = new MockMultipartFile("file", "my photo!@#.png", "image/png", "hello".getBytes());
         when(mediaFileRepository.save(any(MediaFile.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        mediaService.upload("user-1", file, "post");
+        mediaService.upload("user-1", file, "avatar");
 
         ArgumentCaptor<String> objectKeyCaptor = ArgumentCaptor.forClass(String.class);
-        verify(objectStorageClient).putObject(eq("post-private"), objectKeyCaptor.capture(), any(InputStream.class),
+        verify(objectStorageClient).putObject(eq(BUCKET), objectKeyCaptor.capture(), any(InputStream.class),
                 eq(file.getSize()), eq(file.getContentType()));
         assertThat(objectKeyCaptor.getValue()).doesNotContain(" ", "!", "@", "#");
         assertThat(objectKeyCaptor.getValue()).endsWith("-my_photo___.png");

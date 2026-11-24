@@ -80,6 +80,31 @@ class PasswordResetApiTest {
     }
     String code() { awaitRequests(); var m=java.util.regex.Pattern.compile("[0-9]{6}").matcher(messages.get(messages.size()-1).getText()); assertThat(m.find()).isTrue(); return m.group(); }
     String wrong(String code) { return code.equals("000000")?"111111":"000000"; }
+    String lastRecipient() { awaitRequests(); return messages.get(messages.size()-1).getTo()[0]; }
+    @Test void otpLookupIgnoresCaseAndSurroundingSpacesLikeLogin() {
+        reset.request("  ALICE@Example.TEST "); String otp=code();
+        assertThat(lastRecipient()).isEqualTo("alice@example.test");
+        reset.reset(" Alice@EXAMPLE.test ",otp,"new-password");
+        assertThat(auth.login(new LoginRequest("ALICE@example.test","new-password")).accountId()).isEqualTo(id);
+    }
+    @Test void legacyAccountStoredWithUppercaseStillReceivesAndConfirmsOtp() {
+        String legacy=accounts.saveAndFlush(Account.builder().email("Bob.Legacy@Example.test")
+            .passwordHash(encoder.encode("old-password")).fullName("Bob").build()).getId();
+        reset.request("bob.legacy@example.test"); String otp=code();
+        assertThat(lastRecipient()).isEqualTo("Bob.Legacy@Example.test");
+        reset.reset("BOB.LEGACY@EXAMPLE.TEST",otp,"new-password");
+        assertThat(auth.login(new LoginRequest("bob.legacy@example.test","new-password")).accountId()).isEqualTo(legacy);
+        assertThat(auth.login(new LoginRequest("Bob.Legacy@Example.test","new-password")).accountId()).isEqualTo(legacy);
+    }
+    @Test void legacyEmailsDifferingOnlyByCaseAreMatchedExactlyNeverGuessed() {
+        accounts.saveAndFlush(Account.builder().email("Carol@example.test").passwordHash(encoder.encode("old-password")).fullName("C1").build());
+        accounts.saveAndFlush(Account.builder().email("carol@EXAMPLE.test").passwordHash(encoder.encode("old-password")).fullName("C2").build());
+        reset.request("CAROL@example.test"); awaitRequests();
+        assertThat(messages).isEmpty();
+        reset.request("carol@EXAMPLE.test");
+        assertThat(lastRecipient()).isEqualTo("carol@EXAMPLE.test");
+        assertThat(messages).hasSize(1);
+    }
     @Test void emailOtpChangesPasswordAndRevokesOldRefreshTokens() {
         var oldSession=auth.login(new LoginRequest("alice@example.test","old-password"));
         reset.request("alice@example.test"); String otp=code();
@@ -95,11 +120,14 @@ class PasswordResetApiTest {
     @Test void wrongOtpCommitsFailureBudgetAndNeverChangesPassword() {
         reset.request("alice@example.test"); String otp=code();
         for(int i=1;i<=5;i++) {
-            int status=i==5?429:400;
             assertThatThrownBy(()->reset.reset("alice@example.test",wrong(otp),"new-password"))
-                .isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getStatus().value()).isEqualTo(status));
+                .isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getStatus().value()).isEqualTo(400));
             assertThat(otps.findById(id).orElseThrow().getFailedAttempts()).isEqualTo(i);
         }
+        // The 6th wrong attempt exceeds the approved budget of 5 and is throttled without counting further.
+        assertThatThrownBy(()->reset.reset("alice@example.test",wrong(otp),"new-password"))
+            .isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getStatus().value()).isEqualTo(429));
+        assertThat(otps.findById(id).orElseThrow().getFailedAttempts()).isEqualTo(5);
         reset.request("alice@example.test"); awaitRequests(); assertThat(messages).hasSize(1);
         assertThatThrownBy(()->reset.reset("alice@example.test",otp,"new-password"))
             .isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getStatus().value()).isEqualTo(429));
@@ -222,10 +250,53 @@ class PasswordResetApiTest {
             policy.setMaxAttempts(2);policy.setOtpTtl(Duration.ofSeconds(60));
             reset.request("alice@example.test");String otp=code();
             assertThat(otps.findById(id).orElseThrow().getExpiresAt()).isEqualTo(now.get().plusSeconds(60));
-            assertThatThrownBy(()->reset.reset("alice@example.test",wrong(otp),"new-password")).isInstanceOf(ApiException.class);
-            assertThatThrownBy(()->reset.reset("alice@example.test",wrong(otp),"new-password"))
+            for(int i=0;i<2;i++) assertThatThrownBy(()->reset.reset("alice@example.test",wrong(otp),"new-password"))
+                .isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getStatus().value()).isEqualTo(400));
+            assertThatThrownBy(()->reset.reset("alice@example.test",otp,"new-password"))
                 .isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getStatus().value()).isEqualTo(429));
         } finally {policy.setOtpTtl(ttl);policy.setMaxAttempts(max);}
+    }
+
+    @Test void otpWorksJustBeforeTenMinutesButNotAtTheMark() {
+        assertThat(policy.getOtpTtl()).isEqualTo(Duration.ofMinutes(10));
+        assertThat(policy.getMaxAttempts()).isEqualTo(5);
+        reset.request("alice@example.test"); String atMark=code(); Instant issued=now.get();
+        now.set(issued.plus(Duration.ofMinutes(10)));
+        assertThatThrownBy(()->reset.reset("alice@example.test",atMark,"new-password"))
+            .isInstanceOfSatisfying(ApiException.class,e->assertThat(e.getStatus().value()).isEqualTo(400));
+        assertThat(auth.login(new LoginRequest("alice@example.test","old-password")).accountId()).isEqualTo(id);
+        reset.request("alice@example.test"); String beforeMark=code(); issued=now.get();
+        now.set(issued.plus(Duration.ofMinutes(10)).minusMillis(1));
+        reset.reset("alice@example.test",beforeMark,"new-password");
+        assertThat(auth.login(new LoginRequest("alice@example.test","new-password")).accountId()).isEqualTo(id);
+    }
+    @Test void sixthWrongAttemptReturnsRateLimitedCodeAndThenUsedCodeStaysRejected() throws Exception {
+        reset.request("alice@example.test"); String otp=code();
+        String body="{\"email\":\"alice@example.test\",\"otp\":\""+wrong(otp)+"\",\"newPassword\":\"new-password\"}";
+        for(int i=0;i<5;i++) mvc.perform(post("/api/auth/password-reset/confirm").contentType("application/json").content(body))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").doesNotExist());
+        String limited=mvc.perform(post("/api/auth/password-reset/confirm").contentType("application/json").content(body))
+            .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.success").value(false))
+            .andExpect(jsonPath("$.code").value("RATE_LIMITED")).andReturn().getResponse().getContentAsString();
+        assertThat(limited).doesNotContain(otp,wrong(otp),"new-password","alice",id);
+        // A fresh OTP after expiry works exactly once; replaying the consumed code is rejected and issues no session.
+        now.set(now.get().plus(Duration.ofMinutes(10)));
+        reset.request("alice@example.test"); String fresh=code();
+        String ok="{\"email\":\"alice@example.test\",\"otp\":\""+fresh+"\",\"newPassword\":\"new-password\"}";
+        mvc.perform(post("/api/auth/password-reset/confirm").contentType("application/json").content(ok))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data").doesNotExist());
+        String again="{\"email\":\"alice@example.test\",\"otp\":\""+fresh+"\",\"newPassword\":\"other-password\"}";
+        mvc.perform(post("/api/auth/password-reset/confirm").contentType("application/json").content(again))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.data").doesNotExist());
+        assertThat(auth.login(new LoginRequest("alice@example.test","new-password")).accountId()).isEqualTo(id);
+    }
+    @Test void resetRevokesEveryOldSessionSoItCannotRefresh() {
+        var first=auth.login(new LoginRequest("alice@example.test","old-password"));
+        var second=auth.login(new LoginRequest("alice@example.test","old-password"));
+        reset.request("alice@example.test"); reset.reset("alice@example.test",code(),"new-password");
+        for(var session:List.of(first,second))
+            assertThatThrownBy(()->auth.refresh(new com.socialapp.auth.dto.RefreshRequest(session.refreshToken())))
+                .isInstanceOf(com.socialapp.common.exception.UnauthorizedException.class);
     }
 
 }
