@@ -1,4 +1,4 @@
-"""PB-13 browser tests with a deterministic Maps SDK and application HTTP fixture."""
+"""PB-13 & PB-14 browser tests with a deterministic Maps SDK and application HTTP fixture."""
 import base64
 import json
 from pathlib import Path
@@ -12,6 +12,9 @@ MAPS_DOUBLE = r"""
 (() => {
   window.pb13MapsLoads = 0;
   window.pb13GpsReads = 0;
+  window.pb14MapsScripts = [];
+  window.pb14Map = null;
+  window.pb14MapOptions = null;
   Object.defineProperty(navigator, 'geolocation', {
     configurable: true,
     get() { window.pb13GpsReads++; throw new Error('Place did not need GPS'); },
@@ -27,6 +30,7 @@ MAPS_DOUBLE = r"""
       return append.call(this, node);
     }
     window.pb13MapsLoads++;
+    window.pb14MapsScripts.push(node.src);
     const callback = new URL(node.src).searchParams.get('callback');
     const finish = () => {
       if (sessionStorage.getItem('pb13-maps-mode') === 'invalid') {
@@ -34,8 +38,11 @@ MAPS_DOUBLE = r"""
         return;
       }
       class MapDouble {
-        constructor(element) {
+        constructor(element, options) {
           this.listeners = {};
+          this.options = options;
+          window.pb14Map = this;
+          window.pb14MapOptions = options;
           for (const [id, text, action] of [
             ['pb13-test-map', 'Chọn vị trí thử', () => this.listeners.click?.({latLng: point(10.71, 106.61)})],
             ['pb13-test-drag', 'Kéo ghim thử', () => {
@@ -78,6 +85,7 @@ MAPS_DOUBLE = r"""
 """
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aNioAAAAASUVORK5CYII="
+EXPECTED_DIRECTIONS = "https://www.google.com/maps/dir/?api=1&destination=10.7735%2C106.6590"
 
 
 async def navigate(browser, route, selector):
@@ -105,26 +113,80 @@ async def fill(browser, name, image, address="", category="cafe"):
     await poll(browser, "document.querySelector('#proposal-images').files.length === 1", "one actual upload file is selected")
 
 
-async def check_place(browser):
+async def check_place_content(browser):
     await poll(browser,
                "document.querySelector('#place-name')?.textContent === 'Café từ SE347'"
                " && document.querySelector('#place-address')?.textContent.includes('268 Lý Thường Kiệt')"
                " && document.querySelector('#place-rating')?.textContent.includes('4,25/5')"
-               " && document.querySelector('#place-reviews')?.textContent.includes('Đánh giá từ dữ liệu ứng dụng')",
-               "Place shows application name, address, R and Review", 20)
-    assert await browser.evaluate("window.pb13MapsLoads === 0 && window.pb13GpsReads === 0")
+               " && document.querySelector('#place-reviews')?.textContent.includes('Đánh giá từ dữ liệu ứng dụng')"
+               f" && document.querySelector('#place-directions')?.getAttribute('href') === {json.dumps(EXPECTED_DIRECTIONS)}",
+               "Place shows application name, address, R, Review and Directions URL", 20)
+    assert await browser.evaluate(
+        "window.pb13GpsReads === 0"
+        " && document.querySelector('#place-directions')?.textContent.includes('Chỉ đường')"
+        " && document.querySelector('#place-directions')?.getAttribute('target') === '_blank'"
+        " && (document.querySelector('#place-directions')?.getAttribute('rel') || '').includes('noopener')"
+        " && (document.querySelector('#place-directions')?.getAttribute('rel') || '').includes('noreferrer')"
+        " && window.pb14MapsScripts.every(src => new URL(src).searchParams.get('libraries') === 'marker')"
+    ), "Place detail must never request GPS or Google Places and must expose a safe Directions link"
+
+
+async def check_place_ready_pin(browser, expected_loads=1):
+    await check_place_content(browser)
+    await poll(browser,
+               "document.querySelector('#place-map-canvas')?.getAttribute('aria-busy') === 'false'"
+               " && !document.querySelector('#place-map-canvas')?.hidden"
+               " && window.pb13Marker?.map === window.pb14Map",
+               "Place detail renders the read-only pin on Google Maps", 20)
+    assert await browser.evaluate(
+        f"window.pb13MapsLoads === {expected_loads}"
+        " && window.pb14MapOptions?.center?.lat === 10.7735"
+        " && window.pb14MapOptions?.center?.lng === 106.659"
+        " && window.pb14MapOptions?.clickableIcons === false"
+        " && window.pb13Marker?.gmpDraggable === false"
+        " && window.pb13Marker?.position?.lat === 10.7735"
+        " && window.pb13Marker?.position?.lng === 106.659"
+        " && window.pb13Marker?.title === 'Café từ SE347'"
+        " && !window.pb14Map?.listeners?.click"
+        " && document.querySelector('#place-coordinates')?.textContent.includes('10.7735, 106.6590')"
+    ), "Read-only pin must stay fixed at the confirmed Place coordinates"
+    await click(browser, "#pb13-test-map")
+    assert await browser.evaluate(
+        "window.pb13Marker?.position?.lat === 10.7735 && window.pb13Marker?.position?.lng === 106.659"
+    ), "Clicking the read-only Place map must not move the confirmed pin"
+
+
+async def check_place_fallback(browser, *, retryable):
+    await check_place_content(browser)
+    await poll(browser,
+               "document.querySelector('#place-map-fallback')?.textContent.includes('Không tải được Google Maps')"
+               " && document.querySelector('#place-map-fallback-address')?.textContent.includes('268 Lý Thường Kiệt')"
+               " && document.querySelector('#place-map-canvas')?.hidden === true",
+               "Place detail shows map error fallback and text address without losing Place data", 20)
+    has_retry = await browser.evaluate("Boolean(document.querySelector('#place-map-retry'))")
+    assert has_retry is retryable, f"Expected retry button={retryable}, got {has_retry}"
 
 
 async def run(browser):
     await browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": MAPS_DOUBLE})
     await navigate(browser, "/places/place-test", "#place-name")
-    await check_place(browser)
+    await check_place_ready_pin(browser, expected_loads=1)
     reads = [r for r in control("/__test/state")["requests"] if r["path"].startswith("/api/places/")]
     assert len(reads) == 3 and all(r["viewer"] == "guest" for r in reads)
     await click(browser, "#place-load-more-reviews")
     await poll(browser, "document.querySelector('#place-reviews')?.textContent.includes('Đánh giá cũ 20')",
                "load the next page of reviews")
-    print("PASS guest reads Place and paginates app reviews without loading Maps or requesting GPS", flush=True)
+    assert await browser.evaluate("window.pb13MapsLoads === 1 && window.pb13Marker?.map === window.pb14Map && window.pb13GpsReads === 0"), \
+        "Paginating reviews must not reload Maps or trigger geolocation"
+    print("PASS PB-14 AC1/AC2/AC4 guest sees read-only Place pin, exact Directions URL and app reviews without GPS", flush=True)
+
+    await browser.evaluate("sessionStorage.setItem('pb13-maps-mode', 'network-error')")
+    await navigate(browser, "/places/place-test", "#place-map-fallback")
+    await check_place_fallback(browser, retryable=True)
+    await click(browser, "#place-map-retry")
+    await check_place_ready_pin(browser, expected_loads=2)
+    await browser.evaluate("sessionStorage.removeItem('pb13-maps-mode')")
+    print("PASS PB-14 AC3 transient Maps error preserves Place content/address and recovers on retry", flush=True)
 
     await navigate(browser, "/login", "#login-email")
     await click(browser, '[aria-label="Hiện mật khẩu"]')
@@ -187,7 +249,8 @@ async def run(browser):
 
         await browser.evaluate("sessionStorage.setItem('pb13-maps-mode', 'invalid')")
         await navigate(browser, "/places/place-test", "#place-name")
-        await check_place(browser)
+        await check_place_fallback(browser, retryable=False)
+        assert await browser.evaluate("window.pb13MapsLoads === 1 && window.pb13GpsReads === 0")
         await navigate(browser, "/place-proposals/new", "#proposal-map-fallback")
         await poll(browser, "document.querySelector('#proposal-map-fallback') && window.pb13MapsLoads === 1", "an invalid Maps key shows the address fallback", 20)
         assert await browser.evaluate(
@@ -199,7 +262,7 @@ async def run(browser):
         body = control("/__test/state")["proposals"][-1]["body"]
         assert body["address"] == "123 Nguyễn Huệ" and body["primaryCategoryId"] == "restaurant-food"
         assert "latitude" not in body and "longitude" not in body
-        print("PASS Maps authentication failure preserves Place content and address-only submission", flush=True)
+        print("PASS PB-14 AC3 & PB-13 Maps authentication failure preserves Place content and address-only submission", flush=True)
 
         await navigate(browser, "/place-proposals/new", "#proposal-name")
         await fill(browser, "Đề xuất khi đổi phiên", image, address="123 Nguyễn Huệ")
