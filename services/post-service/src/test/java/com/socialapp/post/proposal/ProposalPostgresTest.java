@@ -238,7 +238,8 @@ class ProposalPostgresTest extends ProposalApiTest {
 
     @Test void pb15Ac5ProposerHasNoOwnershipToEditOrDeleteApprovedPlace() throws Exception {
         image("alice", "image/jpeg");
-        var proposal = create(request("Quán Của Alice Đề Xuất", 10.7735, 106.659, List.of("img")));
+        var proposal = create(new ProposalRequest("Quán Của Alice Đề Xuất", "cafe", List.of("food"),
+                List.of("img"), "268 Lý Thường Kiệt", 10.7735, 106.659));
         com.socialapp.common.security.CurrentUserContext.setForTests("admin", List.of("ADMIN"));
         String placeId = service.decide(proposal.id(), new ProposalRequest.Decision("APPROVE", null), "approve-ac5").placeId();
 
