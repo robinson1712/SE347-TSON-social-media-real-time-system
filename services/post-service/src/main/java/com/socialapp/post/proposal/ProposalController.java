@@ -30,10 +30,10 @@ public class ProposalController {
     }
 
     @PostMapping("/{id}/decision")
-    public ApiResponse<ProposalView> approve(@PathVariable String id,
+    public ApiResponse<ProposalView> decide(@PathVariable String id,
             @RequestHeader(value="Idempotency-Key", required=false) String key,
             @RequestBody ProposalRequest.Decision request) {
-        return ApiResponse.success(service.approve(id, request, key));
+        return ApiResponse.success(service.decide(id, request, key));
     }
     @GetMapping("/mine") public ApiResponse<List<ProposalView>> minePending(
             @RequestParam(defaultValue="0") int page, @RequestParam(defaultValue="20") int size) {

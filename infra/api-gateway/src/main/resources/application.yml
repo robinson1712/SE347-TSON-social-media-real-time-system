@@ -71,7 +71,7 @@ spring:
           uri: lb://POST-SERVICE
           predicates:
             - Path=/api/places/{id}
-            - Method=PATCH
+            - Method=PATCH,DELETE
           filters:
             - name: RequestRateLimiter
               args:

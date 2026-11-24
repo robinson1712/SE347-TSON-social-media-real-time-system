@@ -167,4 +167,20 @@ class NotificationServiceTest {
         assertThatThrownBy(() -> notificationService.delete("missing", "alice"))
                 .isInstanceOf(ResourceNotFoundException.class);
     }
+
+    @Test
+    void createAndPushOnce_skipsDuplicateSourceEventId() {
+        Notification existing = Notification.builder()
+                .id("n-existing").sourceEventId("evt-1").recipientId("alice")
+                .type(NotificationType.PLACE_PROPOSAL_APPROVED).read(false).createdAt(Instant.now()).build();
+        when(notificationRepository.findBySourceEventId("evt-1")).thenReturn(Optional.of(existing));
+
+        Notification result = notificationService.createAndPushOnce(
+                "evt-1", "alice", "admin", NotificationType.PLACE_PROPOSAL_APPROVED,
+                "PLACE", "place-1", "Approved", null, null);
+
+        assertThat(result).isSameAs(existing);
+        verify(notificationRepository, never()).save(any());
+        verify(messagingTemplate, never()).convertAndSendToUser(any(), any(), any());
+    }
 }

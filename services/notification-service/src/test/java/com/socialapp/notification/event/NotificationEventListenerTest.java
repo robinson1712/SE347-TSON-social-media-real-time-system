@@ -4,6 +4,7 @@ import com.socialapp.common.event.CommentCreatedEvent;
 import com.socialapp.common.event.FollowEvent;
 import com.socialapp.common.event.FriendRequestEvent;
 import com.socialapp.common.event.MessageEvent;
+import com.socialapp.common.event.PlaceProposalNotificationEvent;
 import com.socialapp.common.event.PostTaggedEvent;
 import com.socialapp.common.event.ReactionEvent;
 import com.socialapp.notification.document.Notification;
@@ -16,9 +17,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 
 import java.time.Instant;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -41,11 +44,12 @@ class NotificationEventListenerTest {
     @Mock
     private NotificationRepository notificationRepository;
 
+    private SimpMessagingTemplate messagingTemplate;
     private NotificationEventListener listener;
 
     @BeforeEach
     void setUp() {
-        SimpMessagingTemplate messagingTemplate = mock(SimpMessagingTemplate.class);
+        messagingTemplate = mock(SimpMessagingTemplate.class);
         NotificationService notificationService = new NotificationService(notificationRepository, messagingTemplate);
         listener = new NotificationEventListener(notificationService);
     }
@@ -241,5 +245,107 @@ class NotificationEventListenerTest {
         assertThat(captor.getValue().getType()).isEqualTo(NotificationType.FOLLOW);
         assertThat(captor.getValue().getTargetType()).isEqualTo("USER");
         assertThat(captor.getValue().getTargetId()).isEqualTo("alice");
+    }
+
+    // ---- PlaceProposalNotificationEvent (PB-15) ----
+
+    @Test
+    void onPlaceProposalNotification_approved_notifiesProposerOnceAndDeduplicatesReplay() {
+        stubSaveEcho();
+        PlaceProposalNotificationEvent event = new PlaceProposalNotificationEvent(
+                "evt-approve-1", "alice", "admin", "PLACE_PROPOSAL_APPROVED",
+                "PLACE", "place-1", "prop-1", "place-1", null, null, null, null, Instant.now());
+
+        when(notificationRepository.findBySourceEventId("evt-approve-1")).thenReturn(Optional.empty());
+        listener.onPlaceProposalNotification(event);
+
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationRepository, times(1)).save(captor.capture());
+        Notification saved = captor.getValue();
+        assertThat(saved.getSourceEventId()).isEqualTo("evt-approve-1");
+        assertThat(saved.getRecipientId()).isEqualTo("alice");
+        assertThat(saved.getActorId()).isEqualTo("admin");
+        assertThat(saved.getType()).isEqualTo(NotificationType.PLACE_PROPOSAL_APPROVED);
+        assertThat(saved.getTargetType()).isEqualTo("PLACE");
+        assertThat(saved.getTargetId()).isEqualTo("place-1");
+        verify(messagingTemplate, times(1)).convertAndSendToUser("alice", "/queue/notifications", saved);
+
+        // Replayed event with the same eventId must not save or push a second time.
+        when(notificationRepository.findBySourceEventId("evt-approve-1")).thenReturn(Optional.of(saved));
+        listener.onPlaceProposalNotification(event);
+        verify(notificationRepository, times(1)).save(any());
+        verify(messagingTemplate, times(1)).convertAndSendToUser("alice", "/queue/notifications", saved);
+    }
+
+    @Test
+    void onPlaceProposalNotification_discardedForCooldown_includesReasonAndRetryAt() {
+        stubSaveEcho();
+        Instant retryAt = Instant.parse("2026-12-01T10:00:00Z");
+        PlaceProposalNotificationEvent event = new PlaceProposalNotificationEvent(
+                "evt-cooldown-1", "alice", "admin", "PENDING_POST_DISCARDED",
+                "POST", "post-1", "prop-q", "place-p", "post-1",
+                "REVIEW_COOLDOWN", "Chưa đủ 30 ngày", retryAt, Instant.parse("2026-11-20T10:00:00Z"));
+        when(notificationRepository.findBySourceEventId("evt-cooldown-1")).thenReturn(Optional.empty());
+
+        listener.onPlaceProposalNotification(event);
+
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationRepository).save(captor.capture());
+        Notification saved = captor.getValue();
+        assertThat(saved.getType()).isEqualTo(NotificationType.PENDING_POST_DISCARDED);
+        assertThat(saved.getReasonCode()).isEqualTo("REVIEW_COOLDOWN");
+        assertThat(saved.getRetryAt()).isEqualTo(retryAt);
+        assertThat(saved.getMessage()).contains("30 ngày").contains("2026-12-01T10:00:00Z");
+    }
+
+    @Test
+    void onPlaceProposalNotification_rejectedAndDiscardedAndPublished_formatsExpectedMessages() {
+        stubSaveEcho();
+        when(notificationRepository.findBySourceEventId(any())).thenReturn(Optional.empty());
+
+        listener.onPlaceProposalNotification(new PlaceProposalNotificationEvent(
+                "evt-rej-prop", "alice", "admin", "PLACE_PROPOSAL_REJECTED",
+                "PLACE_PROPOSAL", "prop-2", "prop-2", null, null,
+                "PROPOSAL_REJECTED", "Ảnh mờ", null, Instant.now()));
+        listener.onPlaceProposalNotification(new PlaceProposalNotificationEvent(
+                "evt-rej-post", "alice", "admin", "PENDING_POST_DISCARDED",
+                "POST", "post-2", "prop-2", null, "post-2",
+                "PROPOSAL_REJECTED", "Ảnh mờ", null, Instant.now()));
+        listener.onPlaceProposalNotification(new PlaceProposalNotificationEvent(
+                "evt-pub-post", "alice", "admin", "PENDING_POST_PUBLISHED",
+                "POST", "post-3", "prop-3", "place-3", "post-3",
+                null, null, null, Instant.now()));
+
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationRepository, times(3)).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(Notification::getType).containsExactly(
+                NotificationType.PLACE_PROPOSAL_REJECTED,
+                NotificationType.PENDING_POST_DISCARDED,
+                NotificationType.PENDING_POST_PUBLISHED);
+        assertThat(captor.getAllValues().get(0).getMessage()).contains("Ảnh mờ");
+        assertThat(captor.getAllValues().get(1).getMessage()).contains("Ảnh mờ");
+    }
+
+    @Test
+    void onPlaceProposalNotification_concurrentDuplicateKey_doesNotPushTwiceAndUnknownTypeIsIgnored() {
+        Notification existing = Notification.builder()
+                .id("existing-id").sourceEventId("evt-race").recipientId("alice")
+                .type(NotificationType.PENDING_POST_PUBLISHED).build();
+        when(notificationRepository.findBySourceEventId("evt-race"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(existing));
+        when(notificationRepository.save(any(Notification.class))).thenThrow(new DuplicateKeyException("dup"));
+
+        listener.onPlaceProposalNotification(new PlaceProposalNotificationEvent(
+                "evt-race", "alice", "admin", "PENDING_POST_PUBLISHED",
+                "POST", "post-race", "prop-1", "place-1", "post-race",
+                null, null, null, Instant.now()));
+
+        verify(messagingTemplate, never()).convertAndSendToUser(any(), any(), any());
+
+        listener.onPlaceProposalNotification(new PlaceProposalNotificationEvent(
+                "evt-bad", "alice", "admin", "UNKNOWN_TYPE",
+                "POST", "post-x", "prop-1", null, null, null, null, null, Instant.now()));
+        verify(notificationRepository, times(1)).save(any());
     }
 }

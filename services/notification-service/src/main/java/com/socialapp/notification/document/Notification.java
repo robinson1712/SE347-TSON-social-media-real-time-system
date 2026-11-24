@@ -1,5 +1,7 @@
 package com.socialapp.notification.document;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -24,6 +26,10 @@ public class Notification {
     @Builder.Default
     private String id = UUID.randomUUID().toString();
 
+    @JsonIgnore
+    @Indexed(unique = true, sparse = true)
+    private String sourceEventId;
+
     private String recipientId;
 
     private String actorId;
@@ -35,6 +41,12 @@ public class Notification {
     private String targetId;
 
     private String message;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String reasonCode;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Instant retryAt;
 
     @Builder.Default
     private boolean read = false;
