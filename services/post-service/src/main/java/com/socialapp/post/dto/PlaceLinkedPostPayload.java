@@ -47,6 +47,22 @@ public final class PlaceLinkedPostPayload {
         return Optional.empty();
     }
 
+    public static Optional<String> visibilityPatchError(JsonNode body) {
+        if (body == null || !body.isObject() || !onlyFields(body, Set.of("visibility", "expectedVersion"))) {
+            return Optional.of("INVALID_POST_PAYLOAD");
+        }
+        String visibility = body.path("visibility").asText();
+        if (!"PUBLIC".equals(visibility) && !"FRIENDS".equals(visibility)) {
+            return Optional.of("INVALID_VISIBILITY");
+        }
+        JsonNode expectedVersion = body.path("expectedVersion");
+        if (!expectedVersion.isNumber() || !expectedVersion.canConvertToExactIntegral()
+                || !expectedVersion.canConvertToLong() || expectedVersion.longValue() < 1) {
+            return Optional.of("INVALID_POST_PAYLOAD");
+        }
+        return Optional.empty();
+    }
+
     private static boolean validMedia(JsonNode media) {
         if (!media.isArray() || media.size() > 20) return false;
         Set<String> ids = new HashSet<>();

@@ -4,6 +4,7 @@ import com.socialapp.common.exception.ResourceNotFoundException;
 import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.exception.UnauthorizedException;
+import com.socialapp.post.dto.AttributeResponse;
 import com.socialapp.post.dto.CategoryResponse;
 import com.socialapp.common.dto.PageResponse;
 import com.socialapp.common.security.CurrentUserContext;
@@ -27,6 +28,16 @@ public class PlaceQueryService {
 
     public List<CategoryResponse> categories() {
         return places.categories();
+    }
+
+    public List<AttributeResponse> attributesByCategory(String categoryId) {
+        if (categoryId == null || categoryId.isBlank() || categoryId.length() > 255) {
+            throw new BadRequestException("Invalid category ID");
+        }
+        if (!places.categoryExists(categoryId)) {
+            throw new ResourceNotFoundException("Category not found");
+        }
+        return places.attributesByCategory(categoryId);
     }
 
     public PlaceResponse getPlace(String id) {

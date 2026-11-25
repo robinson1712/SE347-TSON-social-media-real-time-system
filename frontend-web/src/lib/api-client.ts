@@ -16,8 +16,16 @@ export class ApiError extends Error {
   code?: string;
   /** Lỗi theo trường từ backend: tên trường → lý do. */
   fieldErrors?: Record<string, string>;
-  constructor(message: string, status: number, code?: string, fieldErrors?: Record<string, string>) {
-    super(message); this.status = status; this.name = "ApiError"; this.code = code; this.fieldErrors = fieldErrors;
+  /** Chi tiết bổ sung từ backend (ví dụ retryAt, businessStatus, currentVersion). */
+  details?: Record<string, unknown>;
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    fieldErrors?: Record<string, string>,
+    details?: Record<string, unknown>,
+  ) {
+    super(message); this.status = status; this.name = "ApiError"; this.code = code; this.fieldErrors = fieldErrors; this.details = details;
   }
 }
 
@@ -212,7 +220,7 @@ export class ApiClient {
       }
     }
     if (response.status === 204) return undefined as T;
-    let envelope: { success?: boolean; message?: string; data?: T; code?: unknown; errors?: unknown };
+    let envelope: { success?: boolean; message?: string; data?: T; code?: unknown; errors?: unknown; details?: unknown };
     try { envelope = await response.json(); }
     catch { throw new ApiError(`API không trả JSON (HTTP ${response.status}). Kiểm tra gateway/proxy.`, response.status); }
     if (epoch !== this.epoch) throw new SessionChangedError();
@@ -222,7 +230,10 @@ export class ApiClient {
       const errors = envelope.errors && typeof envelope.errors === "object" && !Array.isArray(envelope.errors)
         ? Object.fromEntries(Object.entries(envelope.errors).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
         : undefined;
-      throw new ApiError(envelope.message || `Yêu cầu thất bại (HTTP ${response.status}).`, response.status, code, errors);
+      const details = envelope.details && typeof envelope.details === "object" && !Array.isArray(envelope.details)
+        ? (envelope.details as Record<string, unknown>)
+        : undefined;
+      throw new ApiError(envelope.message || `Yêu cầu thất bại (HTTP ${response.status}).`, response.status, code, errors, details);
     }
     return envelope.data as T;
   }
