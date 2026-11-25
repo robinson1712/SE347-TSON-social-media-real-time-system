@@ -1,6 +1,6 @@
 # PB-03 — Post, Place, Review and Attribute schema migration
 
-Flyway owns the Post schema; Hibernate validates the existing JPA mapping instead of changing it. Local `post_db` uses `public`; `cloud-free` uses `sma_post`. Do not point Flyway at another service's schema. V1 creates the legacy tables on a clean database. V2 adds Place/Proposal/Review/Rating/Attribute and related tables without rewriting legacy rows. V3 seeds the base categories, V4 widens media URLs, and V5 adds the integrity guards and indexes listed below.
+Flyway owns the Post schema; Hibernate validates the existing JPA mapping instead of changing it. Local `post_db` uses `public`; `cloud-free` uses `sma_post`. Do not point Flyway at another service's schema. V1 creates the legacy tables on a clean database. V2 adds Place/Proposal/Review/Rating/Attribute and related tables without rewriting legacy rows. V3 seeds the base categories, V4 widens media URLs, V5 adds the integrity guards and indexes listed below, V6 updates proposal-to-place indexing and adds discard metadata for pending posts, and V7 seeds the 12 standard SRS §6.1 category-attribute mappings across the 3 MVP categories.
 
 ## Clean install and legacy upgrade
 

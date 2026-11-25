@@ -168,7 +168,7 @@ class JwtAuthenticationFilterTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"/api/places", "/api/categories"})
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"/api/places", "/api/categories", "/api/categories/cafe/attributes"})
     void permitsGuestPlaceListWithoutForwardingIdentityHeaders(String path) {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
                 .header("X-User-Id", "admin").header("X-User-Roles", "ADMIN").build());
@@ -190,7 +190,7 @@ class JwtAuthenticationFilterTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"/api/places", "/api/categories"})
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"/api/places", "/api/categories", "/api/categories/cafe/attributes"})
     void rejectsInvalidOptionalAuthorizationOnPlaceList(String path) {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
                 .header("Authorization", "Bearer invalid").build());
@@ -202,10 +202,11 @@ class JwtAuthenticationFilterTest {
     @Test
     void optionalAuthDoesNotApplyToPlaceWritesOrUnknownChildRoutes() {
         var write = MockServerWebExchange.from(MockServerHttpRequest.patch("/api/places/branch-a").build());
+        var remove = MockServerWebExchange.from(MockServerHttpRequest.delete("/api/places/branch-a").build());
         var child = MockServerWebExchange.from(MockServerHttpRequest.get("/api/places/branch-a/private").build());
         var categoryWrite = MockServerWebExchange.from(MockServerHttpRequest.post("/api/categories").build());
         var categoryChild = MockServerWebExchange.from(MockServerHttpRequest.get("/api/categories/cafe").build());
-        for (var exchange : List.of(write, child, categoryWrite, categoryChild)) {
+        for (var exchange : List.of(write, remove, child, categoryWrite, categoryChild)) {
             filter.filter(exchange, chain).block();
             assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         }
@@ -345,12 +346,15 @@ class JwtAuthenticationFilterTest {
     @Test
     void postWritesBatchAndSearchStillRequireAuthentication() {
         var write = MockServerWebExchange.from(MockServerHttpRequest.post("/api/posts/post-1").build());
+        var visibilityPatch = MockServerWebExchange.from(MockServerHttpRequest.patch("/api/posts/post-1/visibility").build());
         var batch = MockServerWebExchange.from(MockServerHttpRequest.get("/api/posts/batch").build());
         var search = MockServerWebExchange.from(MockServerHttpRequest.get("/api/posts/search").build());
         filter.filter(write, chain).block();
+        filter.filter(visibilityPatch, chain).block();
         filter.filter(batch, chain).block();
         filter.filter(search, chain).block();
         assertThat(write.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(visibilityPatch.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(batch.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(search.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         verify(chain, never()).filter(any());

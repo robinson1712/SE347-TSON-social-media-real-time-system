@@ -1,11 +1,8 @@
 # PB-02 — Rà soát hợp đồng API (SE347)
 
-**Bản thiết kế Sprint 0 · Chưa chạy kiểm chứng trên repository SE347.**
+**Trạng thái:** Đã rà soát và đồng bộ thành bản hợp đồng chung Sprint 2 (`1.0.0-se347-sprint2`) trong **PB-20** (xem đối chiếu chi tiết tại [`docs/PB-20-ra-soat-hop-nhat-luong-place-proposal-post.md`](../PB-20-ra-soat-hop-nhat-luong-place-proposal-post.md)).
 
-
-**Bản hợp đồng thiết kế kế thừa (nguồn ngày 16/11/2026); chưa thực thi contract test trên SE347.**
-
-**Tệp đi kèm:** `PB-02_OpenAPI.json` · OpenAPI 3.1.1, 15 path, 18 thao tác. D-06 mở rộng `post-service`, giữ REST/JSON qua API Gateway hiện có. `PB-02` · `PB-01` · `PB-03`
+**Tệp đi kèm:** `PB-02_OpenAPI.json` · OpenAPI 3.1.1, 19 path, 24 thao tác (19 thao tác `implemented` cho Sprint 1–2 và 5 thao tác `planned-sprint-3`). D-06 mở rộng `post-service`, giữ REST/JSON qua API Gateway hiện có. `PB-02` · `PB-01` · `PB-03` · `PB-20`
 
 ## Đối chiếu AC
 

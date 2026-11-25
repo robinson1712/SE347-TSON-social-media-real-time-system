@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { MotionConfig } from "motion/react";
 import { api, ApiError, SessionChangedError, type Session } from "@/lib/api-client";
 import { normalizePostDto, toComment, toMessage, toPerson, toPost } from "@/lib/adapters";
-import { buildPlaceLinkedPost, placeLinkedErrorMessage, type PlaceLinkedCreated, type PlaceTarget, type PostKind } from "@/lib/place-post";
+import { buildPlaceLinkedPost, buildVisibilityPatch, placeLinkedErrorMessage, type PlaceLinkedCreated, type PlaceTarget, type PostKind, type PostVisibility, type ReviewAttributeDraft } from "@/lib/place-post";
 import { StompConnection } from "@/lib/realtime";
 import type { CommentDto, ConversationDto, FriendshipDto, MessageDto, NotificationDto, PageDto, PlaceDto, PlaceLinkedPostDto, PostDto, ProfileDto } from "@/lib/backend";
 import type { Attachment, ComposerDraft, Conversation, Message, Person, Post, Preview } from "@/lib/types";
@@ -58,6 +58,7 @@ function useSocialState(session: Session | null) {
   const uploadedFiles = useRef(new WeakMap<File, Map<string, Attachment>>());
   const placeNames = useRef(new Map<string, Promise<string | undefined>>());
   const createAttempt = useRef<{ signature: string; key: string } | null>(null);
+  const visibilityAttempts = useRef(new Map<string, { signature: string; key: string }>());
   const refreshPending = useRef<{ version: number; promise: Promise<void> } | null>(null);
   const setToast = useCallback((message: string, always = false) => { if (always || preferences.notifications) writeToast(message); }, [preferences.notifications]);
   const perform = useCallback(async <T,>(operation: () => Promise<T>) => {
@@ -115,7 +116,7 @@ function useSocialState(session: Session | null) {
     setPosts(current => current.map(post => post.id === postId ? { ...post, comments, commentCount: comments.length } : post));
   }), [perform, ensureProfiles]);
   const loadPost = useCallback((id: string) => perform(async () => {
-    const post = await api.request<PostDto>(`/api/posts/${encodeURIComponent(id)}`, { retryRateLimit: true });
+    const post = await api.request<PostDto | PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(id)}`, { retryRateLimit: true });
     await hydratePosts([post]);
   }), [perform, hydratePosts]);
   const loadProfile = useCallback((id: string) => perform(async () => {
@@ -211,8 +212,8 @@ function useSocialState(session: Session | null) {
     cached.set(purpose, attachment); uploadedFiles.current.set(file, cached);
     return attachment;
   }), [perform]);
-  /** PB-16: every new Post is a SHARE/REVIEW linked to one Place or one of the author's pending Proposals. */
-  const createPost = useCallback((input: { text: string; attachment: Attachment | null; audience?: string; postType: PostKind; target?: PlaceTarget; score?: number }) => perform(async () => {
+  /** PB-16 / PB-17: every new Post is a SHARE/REVIEW linked to one Place or one of the author's pending Proposals. */
+  const createPost = useCallback((input: { text: string; attachment: Attachment | null; audience?: string; postType: PostKind; target?: PlaceTarget; score?: number; attributes?: ReviewAttributeDraft[] }) => perform(async () => {
     const attachment = input.attachment?.file ? await uploadMedia(input.attachment.file, "POST") : input.attachment;
     if (attachment && (!attachment.id || attachment.url.startsWith("blob:"))) throw new ApiError("Tệp chưa được upload lên server.", 0);
     const body = buildPlaceLinkedPost({ ...input, mediaIds: attachment?.id ? [attachment.id] : [] });
@@ -223,16 +224,56 @@ function useSocialState(session: Session | null) {
     try {
       created = await api.request<PlaceLinkedCreated>("/api/posts", { method: "POST", headers: { "Idempotency-Key": createAttempt.current.key }, body });
     } catch (failure) {
-      const message = failure instanceof ApiError ? placeLinkedErrorMessage(failure.code) : undefined;
-      throw message ? new ApiError(message, (failure as ApiError).status, (failure as ApiError).code) : failure;
+      if (failure instanceof ApiError) {
+        if (failure.code === "IDEMPOTENCY_KEY_REUSED") createAttempt.current = null;
+        const message = placeLinkedErrorMessage(failure.code, failure.details);
+        if (message) throw new ApiError(message, failure.status, failure.code, failure.fieldErrors, failure.details);
+      }
+      throw failure;
     }
     // Pending-place Posts are owner-only and stay out of the feed until the Proposal is approved (AC3).
-    if (created.publishStatus !== "PUBLISHED") { createAttempt.current = null; return { pending: true as const }; }
+    if (created.publishStatus !== "PUBLISHED") { createAttempt.current = null; return { pending: true as const, postId: created.postId, publishStatus: created.publishStatus }; }
     const dto = await api.request<PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(created.postId)}`);
     createAttempt.current = null;
-    const [post] = await hydratePosts([dto]); setFeedIds(current => [post.id, ...current.filter(id => id !== post.id)]);
+    const mergedDto = dto.version === undefined && created.version !== undefined ? { ...dto, version: created.version } : dto;
+    const [post] = await hydratePosts([mergedDto]); setFeedIds(current => [post.id, ...current.filter(id => id !== post.id)]);
     return { pending: false as const, post };
   }), [perform, uploadMedia, hydratePosts]);
+  /** PB-17 AC5: one-way FRIENDS -> PUBLIC visibility change via PATCH /api/posts/{id}/visibility. */
+  const updatePostVisibility = useCallback((id: string, visibility: PostVisibility, expectedVersion?: number) => perform(async () => {
+    let version = expectedVersion;
+    if (!Number.isInteger(version) || (version ?? 0) < 1) {
+      const current = await api.request<PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(id)}`);
+      version = typeof current.version === "number" && Number.isInteger(current.version) && current.version >= 1 ? current.version : 1;
+    }
+    const body = buildVisibilityPatch(visibility, version!);
+    const signature = JSON.stringify(body);
+    let attempt = visibilityAttempts.current.get(id);
+    if (attempt?.signature !== signature) {
+      attempt = { signature, key: crypto.randomUUID() };
+      visibilityAttempts.current.set(id, attempt);
+    }
+    let updated: PlaceLinkedPostDto;
+    try {
+      updated = await api.request<PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(id)}/visibility`, {
+        method: "PATCH",
+        headers: { "Idempotency-Key": attempt.key },
+        body,
+      });
+    } catch (failure) {
+      if (failure instanceof ApiError) {
+        if (failure.code === "CONCURRENT_MODIFICATION" || failure.code === "IDEMPOTENCY_KEY_REUSED") {
+          visibilityAttempts.current.delete(id);
+        }
+        const message = placeLinkedErrorMessage(failure.code, failure.details);
+        if (message) throw new ApiError(message, failure.status, failure.code, failure.fieldErrors, failure.details);
+      }
+      throw failure;
+    }
+    visibilityAttempts.current.delete(id);
+    const [post] = await hydratePosts([updated]);
+    return post;
+  }), [perform, hydratePosts]);
   const editPost = useCallback((id: string, text: string) => perform(async () => {
     const dto = await api.request<PostDto>(`/api/posts/${encodeURIComponent(id)}`, { method: "PUT", body: { content: text.trim() } }); await hydratePosts([dto]); return true;
   }), [perform, hydratePosts]);
@@ -241,7 +282,7 @@ function useSocialState(session: Session | null) {
     setPosts(current => current.filter(post => post.id !== id)); setFeedIds(current => current.filter(post => post !== id)); setSaved(current => current.filter(post => post !== id));
   }), [perform]);
   const addComment = useCallback((postId: string, text: string, parentId?: string) => perform(async () => {
-    const post = await api.request<PostDto>(`/api/posts/${encodeURIComponent(postId)}`);
+    const post = normalizePostDto(await api.request<PostDto | PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(postId)}`));
     const dto = await api.request<CommentDto>("/api/comments", { method: "POST", body: { targetType: "POST", targetId: postId, targetOwnerId: post.authorId, content: text.trim(), parentCommentId: parentId } });
     const comment = toComment(dto, [...profileCache.current.values()]);
     setPosts(current => current.map(item => item.id === postId ? { ...item, comments: unique([...item.comments, comment]), commentCount: (item.commentCount ?? item.comments.length) + 1 } : item));
@@ -409,7 +450,7 @@ function useSocialState(session: Session | null) {
     preview, setPreview, previewFocus, composerDraft, setComposerDraft, messageDrafts, setMessageDrafts,
     storageStatus: "Bản nháp/tùy chọn lưu theo tài khoản trên trình duyệt; dữ liệu nghiệp vụ lưu ở backend.", storageError,
     toast, setToast, shareFlight, clearShareFlight, chatConnected,
-    createPost, editPost, deletePost, addComment, loadComments, editComment, deleteComment, reactToPost, toggleSave, reportPost,
+    createPost, updatePostVisibility, editPost, deletePost, addComment, loadComments, editComment, deleteComment, reactToPost, toggleSave, reportPost,
     loadPost, loadProfile, searchPeople, updateProfile, toggleFollow, acceptFriend, declineFriend, requestFriend, removeFriend,
     openConversation, sendMessage, sharePost, readNotifications,
     uploadMedia, trackObjectURL, releaseObjectURL,

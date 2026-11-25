@@ -5,6 +5,7 @@ import com.socialapp.common.event.FollowEvent;
 import com.socialapp.common.event.FriendRequestEvent;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.event.MessageEvent;
+import com.socialapp.common.event.PlaceProposalNotificationEvent;
 import com.socialapp.common.event.PostTaggedEvent;
 import com.socialapp.common.event.ReactionEvent;
 import com.socialapp.notification.document.NotificationType;
@@ -80,5 +81,53 @@ public class NotificationEventListener {
     public void onFollow(FollowEvent event) {
         notificationService.createAndPush(event.followeeId(), event.followerId(), NotificationType.FOLLOW,
                 "USER", event.followerId(), "Someone started following you");
+    }
+
+    @KafkaListener(topics = KafkaTopics.PLACE_PROPOSAL_NOTIFICATION, groupId = "${spring.kafka.consumer.group-id}")
+    public void onPlaceProposalNotification(PlaceProposalNotificationEvent event) {
+        if (event == null || event.recipientId() == null || event.recipientId().isBlank()
+                || event.notificationType() == null || event.notificationType().isBlank()) {
+            return;
+        }
+        final NotificationType type;
+        try {
+            type = NotificationType.valueOf(event.notificationType());
+        } catch (IllegalArgumentException ex) {
+            log.warn("Ignoring unknown place proposal notification type: {}", event.notificationType());
+            return;
+        }
+        String message = formatProposalMessage(type, event);
+        notificationService.createAndPushOnce(
+                event.eventId(),
+                event.recipientId(),
+                event.actorId(),
+                type,
+                event.targetType(),
+                event.targetId(),
+                message,
+                event.reasonCode(),
+                event.retryAt());
+    }
+
+    private String formatProposalMessage(NotificationType type, PlaceProposalNotificationEvent event) {
+        return switch (type) {
+            case PLACE_PROPOSAL_APPROVED -> "Đề xuất địa điểm của bạn đã được phê duyệt.";
+            case PLACE_PROPOSAL_REJECTED -> (event.reason() != null && !event.reason().isBlank())
+                    ? "Đề xuất địa điểm của bạn bị từ chối: " + event.reason()
+                    : "Đề xuất địa điểm của bạn bị từ chối.";
+            case PENDING_POST_PUBLISHED -> "Bài viết đang chờ của bạn đã được xuất bản tại địa điểm được duyệt.";
+            case PENDING_POST_DISCARDED -> {
+                if ("REVIEW_COOLDOWN".equals(event.reasonCode())) {
+                    String retrySuffix = event.retryAt() != null
+                            ? " Thời điểm sớm nhất được tạo REVIEW mới: " + event.retryAt() + "."
+                            : "";
+                    yield "Bài REVIEW đang chờ bị hủy do chưa đủ 30 ngày kể từ lần đánh giá trước tại địa điểm này." + retrySuffix;
+                }
+                yield (event.reason() != null && !event.reason().isBlank())
+                        ? "Bài viết đang chờ bị hủy vì đề xuất địa điểm bị từ chối: " + event.reason()
+                        : "Bài viết đang chờ bị hủy vì đề xuất địa điểm bị từ chối.";
+            }
+            default -> "Có cập nhật mới về đề xuất địa điểm.";
+        };
     }
 }

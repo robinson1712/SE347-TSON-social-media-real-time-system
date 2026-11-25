@@ -1,5 +1,6 @@
 package com.socialapp.post.repository;
 
+import com.socialapp.post.dto.AttributeResponse;
 import com.socialapp.post.dto.CategoryResponse;
 import com.socialapp.post.dto.PlaceResponse;
 import com.socialapp.post.dto.PlaceRatingResponse;
@@ -28,6 +29,8 @@ public class PlaceReadRepository {
     private final String visiblePlaces;
     private final String secondaryCategories;
     private final String categoriesTable;
+    private final String attributesTable;
+    private final String categoryAttributesTable;
     private final String placesTable;
     private final String rating;
     private final NamedParameterJdbcTemplate namedJdbc;
@@ -37,6 +40,8 @@ public class PlaceReadRepository {
         this.namedJdbc = new NamedParameterJdbcTemplate(jdbc);
         String quotedSchema = "\"" + schema.replace("\"", "\"\"") + "\"";
         categoriesTable = quotedSchema + ".categories";
+        attributesTable = quotedSchema + ".attribute_definitions";
+        categoryAttributesTable = quotedSchema + ".category_attributes";
         placesTable = quotedSchema + ".places";
         secondaryCategories = quotedSchema + ".place_secondary_categories";
         projection = """
@@ -60,6 +65,17 @@ public class PlaceReadRepository {
     public List<CategoryResponse> categories() {
         return jdbc.query("select id, name from " + categoriesTable + " order by id",
                 (rs, row) -> new CategoryResponse(rs.getString("id"), rs.getString("name")));
+    }
+
+    public boolean categoryExists(String categoryId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "select exists(select 1 from " + categoriesTable + " where id = ?)", Boolean.class, categoryId));
+    }
+
+    public List<AttributeResponse> attributesByCategory(String categoryId) {
+        return jdbc.query("select a.id, a.name from " + categoryAttributesTable + " ca join " + attributesTable
+                        + " a on a.id = ca.attribute_id where ca.category_id = ? order by a.id",
+                (rs, row) -> new AttributeResponse(rs.getString("id"), rs.getString("name")), categoryId);
     }
 
     public Optional<PlaceResponse> findVisibleById(String id) {
@@ -142,6 +158,15 @@ public class PlaceReadRepository {
             for (String category : categories) jdbc.update("insert into " + secondaryCategories + "(place_id, category_id) values (?, ?)", id, category);
         }
         return findVisibleById(id).orElseThrow(() -> new ResourceNotFoundException("Place not found"));
+    }
+
+    public PlaceResponse archive(String id) {
+        int updated = jdbc.update("update " + placesTable
+                + " set record_status = 'ARCHIVED', updated_at = current_timestamp where id = ? and record_status = 'ACTIVE'", id);
+        if (updated == 0) {
+            throw new ResourceNotFoundException("Place not found");
+        }
+        return findById(id).orElseThrow(() -> new ResourceNotFoundException("Place not found"));
     }
 
     private static final RowMapper<PlaceResponse> PLACE_MAPPER = (rs, row) -> {

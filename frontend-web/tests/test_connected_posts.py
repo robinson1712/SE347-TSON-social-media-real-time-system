@@ -79,12 +79,12 @@ async def run(browser):
     await click(browser, "#locationToolBtn")
     await poll(browser, f"document.querySelector('[data-proposal-id=\"{seeded['id']}\"]')", "own pending Proposal is offered", 10)
     await click(browser, f'[data-proposal-id="{seeded["id"]}"]')
-    await poll(browser, "document.querySelector('#composerPlace')?.textContent.includes('(chờ duyệt)')", "pending Proposal is marked in the composer")
+    await poll(browser, "document.querySelector('#composerPlace')?.textContent.includes('(chờ duyệt)') && Boolean(document.querySelector('#composerPendingNotice'))", "pending Proposal is marked in the composer")
     await click(browser, "#sendPostBtn")
-    await poll(browser, "document.querySelector('.toast')?.textContent.includes('Chọn điểm đánh giá')", "a REVIEW without a score is blocked")
+    await poll(browser, "document.querySelector('#composerScoreError')?.textContent.includes('1 đến 5') && document.querySelector('.toast')?.textContent.includes('Chọn điểm đánh giá')", "a REVIEW without a score is blocked with field-level error")
     await click(browser, '#reviewScore [data-score="4"]')
     await click(browser, "#sendPostBtn")
-    await poll(browser, "document.querySelector('.toast')?.textContent.includes('được duyệt') && document.querySelector('#shareTextInput').value === ''", "pending REVIEW is saved and the draft is cleared")
+    await poll(browser, "document.querySelector('#composerSubmitStatus')?.dataset.publishStatus === 'PENDING_PLACE' && document.querySelector('.toast')?.textContent.includes('được duyệt') && document.querySelector('#shareTextInput').value === ''", "pending REVIEW is saved and clearly marked pending")
     assert not await browser.evaluate("[...document.querySelectorAll('[data-post-text]')].some(el => el.textContent.trim() === 'Review chờ duyệt')"), "a pending REVIEW must not enter the feed"
     pending = next(p for p in control("/__test/state")["posts"] if p["content"] == "Review chờ duyệt")
     assert pending["publishStatus"] == "PENDING_PLACE" and pending["postType"] == "REVIEW" and pending["authorScore"] == 4 and pending["placeProposalId"] == seeded["id"] and pending["placeId"] is None, pending
@@ -94,6 +94,108 @@ async def run(browser):
     except urllib.error.HTTPError as error:
         assert error.code == 404, error.code
     print("PASS PB-16 REVIEW score required; REVIEW on a pending Proposal is owner-only and hidden from the feed", flush=True)
+
+    # PB-17 AC1/AC2/AC3/AC4/AC5/AC6: form fields, field-level validation, pending SHARE, backend error codes,
+    # one-way visibility PATCH, and progressive REVIEW attributes without auto-filling score 3.
+    await click(browser, "#postTypeSHARE")
+    assert await browser.evaluate("!document.querySelector('#reviewScore') && !document.querySelector('#reviewAttributesSection')"), "AC1: SHARE hides stars and review attributes"
+    await input_text(browser, "#shareTextInput", "Share chờ duyệt PB-17")
+    await click(browser, "#locationToolBtn")
+    await poll(browser, f"document.querySelector('[data-proposal-id=\"{seeded['id']}\"]')", "pending proposal available for SHARE", 10)
+    await click(browser, f'[data-proposal-id="{seeded["id"]}"]')
+    await click(browser, "#sendPostBtn")
+    await poll(browser, "document.querySelector('#composerSubmitStatus')?.dataset.publishStatus === 'PENDING_PLACE' && document.querySelector('#shareTextInput').value === ''", "AC3: pending SHARE displays pending notice")
+    assert not await browser.evaluate("[...document.querySelectorAll('[data-post-text]')].some(el => el.textContent.trim() === 'Share chờ duyệt PB-17')"), "AC3: pending SHARE stays out of feed"
+
+    await click(browser, "#postTypeREVIEW")
+    await poll(browser, "document.querySelector('#reviewScore') && document.querySelector('#reviewAttributesSection') && document.querySelector('#toggleReviewAttributes')?.getAttribute('aria-expanded') === 'false' && !document.querySelector('#reviewAttributesPanel')", "AC1/AC6: REVIEW shows stars and collapsed attributes section")
+    posts_before_invalid = len([r for r in control("/__test/state")["requests"] if r["method"] == "POST" and r["path"] == "/api/posts"])
+    await input_text(browser, "#shareTextInput", "PB-17 review chi tiết")
+    await input_text(browser, "#reviewScoreInput", "6")
+    await click(browser, "#sendPostBtn")
+    await poll(browser, "document.querySelector('#composerPlaceError') && document.querySelector('#composerScoreError')?.textContent.includes('1 đến 5')", "AC2: missing Place and out-of-range score show field-level errors")
+    await input_text(browser, "#reviewScoreInput", "0")
+    await click(browser, "#sendPostBtn")
+    await poll(browser, "document.querySelector('#composerScoreError')?.textContent.includes('1 đến 5')", "AC2: score 0 blocked client-side")
+    assert len([r for r in control("/__test/state")["requests"] if r["method"] == "POST" and r["path"] == "/api/posts"]) == posts_before_invalid, "AC2: invalid form sends zero POST requests"
+    assert await browser.evaluate("document.querySelector('#shareTextInput').value === 'PB-17 review chi tiết'"), "AC2: draft text preserved after client validation failure"
+
+    await click(browser, "#locationToolBtn")
+    await poll(browser, "document.querySelector('[data-place-id=\"place-test\"]')", "Place picker opens for PB-17 review", 10)
+    await click(browser, '[data-place-id="place-test"]')
+    await poll(browser, "document.querySelector('#composerPlace')?.dataset.categoryId === 'cafe'", "Place carries primaryCategoryId")
+
+    await click(browser, "#toggleReviewAttributes")
+    await poll(browser, "document.querySelectorAll('#reviewAttributesList [data-attribute-id]').length === 1 && document.querySelector('#reviewAttributesList [data-attribute-id=\"drink-quality\"]')?.textContent.includes('Chưa chấm')", "AC6: opening attributes loads 1 suggested cafe attribute unrated (not 3)", 10)
+    await click(browser, "#addReviewAttributeBtn")
+    await poll(browser, "document.querySelectorAll('#reviewAttributesList [data-attribute-id]').length === 2", "AC6: user can add another attribute")
+    await click(browser, '[data-remove-attribute="quiet-space"]')
+    await click(browser, '[data-remove-attribute="drink-quality"]')
+    await poll(browser, "Boolean(document.querySelector('#reviewAttributesEmpty')) && document.querySelectorAll('#reviewAttributesList [data-attribute-id]').length === 0", "AC6: user can remove all attributes (0 left)")
+    await input_text(browser, "#reviewScoreInput", "")
+    await click(browser, "#sendPostBtn")
+    await poll(browser, "document.querySelector('#composerScoreError')?.textContent.includes('1 đến 5')", "AC6/AC2: overall score A remains mandatory even with attributes section open")
+    assert len([r for r in control("/__test/state")["requests"] if r["method"] == "POST" and r["path"] == "/api/posts"]) == posts_before_invalid, "no POST without overall score A"
+
+    await click(browser, "#addReviewAttributeBtn")
+    await poll(browser, "Boolean(document.querySelector('[data-attribute-id=\"drink-quality\"]'))", "re-add suggested attribute")
+    await click(browser, '[data-attribute-id="drink-quality"] [data-attribute-score="5"]')
+    await click(browser, "#addReviewAttributeBtn")
+    await poll(browser, "Boolean(document.querySelector('[data-attribute-id=\"quiet-space\"]'))", "add second attribute left unrated")
+    await click(browser, '#reviewScore [data-score="4"]')
+
+    # AC4: backend error codes PERMISSION_DENIED, PLACE_CLOSED, REVIEW_COOLDOWN preserve draft and reuse Idempotency-Key.
+    for status_code, err_code, details in [
+        (403, "PERMISSION_DENIED", {}),
+        (409, "PLACE_CLOSED", {"businessStatus": "TEMPORARILY_CLOSED"}),
+        (409, "REVIEW_COOLDOWN", {"retryAt": "2026-12-25T10:00:00Z"}),
+    ]:
+        control("/__test/fail-next", {"path": "/api/posts", "method": "POST", "status": status_code, "code": err_code, "details": details, "message": err_code})
+        await click(browser, "#sendPostBtn")
+        await poll(browser, f"document.querySelector('#composerSubmitError')?.dataset.errorCode === {json.dumps(err_code)} && document.querySelector('#composerSubmitError')?.textContent.includes({json.dumps(err_code)}) && !document.querySelector('#sendPostBtn').disabled", f"AC4: displays {err_code}")
+        assert await browser.evaluate("document.querySelector('#shareTextInput').value === 'PB-17 review chi tiết'"), f"AC4: draft preserved after {err_code}"
+    ac4_attempts = [r for r in control("/__test/state")["requests"] if r["method"] == "POST" and r["path"] == "/api/posts" and r["body"].get("content") == "PB-17 review chi tiết"]
+    assert len(ac4_attempts) == 3 and len({r["idempotencyKey"] for r in ac4_attempts}) == 1, f"AC4: retries reuse the same Idempotency-Key: {ac4_attempts}"
+
+    # AC5 + AC6: publish FRIENDS review with partial attributes; verify omitted attribute is NEVER defaulted to 3.
+    await click(browser, "#privacySelectBtn")
+    await poll(browser, "Boolean(document.querySelector('[data-visibility=\"FRIENDS\"].privacy-opt'))", "visibility menu opens")
+    await click(browser, '[data-visibility="FRIENDS"].privacy-opt')
+    await click(browser, "#sendPostBtn")
+    await poll(browser, "document.querySelector('#shareTextInput').value === '' && [...document.querySelectorAll('[data-post-text]')].some(el => el.textContent.trim() === 'PB-17 review chi tiết')", "AC5/AC6: FRIENDS REVIEW published")
+    pb17_post = next(p for p in control("/__test/state")["posts"] if p["content"] == "PB-17 review chi tiết")
+    assert pb17_post["privacy"] == "FRIENDS" and pb17_post["authorScore"] == 4, pb17_post
+    assert pb17_post["reviewAttributes"] == [{"attributeId": "drink-quality", "score": 5}], f"AC6: unrated attribute must not become 3: {pb17_post['reviewAttributes']}"
+
+    stranger_session = control("/api/auth/login", {"email": "stranger@example.test", "password": "Passw0rd!test"})["data"]
+    assert control(f"/api/posts/{pb17_post['id']}", token=other_session["accessToken"])["data"]["visibility"] == "FRIENDS"
+    try:
+        control(f"/api/posts/{pb17_post['id']}", token=stranger_session["accessToken"])
+        raise AssertionError("AC5: stranger must not read FRIENDS post")
+    except urllib.error.HTTPError as error:
+        assert error.code == 404, error.code
+
+    pb17_card = f"#post{pb17_post['id']}"
+    assert await browser.evaluate(f"document.querySelector('{pb17_card} .post-time')?.dataset.postVisibility === 'FRIENDS'"), "AC5: card displays FRIENDS visibility"
+    await menu(browser, pb17_post["id"], "Đổi quyền hiển thị")
+    await poll(browser, "Boolean(document.querySelector('[data-visibility-option=\"PUBLIC\"]'))", "visibility dialog opens")
+    await click(browser, '[data-visibility-option="PUBLIC"]')
+    control("/__test/fail-next", {"path": f"/api/posts/{pb17_post['id']}/visibility", "method": "PATCH", "status": 409, "code": "PLACE_CLOSED", "details": {"businessStatus": "PERMANENTLY_CLOSED"}, "message": "Place closed"})
+    await click(browser, '[data-testid="save-visibility"]')
+    await poll(browser, "document.querySelector('[role=dialog] [role=alert]')?.dataset.errorCode === 'PLACE_CLOSED'", "AC5: failed visibility upgrade shows error")
+    assert await browser.evaluate(f"document.querySelector('{pb17_card} .post-time')?.dataset.postVisibility === 'FRIENDS'"), "AC5: UI must not widen visibility when API rejects"
+    await click(browser, '[data-testid="save-visibility"]')
+    await poll(browser, f"!document.querySelector('[role=dialog]') && document.querySelector('{pb17_card} .post-time')?.dataset.postVisibility === 'PUBLIC'", "AC5: FRIENDS -> PUBLIC succeeds and updates card")
+    assert control(f"/api/posts/{pb17_post['id']}", token=stranger_session["accessToken"])["data"]["visibility"] == "PUBLIC"
+
+    await menu(browser, pb17_post["id"], "Đổi quyền hiển thị")
+    await poll(browser, "Boolean(document.querySelector('[data-visibility-option=\"FRIENDS\"]'))", "reopen visibility dialog for downgrade check")
+    await click(browser, '[data-visibility-option="FRIENDS"]')
+    await click(browser, '[data-testid="save-visibility"]')
+    await poll(browser, "document.querySelector('[role=dialog] [role=alert]')?.dataset.errorCode === 'VISIBILITY_DOWNGRADE_NOT_ALLOWED'", "AC5: PUBLIC -> FRIENDS rejected with VISIBILITY_DOWNGRADE_NOT_ALLOWED")
+    assert await browser.evaluate(f"document.querySelector('{pb17_card} .post-time')?.dataset.postVisibility === 'PUBLIC'"), "AC5: card stays PUBLIC after rejected downgrade"
+    await escape(browser)
+    print("PASS PB-17 AC1-AC6: field toggles, client validation, pending SHARE/REVIEW, error codes + idempotency, one-way visibility PATCH, and optional attributes", flush=True)
 
     control("/__test/fail-next", {"path": "/api/feed/me", "method": "GET", "status": 401, "message": "expired access token"})
     control("/__test/fail-next", {"path": "/api/auth/refresh", "method": "POST", "status": 503, "message": "temporary auth outage"})
