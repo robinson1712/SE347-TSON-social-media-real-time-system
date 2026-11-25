@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 
 /**
  * A follow graph independent of friendship: you can follow someone (see
@@ -58,6 +59,16 @@ public class FollowService {
         long followerCount = followRepository.countByFolloweeId(targetId);
         long followingCount = followRepository.countByFollowerId(targetId);
         return new FollowStatusResponse(following, followerCount, followingCount);
+    }
+
+    /** Fanout audience for a PUBLIC post of {@code userId}; blocked pairs are excluded. */
+    public List<String> followerIds(String userId) {
+        return followRepository.findActiveFollowerIds(userId);
+    }
+
+    /** Accounts whose PUBLIC posts {@code userId} receives through Follow; blocked pairs are excluded. */
+    public List<String> followingIds(String userId) {
+        return followRepository.findActiveFolloweeIds(userId);
     }
 
     /** Called from FriendshipService when a friend request is accepted — silent (no Kafka event/notification), since this is an implicit side effect of friending, not an explicit follow action. */

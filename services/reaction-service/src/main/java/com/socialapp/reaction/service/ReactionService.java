@@ -12,6 +12,7 @@ import com.socialapp.reaction.dto.UpsertReactionRequest;
 import com.socialapp.reaction.entity.Reaction;
 import com.socialapp.reaction.repository.ReactionRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 
@@ -41,8 +42,15 @@ public class ReactionService {
             throw new IllegalStateException("Readable reaction target did not provide its owner");
         }
 
-        Reaction reaction = reactionRepository
-                .findByTargetTypeAndTargetIdAndUserId(request.targetType(), request.targetId(), userId)
+        Optional<Reaction> current = reactionRepository
+                .findByTargetTypeAndTargetIdAndUserId(request.targetType(), request.targetId(), userId);
+        if (current.isPresent() && current.get().getType() == request.type()) {
+            // Same reaction sent again (double tap, client retry): nothing changed, so
+            // no event is published and no counter downstream can move.
+            return current.get();
+        }
+        String change = current.isPresent() ? ReactionEvent.TYPE_CHANGED : ReactionEvent.ADDED;
+        Reaction reaction = current
                 .map(existing -> {
                     existing.setType(request.type());
                     existing.setTargetOwnerId(targetOwnerId);
@@ -56,9 +64,18 @@ public class ReactionService {
                         .type(request.type())
                         .build());
 
-        Reaction saved = reactionRepository.save(reaction);
+        Reaction saved;
+        try {
+            saved = reactionRepository.save(reaction);
+        } catch (DataIntegrityViolationException concurrentInsert) {
+            // A parallel request of the same user inserted first (unique target+user).
+            // Treat this one as a retry of it: the stored row is the user's reaction.
+            return reactionRepository
+                    .findByTargetTypeAndTargetIdAndUserId(request.targetType(), request.targetId(), userId)
+                    .orElseThrow(() -> concurrentInsert);
+        }
 
-        publishEvent(saved, false);
+        publishEvent(saved, change);
         return saved;
     }
 
@@ -67,11 +84,12 @@ public class ReactionService {
         requireAuthenticated(userId);
         Optional<Reaction> existing = reactionRepository.findByTargetTypeAndTargetIdAndUserId(targetType, targetId, userId);
         if (existing.isEmpty()) {
+            // Retried remove: already gone, nothing to publish, counters stay put.
             return;
         }
         Reaction reaction = existing.get();
         reactionRepository.delete(reaction);
-        publishEvent(reaction, true);
+        publishEvent(reaction, ReactionEvent.REMOVED);
     }
 
     public Optional<Reaction> getMyReaction(TargetType targetType, String targetId) {
@@ -98,7 +116,9 @@ public class ReactionService {
         }
     }
 
-    private void publishEvent(Reaction reaction, boolean removed) {
+    private void publishEvent(Reaction reaction, String change) {
+        long storedCount = reactionRepository.countByTargetTypeAndTargetId(
+                reaction.getTargetType(), reaction.getTargetId());
         ReactionEvent event = new ReactionEvent(
                 reaction.getId(),
                 reaction.getTargetType().name(),
@@ -106,8 +126,10 @@ public class ReactionService {
                 reaction.getTargetOwnerId(),
                 reaction.getUserId(),
                 reaction.getType().name(),
-                removed,
-                Instant.now());
+                ReactionEvent.REMOVED.equals(change),
+                Instant.now(),
+                change,
+                storedCount);
         kafkaTemplate.send(KafkaTopics.REACTION, reaction.getTargetId(), event);
     }
 }

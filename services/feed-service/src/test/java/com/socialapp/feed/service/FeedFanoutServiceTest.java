@@ -186,4 +186,48 @@ class FeedFanoutServiceTest {
         verify(zSetOperations).add(eq("feed:author1"), eq("post1"), anyDouble());
         verify(zSetOperations).add(anyString(), anyString(), anyDouble());
     }
+
+    // ---------- PB-55: followers ----------
+
+    @Test
+    void fanout_personalPublic_reachesFollowersWhoAreNotFriends() {
+        when(userClient.getFriendIds("author1")).thenReturn(List.of("friend1"));
+        when(userClient.getFollowerIds("author1")).thenReturn(List.of("follower1", "follower2"));
+
+        feedFanoutService.fanout(personalEvent("post1", "author1", "PUBLIC"));
+
+        verify(zSetOperations).add(eq("feed:author1"), eq("post1"), anyDouble());
+        verify(zSetOperations).add(eq("feed:friend1"), eq("post1"), anyDouble());
+        verify(zSetOperations).add(eq("feed:follower1"), eq("post1"), anyDouble());
+        verify(zSetOperations).add(eq("feed:follower2"), eq("post1"), anyDouble());
+    }
+
+    @Test
+    void fanout_personalFriends_neverReachesFollowOnlyAudience() {
+        when(userClient.getFriendIds("author1")).thenReturn(List.of("friend1"));
+
+        feedFanoutService.fanout(personalEvent("post1", "author1", "FRIENDS"));
+
+        verify(userClient, never()).getFollowerIds(anyString());
+        verify(zSetOperations).add(eq("feed:friend1"), eq("post1"), anyDouble());
+        verify(zSetOperations, never()).add(eq("feed:follower1"), anyString(), anyDouble());
+    }
+
+    @Test
+    void fanout_personalPublic_friendWhoAlsoFollowsGetsOneEntryAndAuthorIsNotRepeated() {
+        when(userClient.getFriendIds("author1")).thenReturn(List.of("both"));
+        when(userClient.getFollowerIds("author1")).thenReturn(List.of("both", "author1"));
+
+        feedFanoutService.fanout(personalEvent("post1", "author1", "PUBLIC"));
+
+        verify(zSetOperations, org.mockito.Mockito.times(1)).add(eq("feed:both"), eq("post1"), anyDouble());
+        verify(zSetOperations, org.mockito.Mockito.times(1)).add(eq("feed:author1"), eq("post1"), anyDouble());
+    }
+
+    @Test
+    void fanout_personalPrivate_neverCallsFollowerIds() {
+        feedFanoutService.fanout(personalEvent("post1", "author1", "PRIVATE"));
+
+        verify(userClient, never()).getFollowerIds(anyString());
+    }
 }
