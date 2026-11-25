@@ -244,3 +244,49 @@ async def run(browser):
         _, rating_after = api_call(f"/api/places/{approved_place_id}/rating")
         assert rating_after["data"]["rating"] == 4 and rating_after["data"]["nReview"] == 1
         print("PASS PB-19 AC4: 30-day conflicting pending REVIEW discarded with retryAt while SHARE publishes normally", flush=True)
+
+        # --- PB-20 AC5: Legacy PRIVATE & CUSTOM posts without Place preserve privacy on API and UI ---
+        stranger_token = control("/api/auth/login", {"email": "stranger@example.test", "password": "Passw0rd!test"})["data"]["accessToken"]
+        legacy_priv = control("/__test/seed-legacy-post", {
+            "authorId": "user-1",
+            "content": "PB20 Legacy PRIVATE không gắn Place",
+            "privacy": "PRIVATE",
+        })["data"]
+        legacy_cust = control("/__test/seed-legacy-post", {
+            "authorId": "user-1",
+            "content": "PB20 Legacy CUSTOM chỉ cho user-3",
+            "privacy": "CUSTOM",
+            "customAudienceUserIds": ["user-3"],
+        })["data"]
+
+        # API enforces legacy PRIVATE/CUSTOM ACL without mutating to PUBLIC/FRIENDS or requiring Place.
+        st_owner_priv, owner_priv = api_call(f"/api/posts/{legacy_priv['id']}", token=proposer_token)
+        assert st_owner_priv == 200 and owner_priv["data"]["privacy"] == "PRIVATE" and not owner_priv["data"].get("placeId")
+        st_owner_cust, owner_cust = api_call(f"/api/posts/{legacy_cust['id']}", token=proposer_token)
+        assert st_owner_cust == 200 and owner_cust["data"]["privacy"] == "CUSTOM" and not owner_cust["data"].get("placeId")
+        for blocked_tok in (friend_token, stranger_token):
+            st_p, _ = api_call(f"/api/posts/{legacy_priv['id']}", token=blocked_tok)
+            assert st_p == 404, f"AC5: expected 404 on legacy PRIVATE, got {st_p}"
+        st_friend_cust, _ = api_call(f"/api/posts/{legacy_cust['id']}", token=friend_token)
+        assert st_friend_cust == 404, f"AC5: friend outside CUSTOM allow-list must get 404, got {st_friend_cust}"
+        st_allowed_cust, allowed_cust = api_call(f"/api/posts/{legacy_cust['id']}", token=stranger_token)
+        assert st_allowed_cust == 200 and allowed_cust["data"]["privacy"] == "CUSTOM"
+
+        # UI renders both legacy posts intact after full navigation/reload with original PRIVATE/CUSTOM badges & no Place.
+        await navigate(browser, f"/post/{legacy_priv['id']}", f"#post{legacy_priv['id']}")
+        await poll(
+            browser,
+            f"document.querySelector('#post{legacy_priv['id']} .post-time')?.dataset.postVisibility === 'PRIVATE'"
+            f" && !document.querySelector('#post{legacy_priv['id']} .post-location')",
+            "AC5 legacy PRIVATE renders with PRIVATE visibility and no Place",
+            15,
+        )
+        await navigate(browser, f"/post/{legacy_cust['id']}", f"#post{legacy_cust['id']}")
+        await poll(
+            browser,
+            f"document.querySelector('#post{legacy_cust['id']} .post-time')?.dataset.postVisibility === 'CUSTOM'"
+            f" && !document.querySelector('#post{legacy_cust['id']} .post-location')",
+            "AC5 legacy CUSTOM renders with CUSTOM visibility and no Place",
+            15,
+        )
+        print("PASS PB-20 AC5: legacy PRIVATE & CUSTOM posts preserved across API and UI without Place or privacy coercion", flush=True)

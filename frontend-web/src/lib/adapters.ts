@@ -17,7 +17,7 @@ export function normalizePostDto(dto: PostDto | PlaceLinkedPostDto): PostDto & {
   if ("id" in dto && dto.id) return dto as PostDto;
   const typed = dto as PlaceLinkedPostDto;
   return {
-    id: typed.postId, authorId: typed.author?.id, content: typed.content, mediaUrls: typed.mediaUrls || [],
+    id: typed.postId, authorId: typed.author?.id ?? "", content: typed.content, mediaUrls: typed.mediaUrls || [],
     privacy: typed.visibility, createdAt: typed.publishedAt, publishedAt: typed.publishedAt,
     postType: typed.postType, placeId: typed.placeId, publishStatus: typed.publishStatus,
     version: typed.version,

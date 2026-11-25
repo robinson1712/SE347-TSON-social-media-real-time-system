@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.1",
   "info": {
-    "title": "SE347 — Place, Proposal, Post, Review, Rating (bản thiết kế Sprint 0)",
-    "version": "0.1.0-se347-draft",
-    "description": "Hợp đồng thiết kế API kế thừa SRS v1.4, được gắn với SE347. Các endpoint mới là đề xuất; chưa xác nhận đã triển khai trên backend SE347. Cần kiểm tra DTO thực và chạy contract test với commit SHA của repository SE347."
+    "title": "SE347 — Place, Proposal, Post, Review, Rating (hợp đồng tích hợp Sprint 2)",
+    "version": "1.0.0-se347-sprint2",
+    "description": "Bản hợp đồng API dùng chung giữa FE, BE, API Gateway và Migration V1–V7 cho luồng Place/Proposal/Post (PB-20, đối soát với post-service, feed-service, api-gateway và frontend-web). Các thao tác Sprint 1–2 mang x-implementation-status='implemented'; các thao tác thuộc Sprint 3 (chấm điểm cộng đồng, sửa SHARE/REVIEW có giới hạn, tổng hợp ưu/nhược điểm Place) được giữ lại trong hợp đồng với x-implementation-status='planned-sprint-3'."
   },
   "servers": [
     {
@@ -19,6 +19,9 @@
   "tags": [
     {
       "name": "Auth"
+    },
+    {
+      "name": "Category"
     },
     {
       "name": "Place"
@@ -75,6 +78,147 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/api/categories": {
+      "get": {
+        "tags": [
+          "Category"
+        ],
+        "operationId": "listCategories",
+        "summary": "Lấy danh sách 3 lĩnh vực Place hỗ trợ MVP",
+        "description": "Khách hoặc User. Trả đúng 3 lĩnh vực chuẩn (cafe, fashion-store, restaurant-food) đã seed từ V3.",
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "x-srs-references": [
+          "FR-04",
+          "PB-11"
+        ],
+        "responses": {
+          "200": {
+            "description": "Thành công.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoryListEnvelope"
+                },
+                "examples": {
+                  "mvpCategories": {
+                    "value": {
+                      "success": true,
+                      "message": "OK",
+                      "data": [
+                        {
+                          "id": "cafe",
+                          "name": "Café"
+                        },
+                        {
+                          "id": "fashion-store",
+                          "name": "Fashion Store"
+                        },
+                        {
+                          "id": "restaurant-food",
+                          "name": "Restaurant/Food"
+                        }
+                      ],
+                      "timestamp": "2026-11-24T19:00:00Z"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/categories/{id}/attributes": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Category"
+        ],
+        "operationId": "listCategoryAttributes",
+        "summary": "Lấy danh sách thuộc tính đánh giá chuyên sâu theo lĩnh vực chính",
+        "description": "Khách hoặc User. Trả 4 thuộc tính chuẩn SRS §6.1 đã seed từ V7 cho từng lĩnh vực; trả 404 nếu category không tồn tại.",
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "x-srs-references": [
+          "FR-15",
+          "D-04",
+          "PB-17"
+        ],
+        "responses": {
+          "200": {
+            "description": "Thành công.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttributeListEnvelope"
+                },
+                "examples": {
+                  "cafeAttributes": {
+                    "value": {
+                      "success": true,
+                      "message": "OK",
+                      "data": [
+                        {
+                          "id": "drink-quality",
+                          "name": "Chất lượng đồ uống"
+                        },
+                        {
+                          "id": "quiet-space",
+                          "name": "Không gian yên tĩnh"
+                        },
+                        {
+                          "id": "service-quality",
+                          "name": "Chất lượng phục vụ"
+                        },
+                        {
+                          "id": "study-work-friendly",
+                          "name": "Phù hợp học tập/làm việc"
+                        }
+                      ],
+                      "timestamp": "2026-11-24T19:00:00Z"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -209,7 +353,8 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
-        }
+        },
+        "x-implementation-status": "implemented"
       }
     },
     "/api/places/{id}": {
@@ -320,7 +465,8 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
-        }
+        },
+        "x-implementation-status": "implemented"
       },
       "patch": {
         "tags": [
@@ -331,7 +477,7 @@
         "description": "Route đề xuất cho ADMIN. Thay đổi tên/category/vị trí đã xác minh hoặc trạng thái kinh doanh. Tạm đóng cho tạo SHARE, chặn REVIEW mới. Đóng vĩnh viễn chặn mutation mới trên nội dung gắn Place.",
         "parameters": [
           {
-            "$ref": "#/components/parameters/IdempotencyKey"
+            "$ref": "#/components/parameters/OptionalIdempotencyKey"
           }
         ],
         "requestBody": {
@@ -412,6 +558,44 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
+        },
+        "x-implementation-status": "implemented"
+      },
+      "delete": {
+        "tags": [
+          "Place"
+        ],
+        "operationId": "deletePlace",
+        "summary": "Admin lưu trữ (archive) Place",
+        "description": "Chỉ ADMIN. Chuyển recordStatus của Place từ ACTIVE sang ARCHIVED; trả 404 nếu Place không còn ACTIVE.",
+        "x-implementation-status": "implemented",
+        "x-srs-references": [
+          "FR-04",
+          "PB-11"
+        ],
+        "responses": {
+          "200": {
+            "description": "Thành công.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
         }
       }
     },
@@ -438,6 +622,18 @@
           },
           {
             "$ref": "#/components/parameters/Size"
+          },
+          {
+            "name": "postType",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "SHARE",
+                "REVIEW"
+              ]
+            },
+            "description": "Lọc theo loại bài gắn Place (SHARE hoặc REVIEW). Trang chi tiết địa điểm gọi postType=REVIEW."
           },
           {
             "name": "actingFanpageId",
@@ -562,7 +758,8 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
-        }
+        },
+        "x-implementation-status": "implemented"
       }
     },
     "/api/places/{id}/rating": {
@@ -639,7 +836,8 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
-        }
+        },
+        "x-implementation-status": "implemented"
       }
     },
     "/api/places/{id}/attributes": {
@@ -719,7 +917,8 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
-        }
+        },
+        "x-implementation-status": "planned-sprint-3"
       }
     },
     "/api/place-proposals": {
@@ -840,6 +1039,142 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-implementation-status": "implemented"
+      },
+      "get": {
+        "tags": [
+          "Proposal"
+        ],
+        "operationId": "listPendingProposals",
+        "summary": "Admin xem hàng chờ đề xuất địa điểm đang PENDING",
+        "description": "Chỉ ADMIN. Trả danh sách đề xuất PENDING sắp theo thời gian tạo tăng dần; User thường nhận 403.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/Size"
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "x-srs-references": [
+          "FR-06",
+          "PB-12",
+          "PB-15"
+        ],
+        "responses": {
+          "200": {
+            "description": "Thành công.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalListEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/place-proposals/mine": {
+      "get": {
+        "tags": [
+          "Proposal"
+        ],
+        "operationId": "listMyPendingProposals",
+        "summary": "Xem các đề xuất địa điểm PENDING của chính người gọi",
+        "description": "User đã đăng nhập. Dùng cho composer chọn đề xuất chờ duyệt của chính mình khi tạo SHARE/REVIEW.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/Size"
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "x-srs-references": [
+          "FR-05",
+          "FR-08",
+          "PB-16",
+          "PB-17"
+        ],
+        "responses": {
+          "200": {
+            "description": "Thành công.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalListEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/place-proposals/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Proposal"
+        ],
+        "operationId": "getPlaceProposal",
+        "summary": "Xem chi tiết đề xuất địa điểm",
+        "description": "Chỉ người đề xuất hoặc ADMIN được xem; người dùng khác nhận 404.",
+        "x-implementation-status": "implemented",
+        "x-srs-references": [
+          "FR-05",
+          "FR-06",
+          "PB-12",
+          "PB-15"
+        ],
+        "responses": {
+          "200": {
+            "description": "Thành công.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -979,7 +1314,8 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
-        }
+        },
+        "x-implementation-status": "implemented"
       }
     },
     "/api/posts": {
@@ -1199,7 +1535,8 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
-        }
+        },
+        "x-implementation-status": "implemented"
       }
     },
     "/api/posts/{id}": {
@@ -1270,7 +1607,8 @@
                         },
                         "review": {
                           "authorScore": 4
-                        }
+                        },
+                        "version": 1
                       },
                       "timestamp": "2026-11-16T02:00:00Z"
                     }
@@ -1309,6 +1647,34 @@
                         "accessMode": "OWNER_STATE"
                       },
                       "timestamp": "2026-11-16T02:00:00Z"
+                    }
+                  },
+                  "legacyCustom": {
+                    "value": {
+                      "success": true,
+                      "message": "OK",
+                      "data": {
+                        "id": "post-legacy-custom-1",
+                        "authorId": "user-1",
+                        "content": "Bài viết cũ chia sẻ tùy chỉnh trước khi có Place",
+                        "mediaUrls": [],
+                        "privacy": "CUSTOM",
+                        "customAudienceUserIds": [
+                          "user-allowed"
+                        ],
+                        "taggedUserIds": [],
+                        "groupId": null,
+                        "pageId": null,
+                        "sharedPostId": null,
+                        "sharedReelId": null,
+                        "commentCount": 0,
+                        "reactionCount": 0,
+                        "shareCount": 0,
+                        "pinned": false,
+                        "createdAt": "2026-10-01T08:00:00Z",
+                        "updatedAt": "2026-10-01T08:00:00Z"
+                      },
+                      "timestamp": "2026-11-24T19:00:00Z"
                     }
                   }
                 }
@@ -1352,7 +1718,8 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
-        }
+        },
+        "x-implementation-status": "implemented"
       },
       "put": {
         "tags": [
@@ -1434,7 +1801,8 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
-        }
+        },
+        "x-implementation-status": "implemented"
       },
       "delete": {
         "tags": [
@@ -1474,7 +1842,8 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
-        }
+        },
+        "x-implementation-status": "implemented"
       }
     },
     "/api/posts/{id}/visibility": {
@@ -1566,7 +1935,8 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
-        }
+        },
+        "x-implementation-status": "implemented"
       }
     },
     "/api/shares/{id}": {
@@ -1657,7 +2027,8 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
-        }
+        },
+        "x-implementation-status": "planned-sprint-3"
       }
     },
     "/api/reviews/{id}": {
@@ -1788,7 +2159,8 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
-        }
+        },
+        "x-implementation-status": "planned-sprint-3"
       }
     },
     "/api/reviews/{id}/community-rating": {
@@ -1934,7 +2306,8 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
-        }
+        },
+        "x-implementation-status": "planned-sprint-3"
       }
     },
     "/api/reviews/{id}/rating-summary": {
@@ -2041,7 +2414,8 @@
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
-        }
+        },
+        "x-implementation-status": "planned-sprint-3"
       }
     }
   },
@@ -2092,6 +2466,17 @@
           "maxLength": 128
         },
         "description": "Cùng actor/method/đích/key và payload thì replay kết quả trước. Cùng key khác payload trả 409. Backend cần đưa header vào CORS."
+      },
+      "OptionalIdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "description": "Tùy chọn chống gửi trùng ở client; PATCH /api/places/{id} hiện không bắt buộc header này."
       }
     },
     "responses": {
@@ -3189,7 +3574,10 @@
             "format": "date-time"
           },
           "updatedAt": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "sharedPostId": {
@@ -3301,6 +3689,10 @@
           "publishedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
           },
           "accessMode": {
             "const": "FULL"
@@ -3438,6 +3830,9 @@
           },
           {
             "$ref": "#/components/schemas/AnonymousReview"
+          },
+          {
+            "$ref": "#/components/schemas/PlacePostEntity"
           }
         ]
       },
@@ -4564,6 +4959,241 @@
           "message",
           "timestamp"
         ]
+      },
+      "Category": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "description": "Một trong 3 lĩnh vực Place hỗ trợ MVP (cafe, restaurant-food, fashion-store)."
+      },
+      "AttributeDefinition": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "description": "Thuộc tính chuyên sâu chuẩn SRS §6.1 gắn với category chính của Place."
+      },
+      "PlacePostEntity": {
+        "type": "object",
+        "required": [
+          "id",
+          "authorId",
+          "privacy",
+          "postType",
+          "placeId"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "authorId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mediaUrls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "privacy": {
+            "$ref": "#/components/schemas/Visibility"
+          },
+          "customAudienceUserIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "taggedUserIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "groupId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pageId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sharedPostId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sharedReelId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commentCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reactionCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "shareCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "postType": {
+            "type": "string",
+            "enum": [
+              "SHARE",
+              "REVIEW"
+            ]
+          },
+          "placeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "not": {
+          "required": [
+            "accessMode"
+          ]
+        },
+        "description": "Wire shape bài gắn Place đã xuất bản trả về từ danh sách GET /api/places/{id}/posts, /api/feed/me và /api/posts/batch (Sprint 2)."
+      },
+      "CategoryListEnvelope": {
+        "type": "object",
+        "required": [
+          "success",
+          "message",
+          "data",
+          "timestamp"
+        ],
+        "properties": {
+          "success": {
+            "const": true
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Category"
+            }
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AttributeListEnvelope": {
+        "type": "object",
+        "required": [
+          "success",
+          "message",
+          "data",
+          "timestamp"
+        ],
+        "properties": {
+          "success": {
+            "const": true
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttributeDefinition"
+            }
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ProposalListEnvelope": {
+        "type": "object",
+        "required": [
+          "success",
+          "message",
+          "data",
+          "timestamp"
+        ],
+        "properties": {
+          "success": {
+            "const": true
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Proposal"
+            }
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       }
     }
   },

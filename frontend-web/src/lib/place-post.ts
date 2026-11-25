@@ -45,6 +45,8 @@ export function audienceToVisibility(audience?: string | null): PostVisibility {
 export function visibilityLabel(visibility?: string | null): string {
   if (visibility === "PUBLIC" || visibility === "Public") return "Công khai";
   if (visibility === "FRIENDS" || visibility === "Friends") return "Bạn bè";
+  if (visibility === "PRIVATE" || visibility === "Only Me") return "Chỉ mình tôi";
+  if (visibility === "CUSTOM" || visibility === "Custom") return "Tùy chỉnh";
   return visibility || "";
 }
 

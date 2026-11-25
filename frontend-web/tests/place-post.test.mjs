@@ -163,3 +163,29 @@ test('PB-17 AC6: optional REVIEW attributes omit unrated/removed entries and nev
     attributes: [{ attributeId: 'drink-quality', score: 6 }],
   }), /1 đến 5/);
 });
+
+test('PB-20 AC1/AC5: legacy PRIVATE and CUSTOM posts keep original privacy without Place coercion', () => {
+  const legacyPrivate = { id: 'legacy-priv', authorId: 'user-1', content: 'Riêng tư cũ', privacy: 'PRIVATE' };
+  const legacyCustom = { id: 'legacy-cust', authorId: 'user-1', content: 'Tùy chỉnh cũ', privacy: 'CUSTOM', customAudienceUserIds: ['user-3'] };
+
+  const mappedPrivate = toPost(legacyPrivate, [], 'user-1');
+  assert.equal(mappedPrivate.placeId, undefined);
+  assert.equal(mappedPrivate.postType, undefined);
+  assert.equal(mappedPrivate.audience, 'Only Me');
+  assert.equal(visibilityLabel(mappedPrivate.audience), 'Chỉ mình tôi');
+
+  const mappedCustom = toPost(legacyCustom, [], 'user-1');
+  assert.equal(mappedCustom.placeId, undefined);
+  assert.equal(mappedCustom.postType, undefined);
+  assert.equal(mappedCustom.audience, 'Custom');
+  assert.equal(visibilityLabel(mappedCustom.audience), 'Tùy chỉnh');
+
+  // normalizePostDto extracts authorId cleanly from PlaceLinkedPostDto (used by addComment).
+  const typedRead = {
+    postId: 'typed-1', postType: 'SHARE', visibility: 'PUBLIC', placeId: 'place-1',
+    publishStatus: 'PUBLISHED', publishedAt: '2026-11-24T10:00:00Z', version: 1,
+    author: { id: 'user-9' }, content: 'Chia sẻ', mediaUrls: [],
+  };
+  assert.equal(normalizePostDto(typedRead).authorId, 'user-9');
+  assert.equal(normalizePostDto(typedRead).version, 1);
+});
