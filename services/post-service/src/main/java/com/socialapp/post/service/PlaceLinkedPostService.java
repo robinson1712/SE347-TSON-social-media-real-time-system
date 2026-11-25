@@ -189,11 +189,23 @@ public class PlaceLinkedPostService {
     }
 
     private Map<String, Object> ownerState(Map<String, Object> row) {
-        return Map.of("postId", row.get("id"), "postType", row.get("post_type"), "visibility", row.get("privacy"),
-                row.get("place_id") == null ? "placeProposalId" : "placeId",
-                row.get("place_id") == null ? row.get("place_proposal_id") : row.get("place_id"),
-                "publishStatus", row.get("publish_status"), "editCount", row.get("effective_edits"),
-                "version", row.get("version"), "accessMode", "OWNER_STATE");
+        var state = new LinkedHashMap<String, Object>();
+        state.put("postId", row.get("id"));
+        state.put("postType", row.get("post_type"));
+        state.put("visibility", row.get("privacy"));
+        state.put(row.get("place_id") == null ? "placeProposalId" : "placeId",
+                row.get("place_id") == null ? row.get("place_proposal_id") : row.get("place_id"));
+        state.put("publishStatus", row.get("publish_status"));
+        state.put("editCount", row.get("effective_edits"));
+        state.put("version", row.get("version"));
+        state.put("accessMode", "OWNER_STATE");
+        if (row.get("discard_reason") != null) {
+            state.put("discardReason", row.get("discard_reason"));
+        }
+        if (row.get("discard_retry_at") != null) {
+            state.put("retryAt", ((java.sql.Timestamp) row.get("discard_retry_at")).toInstant().toString());
+        }
+        return state;
     }
 
     private String serialize(Object value) {

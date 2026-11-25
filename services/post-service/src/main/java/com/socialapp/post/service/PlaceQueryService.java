@@ -57,10 +57,20 @@ public class PlaceQueryService {
                 PageRequest.of(page, size)));
     }
 
-    @Transactional
-    public PlaceResponse updatePlace(String id, PlacePatchRequest patch) {
+    public void requireAdmin() {
         if (!CurrentUserContext.isAuthenticated()) throw new UnauthorizedException("Authentication required");
         if (!isAdmin()) throw new ForbiddenException("Admin role required");
+    }
+
+    @Transactional
+    public PlaceResponse deletePlace(String id) {
+        requireAdmin();
+        return places.archive(id);
+    }
+
+    @Transactional
+    public PlaceResponse updatePlace(String id, PlacePatchRequest patch) {
+        requireAdmin();
         if (patch == null || (patch.name() == null && patch.primaryCategoryId() == null
                 && patch.secondaryCategoryIds() == null && patch.businessStatus() == null && patch.location() == null)) {
             throw new BadRequestException("At least one Place field is required");

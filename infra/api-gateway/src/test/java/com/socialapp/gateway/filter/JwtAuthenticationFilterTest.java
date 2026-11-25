@@ -202,10 +202,11 @@ class JwtAuthenticationFilterTest {
     @Test
     void optionalAuthDoesNotApplyToPlaceWritesOrUnknownChildRoutes() {
         var write = MockServerWebExchange.from(MockServerHttpRequest.patch("/api/places/branch-a").build());
+        var remove = MockServerWebExchange.from(MockServerHttpRequest.delete("/api/places/branch-a").build());
         var child = MockServerWebExchange.from(MockServerHttpRequest.get("/api/places/branch-a/private").build());
         var categoryWrite = MockServerWebExchange.from(MockServerHttpRequest.post("/api/categories").build());
         var categoryChild = MockServerWebExchange.from(MockServerHttpRequest.get("/api/categories/cafe").build());
-        for (var exchange : List.of(write, child, categoryWrite, categoryChild)) {
+        for (var exchange : List.of(write, remove, child, categoryWrite, categoryChild)) {
             filter.filter(exchange, chain).block();
             assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         }

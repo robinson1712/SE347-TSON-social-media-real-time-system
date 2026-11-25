@@ -881,6 +881,12 @@
                     }
                   }
                 },
+                "approveAndLinkExistingPlace": {
+                  "value": {
+                    "decision": "APPROVE",
+                    "targetPlaceId": "place-25"
+                  }
+                },
                 "reject": {
                   "value": {
                     "decision": "REJECT",
@@ -2587,7 +2593,24 @@
               }
             },
             "additionalProperties": false,
-            "description": "Có thể dùng vị trí đã có đủ địa chỉ và tọa độ nếu Admin kiểm và xác nhận. Gửi location để bổ sung hoặc hiệu chỉnh. Backend kiểm đủ dữ liệu trước khi duyệt."
+            "description": "Duyệt đề xuất để tạo Place mới. Có thể dùng vị trí đã có đủ địa chỉ và tọa độ nếu Admin kiểm và xác nhận, hoặc gửi location để bổ sung/hiệu chỉnh."
+          },
+          {
+            "type": "object",
+            "required": [
+              "decision",
+              "targetPlaceId"
+            ],
+            "properties": {
+              "decision": {
+                "const": "APPROVE"
+              },
+              "targetPlaceId": {
+                "$ref": "#/components/schemas/Id"
+              }
+            },
+            "additionalProperties": false,
+            "description": "Duyệt đề xuất và liên kết vào một Place đã tồn tại (PB-15 AC3). Không gửi kèm location."
           },
           {
             "type": "object",
@@ -4089,6 +4112,11 @@
               "PROPOSAL_REJECTED",
               "REVIEW_COOLDOWN"
             ]
+          },
+          "retryAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Thời điểm sớm nhất được tạo REVIEW mới khi discardReason là REVIEW_COOLDOWN."
           }
         },
         "required": [

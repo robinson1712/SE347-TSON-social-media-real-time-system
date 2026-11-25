@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.util.MultiValueMap;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -87,6 +88,7 @@ public class PlaceController {
 
     @PatchMapping("/{id}")
     public ApiResponse<PlaceResponse> updatePlace(@PathVariable String id, @RequestBody JsonNode body) {
+        places.requireAdmin();
         if (body == null || !body.isObject() || body.isEmpty()) throw new BadRequestException("Invalid Place patch");
         Set<String> allowed = Set.of("name", "primaryCategoryId", "secondaryCategoryIds", "businessStatus", "location");
         body.fieldNames().forEachRemaining(key -> {
@@ -121,5 +123,10 @@ public class PlaceController {
             throw new BadRequestException("Invalid Place patch");
         }
         return ApiResponse.success(places.updatePlace(id, patch));
+    }
+
+    @DeleteMapping("/{id}")
+    public ApiResponse<PlaceResponse> deletePlace(@PathVariable String id) {
+        return ApiResponse.success(places.deletePlace(id));
     }
 }

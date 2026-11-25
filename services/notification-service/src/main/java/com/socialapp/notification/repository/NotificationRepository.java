@@ -6,6 +6,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.mongodb.repository.MongoRepository;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface NotificationRepository extends MongoRepository<Notification, String> {
 
@@ -14,4 +15,6 @@ public interface NotificationRepository extends MongoRepository<Notification, St
     List<Notification> findByRecipientIdAndReadFalse(String recipientId);
 
     long countByRecipientIdAndReadFalse(String recipientId);
+
+    Optional<Notification> findBySourceEventId(String sourceEventId);
 }
