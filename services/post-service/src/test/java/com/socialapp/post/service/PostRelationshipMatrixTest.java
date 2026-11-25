@@ -125,6 +125,25 @@ class PostRelationshipMatrixTest {
         verify(postRepository, never()).findByAuthorId(any(), any());
     }
 
+    @Test
+    void legacyCustomPostAllowedWhenRelationshipNotBlockedAndPlaceLinkedFailsClosedOnNull() {
+        Post legacyCustom = existingPost("legacy-custom", "author");
+        legacyCustom.setPrivacy(Privacy.CUSTOM);
+        legacyCustom.setCustomAudienceUserIds(List.of("allowed-viewer"));
+        Post placePublic = existingPost("place-public", "author");
+        placePublic.setPrivacy(Privacy.PUBLIC);
+
+        when(postRepository.findById("legacy-custom")).thenReturn(java.util.Optional.of(legacyCustom));
+        when(postRepository.isPlaceLinked("legacy-custom")).thenReturn(false);
+        when(postRepository.findById("place-public")).thenReturn(java.util.Optional.of(placePublic));
+        when(postRepository.isPlaceLinked("place-public")).thenReturn(true);
+        when(relationships.get("author", "allowed-viewer")).thenReturn(null);
+
+        assertThat(postService.getVisiblePost("legacy-custom", "allowed-viewer")).isSameAs(legacyCustom);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> postService.getVisiblePost("place-public", "allowed-viewer"))
+                .isInstanceOf(com.socialapp.common.exception.ResourceNotFoundException.class);
+    }
+
     private static Post existingPost(String id, String authorId) {
         return Post.builder()
                 .id(id)

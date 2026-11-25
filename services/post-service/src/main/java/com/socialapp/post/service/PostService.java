@@ -207,7 +207,7 @@ public class PostService {
         String viewer = blankToNull(CurrentUserContext.getUserId());
         if (viewer != null && !authorId.equals(viewer) && typedRelationships != null) {
             var relationship = resolveRelationship(authorId, viewer);
-            if (relationship == null || relationship.blocked()) {
+            if (relationship != null && relationship.blocked()) {
                 return Page.empty(pageable);
             }
             Page<Post> page = postRepository.findByAuthorId(authorId, pageable);
@@ -338,11 +338,10 @@ public class PostService {
     private boolean canView(Post post, String viewerId) {
         if (postRepository.isUnpublished(post.getId())) return false;
         com.socialapp.post.client.PostRelationshipClient.Relationship relationship = null;
-        if (viewerId != null && !post.getAuthorId().equals(viewerId)
-                && (postRepository.isPlaceLinked(post.getId()) || typedRelationships != null)
-                && typedRelationships != null) {
+        if (viewerId != null && !post.getAuthorId().equals(viewerId) && typedRelationships != null) {
+            boolean placeLinked = postRepository.isPlaceLinked(post.getId());
             relationship = resolveRelationship(post.getAuthorId(), viewerId);
-            if (relationship == null || relationship.blocked()) return false;
+            if (relationship == null ? placeLinked : relationship.blocked()) return false;
         }
         return canViewWithRelationship(post, viewerId, relationship);
     }
@@ -377,7 +376,7 @@ public class PostService {
             return typedRelationships.get(authorId, viewerId);
         } catch (RuntimeException failure) {
             // Fail closed when relationship verification fails so errors never widen access.
-            return null;
+            return new com.socialapp.post.client.PostRelationshipClient.Relationship(true, false);
         }
     }
 
