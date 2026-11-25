@@ -188,6 +188,43 @@ async def run(browser):
     await browser.evaluate("sessionStorage.removeItem('pb13-maps-mode')")
     print("PASS PB-14 AC3 transient Maps error preserves Place content/address and recovers on retry", flush=True)
 
+    await navigate(browser, "/places", "#place-search-input")
+    await poll(browser, "document.querySelectorAll('#place-search-results [data-place-id]').length === 10"
+               " && document.querySelector('#place-search-page')?.textContent === 'Trang 1/2'",
+               "guest sees the first page of approved Places", 20)
+    await input_text(browser, "#place-search-input", "ca phe soc")
+    await click(browser, "#place-search-submit")
+    await poll(browser, "location.search === '?q=ca+phe+soc'"
+               " && [...document.querySelectorAll('#place-search-results [data-place-id]')].map(e => e.dataset.placeId).join() === 'place-soc,place-soc-closed'"
+               " && document.querySelector('#place-search-results').textContent.includes('Tạm đóng cửa')",
+               "accent-insensitive name search keeps each branch", 20)
+    await input_text(browser, "#place-search-input", "Lê Lợi")
+    await click(browser, "#place-search-submit")
+    await poll(browser, "[...document.querySelectorAll('#place-search-results [data-place-id]')].map(e => e.dataset.placeId).join() === 'place-soc'",
+               "address search returns the branch at that address", 20)
+    await input_text(browser, "#place-search-input", "yên tĩnh")
+    await click(browser, "#place-search-submit")
+    await poll(browser, "document.querySelector('#place-search-empty')?.textContent.includes('yên tĩnh')"
+               " && !document.querySelector('#place-search-results')", "no match shows a clear empty state", 20)
+    await input_text(browser, "#place-search-input", "highlands")
+    await click(browser, "#place-search-submit")
+    await poll(browser, "document.querySelector('#place-search-page')?.textContent === 'Trang 1/2'", "first results page", 20)
+    first_page = await browser.evaluate("[...document.querySelectorAll('#place-search-results [data-place-id]')].map(e => e.dataset.placeId)")
+    await click(browser, "#place-search-next")
+    await poll(browser, "location.search === '?q=highlands&page=1' && document.querySelector('#place-search-page')?.textContent === 'Trang 2/2'"
+               " && document.querySelector('#place-search-next').disabled", "second results page", 20)
+    second_page = await browser.evaluate("[...document.querySelectorAll('#place-search-results [data-place-id]')].map(e => e.dataset.placeId)")
+    assert len(first_page) == 10 and len(second_page) == 2 and not set(first_page) & set(second_page), (first_page, second_page)
+    await input_text(browser, "#place-search-input", "CAFE TU SE347")
+    await click(browser, "#place-search-submit")
+    await poll(browser, "document.querySelector('[data-place-id=\"place-test\"] a')", "search result for the test Place", 20)
+    await click(browser, '[data-place-id="place-test"] a')
+    await poll(browser, "location.pathname === '/places/place-test'", "result opens its own branch ID", 20)
+    await check_place_content(browser)
+    searches = [r for r in control("/__test/state")["requests"] if r["path"] == "/api/places"]
+    assert searches and all(r["viewer"] == "guest" for r in searches)
+    print("PASS PB-25 guest searches Places by name or address with accents, empty state and stable pages", flush=True)
+
     await navigate(browser, "/login", "#login-email")
     await click(browser, '[aria-label="Hiện mật khẩu"]')
     await poll(browser, 'document.querySelector("#login-password").type === "text"', "login controls hydrated", 20)

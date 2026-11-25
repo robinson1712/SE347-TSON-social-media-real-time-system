@@ -254,7 +254,7 @@
               "type": "string",
               "maxLength": 200
             },
-            "description": "Tên hoặc địa chỉ."
+            "description": "Tên hoặc địa chỉ của chi nhánh. Khớp chuỗi con sau khi chuẩn hóa cả hai phía: Unicode NFC, bỏ dấu tiếng Việt, đ/Đ → d, không phân biệt hoa/thường, gộp khoảng trắng. Không khớp nội dung bài viết/REVIEW, không dùng Google Places. Chỉ trả Place recordStatus=ACTIVE; sắp xếp ổn định: khớp tên trước, rồi theo tên chuẩn hóa và id. Rỗng hoặc toàn khoảng trắng = không lọc theo từ khóa."
           },
           {
             "name": "categoryId",

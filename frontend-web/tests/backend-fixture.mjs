@@ -316,9 +316,26 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         entry.status = 200; reply(200, attrs); return;
       }
       if (method === 'GET' && path === '/api/places') {
-        const q = (url.searchParams.get('q') || '').toLowerCase();
-        const all = state.places.filter(p => p.recordStatus === 'ACTIVE');
-        entry.status = 200; reply(200, page(all.filter(p => !q || p.name.toLowerCase().includes(q) || (p.location?.address || '').toLowerCase().includes(q)), url.searchParams)); return;
+        valid(!token || validTokens.includes(token), 'Invalid access token', 401);
+        const viewer = token ? token.replace('access-', '') : null;
+        entry.viewer = viewer || 'guest';
+        entry.status = 200;
+        // Same rule as the backend: NFC, no Vietnamese marks, đ -> d, lower case, single spaces; name/address only.
+        const fold = value => String(value ?? '').normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
+        const location = (address, latitude = 10.77, longitude = 106.69) => ({ address, latitude, longitude });
+        // Places created in this run (state.places) plus fixed branches used by the search page checks.
+        const searchable = [
+          ...state.places.filter(place => place.recordStatus === 'ACTIVE'),
+          { id: 'place-soc', name: 'Cà phê Sóc', primaryCategoryId: 'cafe', secondaryCategoryIds: [], businessStatus: 'ACTIVE', recordStatus: 'ACTIVE', location: location('12 Lê Lợi, Quận 1') },
+          { id: 'place-soc-closed', name: 'Cà Phê SÓC', primaryCategoryId: 'cafe', secondaryCategoryIds: [], businessStatus: 'TEMPORARILY_CLOSED', recordStatus: 'ACTIVE', location: location('88 Nguyễn Huệ, Quận 1') },
+          ...Array.from({ length: 12 }, (_, i) => ({ id: 'place-chain-' + String(i).padStart(2, '0'), name: 'Highlands Coffee', primaryCategoryId: 'cafe', secondaryCategoryIds: [], businessStatus: 'ACTIVE', recordStatus: 'ACTIVE', location: location((100 + i) + ' Lê Văn Sỹ') })),
+        ].filter((place, index, all) => all.findIndex(other => other.id === place.id) === index);
+        const keyword = fold(url.searchParams.get('q'));
+        const matches = searchable
+          .filter(place => !keyword || fold(place.name).includes(keyword) || fold(place.location?.address).includes(keyword))
+          .sort((a, b) => fold(a.name).localeCompare(fold(b.name)) || a.id.localeCompare(b.id));
+        reply(200, page(matches, url.searchParams));
+        return;
       }
       const publicPlace = method === 'GET' && path.match(/^\/api\/places\/([^/]+)(?:\/(posts|rating))?$/);
       if (publicPlace) {

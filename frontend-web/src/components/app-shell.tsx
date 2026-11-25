@@ -15,6 +15,7 @@ import {
   Send,
   LogOut,
   MapPin,
+  Search,
 } from "lucide-react";
 import { Button } from "./ui/button";
 import { useSocial } from "./social-provider";
@@ -41,6 +42,7 @@ const destinations = [
   ["friends", "Friends", Users],
   ["notifications", "Notifications", Bell],
   ["settings", "Settings", Settings],
+  ["places", "Tìm địa điểm", Search],
   ["place-proposals/new", "Đề xuất địa điểm", MapPin],
 ] as const;
 function ShareFlightOverlay({
@@ -130,7 +132,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     currentPath = useRef(pathname),
     returning = useRef(false),
     screenMotion = useAnimationControls();
-  const publicPlace = /^\/places\/[^/]+\/?$/.test(pathname);
+  const publicPlace = /^\/places(?:\/[^/]+)?\/?$/.test(pathname);
   const [returnPaths, setReturnPaths] = useState<Record<string, string>>({});
   const [pending, setPending] = useState("");
   const pendingRef = useRef(false);

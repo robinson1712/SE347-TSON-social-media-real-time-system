@@ -4,6 +4,7 @@ import com.socialapp.post.dto.AttributeResponse;
 import com.socialapp.post.dto.CategoryResponse;
 import com.socialapp.post.dto.PlaceResponse;
 import com.socialapp.post.dto.PlaceRatingResponse;
+import com.socialapp.post.search.PlaceSearchText;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -23,6 +24,8 @@ import java.util.Optional;
 
 @Repository
 public class PlaceReadRepository {
+    private static final String NORMALIZED_NAME = PlaceSearchText.sql("p.name");
+    private static final String NORMALIZED_ADDRESS = PlaceSearchText.sql("p.address");
     private final JdbcTemplate jdbc;
     private final String byId;
     private final String projection;
@@ -95,14 +98,27 @@ public class PlaceReadRepository {
         }, id);
     }
 
+    /**
+     * PB-25: keyword matches only the branch's own name or address after
+     * {@link PlaceSearchText} normalisation (accents, đ, case, spaces). Review
+     * content, Fanpage/brand data and external providers are never consulted.
+     * Only ACTIVE records (approved Places) are returned; proposals live in
+     * another table. Order is deterministic so pages never repeat an ID: name
+     * matches first, then normalised name, then ID.
+     */
     public Page<PlaceResponse> searchVisible(String query, String categoryId, PageRequest page) {
         var parameters = new MapSqlParameterSource().addValue("limit", page.getPageSize())
                 .addValue("offset", page.getOffset());
         var where = new StringBuilder(visiblePlaces);
-        if (query != null && !query.isEmpty()) {
+        String keyword = PlaceSearchText.normalize(query);
+        String order = " order by " + NORMALIZED_NAME + ", p.id";
+        if (!keyword.isEmpty()) {
             // strpos treats %, _ and backslashes literally, unlike LIKE.
-            where.append(" and (strpos(lower(p.name), lower(:q)) > 0 or strpos(lower(p.address), lower(:q)) > 0)");
-            parameters.addValue("q", query);
+            where.append(" and (strpos(").append(NORMALIZED_NAME).append(", :q) > 0 or strpos(")
+                    .append(NORMALIZED_ADDRESS).append(", :q) > 0)");
+            order = " order by case when strpos(" + NORMALIZED_NAME + ", :q) > 0 then 0 else 1 end, "
+                    + NORMALIZED_NAME + ", p.id";
+            parameters.addValue("q", keyword);
         }
         if (categoryId != null) {
             where.append(" and (p.primary_category_id = :categoryId or exists (select 1 from ")
@@ -111,7 +127,7 @@ public class PlaceReadRepository {
             parameters.addValue("categoryId", categoryId);
         }
         long total = namedJdbc.queryForObject("select count(*)" + where, parameters, Long.class);
-        var content = namedJdbc.query(projection + where + " order by lower(p.name), p.id limit :limit offset :offset",
+        var content = namedJdbc.query(projection + where + order + " limit :limit offset :offset",
                 parameters, PLACE_MAPPER);
         return new PageImpl<>(content, page, total);
     }
