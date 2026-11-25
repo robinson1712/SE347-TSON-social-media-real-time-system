@@ -263,7 +263,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       const token = req.headers.authorization?.replace(/^Bearer /, '');
       if (method === 'GET' && path === '/api/places') {
         const q = (url.searchParams.get('q') || '').toLowerCase();
-        const all = [{ id: 'place-test', name: 'Café từ SE347', primaryCategoryId: 'cafe', businessStatus: 'ACTIVE', recordStatus: 'ACTIVE', location: { address: '268 Lý Thường Kiệt', latitude: null, longitude: null } }];
+        const all = [{ id: 'place-test', name: 'Café từ SE347', primaryCategoryId: 'cafe', businessStatus: 'ACTIVE', recordStatus: 'ACTIVE', location: { address: '268 Lý Thường Kiệt', latitude: 10.7735, longitude: 106.659 } }];
         entry.status = 200; reply(200, page(all.filter(p => !q || p.name.toLowerCase().includes(q)), url.searchParams)); return;
       }
       const publicPlace = method === 'GET' && path.match(/^\/api\/places\/([^/]+)(?:\/(posts|rating))?$/);
@@ -272,7 +272,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         valid(publicPlace[1] === 'place-test', 'Place not found', 404);
         entry.viewer = token ? token.replace('access-', '') : 'guest';
         entry.status = 200;
-        const detail = { id: 'place-test', name: 'Café từ SE347', location: { address: '268 Lý Thường Kiệt' } };
+        const detail = { id: 'place-test', name: 'Café từ SE347', primaryCategoryId: 'cafe', secondaryCategoryIds: [], businessStatus: 'ACTIVE', recordStatus: 'ACTIVE', location: { address: '268 Lý Thường Kiệt', latitude: 10.7735, longitude: 106.659 } };
         const review = { postId: 'review-test', postType: 'REVIEW', content: 'Đánh giá từ dữ liệu ứng dụng' };
         const placeRead = publicPlace[2];
         const shares = Array.from({ length: 20 }, (_, i) => ({ postId: String(i), postType: 'SHARE' }));
