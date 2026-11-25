@@ -11,6 +11,7 @@ import Link from "next/link";
 import { motion } from "motion/react";
 import {
   ChevronDown,
+  ChevronRight,
   Clock,
   Star,
   FileText,
@@ -49,9 +50,20 @@ import { useSocial } from "@/components/social-provider";
 import { emojiGroups, normalize } from "@/lib/data";
 import type { Attachment } from "@/lib/types";
 import { assetUrl } from "@/lib/adapters";
-import { api } from "@/lib/api-client";
-import type { PageDto, PlaceDto, ProposalDto } from "@/lib/backend";
-import { composerAudiences, placeAudience, postKinds, type PlaceTarget } from "@/lib/place-post";
+import { api, ApiError } from "@/lib/api-client";
+import type { AttributeDto, PageDto, PlaceDto, ProposalDto } from "@/lib/backend";
+import {
+  audienceToVisibility,
+  composerAudiences,
+  parseScoreInput,
+  placeAudience,
+  postKinds,
+  validatePlaceLinkedDraft,
+  visibilityLabel,
+  type ComposerFieldErrors,
+  type PlaceTarget,
+  type ReviewAttributeDraft,
+} from "@/lib/place-post";
 
 const emojis = emojiGroups.flatMap(([id, , group, records]) =>
   records.split("|").map((record) => {
@@ -205,7 +217,7 @@ function EmojiPicker({
   );
 }
 
-/** PB-16: pick the Place (or one of the author's pending Proposals) the Post is linked to. */
+/** PB-16 / PB-17: pick the Place (or one of the author's pending Proposals) the Post is linked to. */
 function LocationDialog({
   selected,
   onSelect,
@@ -332,7 +344,13 @@ function LocationDialog({
                 className="location-option h-auto whitespace-normal"
                 data-place-id={place.id}
                 aria-pressed={active}
-                onClick={() => choose({ kind: "place", id: place.id, name: place.name, detail: place.location?.address || undefined })}
+                onClick={() => choose({
+                  kind: "place",
+                  id: place.id,
+                  name: place.name,
+                  detail: place.location?.address || undefined,
+                  primaryCategoryId: place.primaryCategoryId,
+                })}
               >
                 <span className="location-pin" aria-hidden="true">
                   <MapPin />
@@ -358,7 +376,13 @@ function LocationDialog({
                 className="location-option h-auto whitespace-normal"
                 data-proposal-id={proposal.id}
                 aria-pressed={active}
-                onClick={() => choose({ kind: "proposal", id: proposal.id, name: proposal.name, detail: proposal.address || undefined })}
+                onClick={() => choose({
+                  kind: "proposal",
+                  id: proposal.id,
+                  name: proposal.name,
+                  detail: proposal.address || undefined,
+                  primaryCategoryId: proposal.primaryCategoryId,
+                })}
               >
                 <span className="location-pin" aria-hidden="true">
                   <Clock />
@@ -396,13 +420,142 @@ export function Composer({ visible }: { visible: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const publishingRef = useRef(false);
-  const { text, attachment, target, postType = "SHARE", score, audience: selectedAudience } = composerDraft;
-  const setText = (text: string) => setComposerDraft((draft) => ({ ...draft, text }));
-  const setAttachment = (attachment: Attachment | null) => setComposerDraft((draft) => ({ ...draft, attachment }));
-  const setTarget = (target: PlaceTarget | undefined) => setComposerDraft((draft) => ({ ...draft, target }));
-  const setPostType = (postType: "SHARE" | "REVIEW") => setComposerDraft((draft) => ({ ...draft, postType }));
-  const setScore = (score: number) => setComposerDraft((draft) => ({ ...draft, score }));
-  const setSelectedAudience = (audience: string | null) => setComposerDraft((draft) => ({ ...draft, audience }));
+  const [fieldErrors, setFieldErrors] = useState<ComposerFieldErrors>({});
+  const [submitError, setSubmitError] = useState<{ message: string; code?: string } | null>(null);
+  const [submitStatus, setSubmitStatus] = useState<{ message: string; publishStatus: string } | null>(null);
+  const [attributeCatalogs, setAttributeCatalogs] = useState<Record<string, AttributeDto[]>>({});
+  const [attributesLoadingCategory, setAttributesLoadingCategory] = useState<string | null>(null);
+  const [attributesLoadError, setAttributesLoadError] = useState("");
+  const seededCategoryRef = useRef<string | null>(null);
+
+  const {
+    text,
+    attachment,
+    target,
+    postType = "SHARE",
+    score,
+    scoreInput,
+    attributes = [],
+    attributesOpen = false,
+    audience: selectedAudience,
+  } = composerDraft;
+  const displayedScoreInput = scoreInput ?? (score !== undefined ? String(score) : "");
+  const categoryId = target?.primaryCategoryId;
+  const categoryAttributes = categoryId ? (attributeCatalogs[categoryId] ?? []) : [];
+  const activeAttributeIds = new Set(attributes.map((item) => item.attributeId));
+  const remainingAttributes = categoryAttributes.filter((item) => !activeAttributeIds.has(item.id));
+  const nextSuggestedAttribute = remainingAttributes[0];
+  const loadingAttributes = Boolean(categoryId && attributesLoadingCategory === categoryId);
+
+  const setText = (next: string) => {
+    setComposerDraft((draft) => ({ ...draft, text: next }));
+    setFieldErrors((prev) => (prev.content ? { ...prev, content: undefined } : prev));
+    setSubmitError(null);
+    setSubmitStatus(null);
+  };
+  const setAttachment = (next: Attachment | null) => {
+    setComposerDraft((draft) => ({ ...draft, attachment: next }));
+    setFieldErrors((prev) => (prev.content ? { ...prev, content: undefined } : prev));
+    setSubmitError(null);
+    setSubmitStatus(null);
+  };
+  const setTarget = (next: PlaceTarget | undefined) => {
+    const nextCategory = next?.primaryCategoryId;
+    const categoryChanged = nextCategory !== target?.primaryCategoryId;
+    if (categoryChanged) seededCategoryRef.current = null;
+    setComposerDraft((draft) => {
+      if (!categoryChanged) return { ...draft, target: next };
+      const cached = nextCategory ? attributeCatalogs[nextCategory] : undefined;
+      if (draft.attributesOpen && nextCategory && cached) {
+        seededCategoryRef.current = nextCategory;
+        return {
+          ...draft,
+          target: next,
+          attributes: cached.length ? [{ attributeId: cached[0].id, score: null }] : [],
+        };
+      }
+      return { ...draft, target: next, attributes: [] };
+    });
+    setFieldErrors((prev) => (prev.target || prev.attributes ? { ...prev, target: undefined, attributes: undefined } : prev));
+    setSubmitError(null);
+    setSubmitStatus(null);
+    setAttributesLoadError("");
+  };
+  const setPostType = (next: "SHARE" | "REVIEW") => {
+    setComposerDraft((draft) => ({ ...draft, postType: next }));
+    setFieldErrors((prev) => (next === "SHARE" ? { ...prev, score: undefined, attributes: undefined } : prev));
+    setSubmitError(null);
+    setSubmitStatus(null);
+  };
+  const setStarScore = (value: number) => {
+    setComposerDraft((draft) => ({ ...draft, score: value, scoreInput: String(value) }));
+    setFieldErrors((prev) => (prev.score ? { ...prev, score: undefined } : prev));
+    setSubmitError(null);
+    setSubmitStatus(null);
+  };
+  const handleScoreInputChange = (raw: string) => {
+    const parsed = parseScoreInput(raw);
+    setComposerDraft((draft) => ({
+      ...draft,
+      scoreInput: raw,
+      score: typeof parsed === "number" && Number.isInteger(parsed) && parsed >= 1 && parsed <= 5 ? parsed : undefined,
+    }));
+    setFieldErrors((prev) => (prev.score ? { ...prev, score: undefined } : prev));
+    setSubmitError(null);
+    setSubmitStatus(null);
+  };
+  const setSelectedAudience = (next: string | null) => {
+    setComposerDraft((draft) => ({ ...draft, audience: next }));
+    setSubmitError(null);
+  };
+  const toggleReviewAttributes = () => {
+    const nextOpen = !attributesOpen;
+    setAttributesLoadError("");
+    setComposerDraft((draft) => {
+      if (nextOpen && categoryId && attributeCatalogs[categoryId] && seededCategoryRef.current !== categoryId) {
+        seededCategoryRef.current = categoryId;
+        const catalog = attributeCatalogs[categoryId];
+        return {
+          ...draft,
+          attributesOpen: true,
+          attributes: draft.attributes?.length ? draft.attributes : catalog.length ? [{ attributeId: catalog[0].id, score: null }] : [],
+        };
+      }
+      return { ...draft, attributesOpen: nextOpen };
+    });
+  };
+  const setAttributeScore = (attributeId: string, value: number) => {
+    setComposerDraft((draft) => ({
+      ...draft,
+      attributes: (draft.attributes ?? []).map((item) =>
+        item.attributeId === attributeId ? { ...item, score: value } : item,
+      ),
+    }));
+    setFieldErrors((prev) => (prev.attributes ? { ...prev, attributes: undefined } : prev));
+    setSubmitError(null);
+  };
+  const removeAttribute = (attributeId: string) => {
+    setComposerDraft((draft) => ({
+      ...draft,
+      attributes: (draft.attributes ?? []).filter((item) => item.attributeId !== attributeId),
+    }));
+    setFieldErrors((prev) => (prev.attributes ? { ...prev, attributes: undefined } : prev));
+    setSubmitError(null);
+  };
+  const addNextAttribute = (attributeId?: string) => {
+    const candidate = attributeId
+      ? remainingAttributes.find((item) => item.id === attributeId)
+      : nextSuggestedAttribute;
+    if (!candidate) return;
+    setComposerDraft((draft) => {
+      const current: ReviewAttributeDraft[] = draft.attributes ?? [];
+      if (current.some((item) => item.attributeId === candidate.id)) return draft;
+      return { ...draft, attributes: [...current, { attributeId: candidate.id, score: null }] };
+    });
+    setFieldErrors((prev) => (prev.attributes ? { ...prev, attributes: undefined } : prev));
+    setSubmitError(null);
+  };
+
   const [keyboardFocus, setKeyboardFocus] = useState(false);
   // Place-linked Posts support Public/Friends only; narrower defaults fall back to Friends.
   const audience = placeAudience(selectedAudience ?? preferences.audience);
@@ -417,9 +570,9 @@ export function Composer({ visible }: { visible: boolean }) {
   useLayoutEffect(() => {
     if (!visible || !focusTarget.current) return;
     const { start, end } = selection.current;
-    const target =
+    const targetEl =
       focusTarget.current === "input" ? input.current : toggle.current;
-    target?.focus({ preventScroll: true });
+    targetEl?.focus({ preventScroll: true });
     if (focusTarget.current === "input")
       input.current?.setSelectionRange(start, end);
     focusTarget.current = null;
@@ -434,6 +587,47 @@ export function Composer({ visible }: { visible: boolean }) {
       }
     }
   }, [preview, releaseObjectURL]);
+
+  useEffect(() => {
+    if (!visible || !expanded || postType !== "REVIEW" || !attributesOpen || !categoryId) return;
+    if (attributeCatalogs[categoryId]) return;
+    const controller = new AbortController();
+    void Promise.resolve()
+      .then(() => {
+        if (!controller.signal.aborted) {
+          setAttributesLoadingCategory(categoryId);
+          setAttributesLoadError("");
+        }
+        return api.request<AttributeDto[]>(
+          `/api/categories/${encodeURIComponent(categoryId)}/attributes`,
+          { signal: controller.signal, retryRateLimit: true },
+        );
+      })
+      .then((items) => {
+        if (controller.signal.aborted) return;
+        setAttributeCatalogs((prev) => ({ ...prev, [categoryId]: items }));
+        setAttributesLoadingCategory((current) => (current === categoryId ? null : current));
+        if (seededCategoryRef.current !== categoryId) {
+          seededCategoryRef.current = categoryId;
+          setComposerDraft((draft) => {
+            if (draft.target?.primaryCategoryId !== categoryId) return draft;
+            if (draft.attributes && draft.attributes.length > 0) return draft;
+            return {
+              ...draft,
+              attributes: items.length ? [{ attributeId: items[0].id, score: null }] : [],
+            };
+          });
+        }
+      })
+      .catch((cause) => {
+        if (controller.signal.aborted) return;
+        setAttributesLoadingCategory((current) => (current === categoryId ? null : current));
+        setAttributesLoadError(
+          cause instanceof Error ? cause.message : "Không tải được danh sách thuộc tính chuyên sâu.",
+        );
+      });
+    return () => controller.abort();
+  }, [visible, expanded, postType, attributesOpen, categoryId, attributeCatalogs, setComposerDraft]);
 
   function rememberSelection() {
     if (input.current)
@@ -501,31 +695,70 @@ export function Composer({ visible }: { visible: boolean }) {
   async function publish() {
     if (publishingRef.current) return;
     const trimmed = text.trim();
-    if (!trimmed && !attachment) {
-      setToast("Type something or attach a file before sending", true);
-      input.current?.focus({ preventScroll: true });
+    const effectiveScore = displayedScoreInput.trim() ? parseScoreInput(displayedScoreInput) : score;
+    const errors = validatePlaceLinkedDraft({
+      postType,
+      target,
+      text: trimmed,
+      hasAttachment: Boolean(attachment),
+      score: effectiveScore,
+      attributes: postType === "REVIEW" ? attributes : undefined,
+    });
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      setSubmitError(null);
+      setSubmitStatus(null);
+      const firstError = errors.content || errors.target || errors.score || errors.attributes;
+      if (firstError) setToast(firstError, true);
+      if (errors.content) input.current?.focus({ preventScroll: true });
       return;
     }
-    if (!target) {
-      setToast("Chọn địa điểm hoặc đề xuất đang chờ duyệt cho bài viết.", true);
-      return;
-    }
-    if (postType === "REVIEW" && !score) {
-      setToast("Chọn điểm đánh giá từ 1 đến 5.", true);
-      return;
-    }
-    publishingRef.current = true; setPublishing(true);
+    setFieldErrors({});
+    setSubmitError(null);
+    setSubmitStatus(null);
+    publishingRef.current = true;
+    setPublishing(true);
     try {
-    const result = await createPost({ text: trimmed, attachment, audience, postType, target, score });
-    retireAttachment();
-    setComposerDraft((draft) => ({ ...draft, text: "", attachment: null, target: undefined, score: undefined }));
-    selection.current = { start: 0, end: 0 };
-    input.current?.focus({ preventScroll: true });
-    setToast(result.pending
-      ? `Đã lưu bài. Bài sẽ hiển thị khi đề xuất “${target.name}” được duyệt.`
-      : `🎉 Đã đăng bài tại ${target.name}!`, true);
-    } catch (cause) { setToast(cause instanceof Error ? cause.message : "Post could not be published. Your draft is kept.", true); }
-    finally { publishingRef.current = false; setPublishing(false); }
+      const result = await createPost({
+        text: trimmed,
+        attachment,
+        audience,
+        postType,
+        target,
+        score: postType === "REVIEW" ? effectiveScore : undefined,
+        attributes: postType === "REVIEW" ? attributes : undefined,
+      });
+      retireAttachment();
+      seededCategoryRef.current = null;
+      const targetName = target!.name;
+      setComposerDraft((draft) => ({
+        ...draft,
+        text: "",
+        attachment: null,
+        target: undefined,
+        score: undefined,
+        scoreInput: "",
+        attributes: [],
+        attributesOpen: false,
+      }));
+      selection.current = { start: 0, end: 0 };
+      input.current?.focus({ preventScroll: true });
+      if (result.pending) {
+        const pendingNotice = `Đã lưu bài ở trạng thái chờ duyệt (${result.publishStatus}). Bài sẽ chỉ hiển thị sau khi đề xuất “${targetName}” được duyệt và chưa xuất hiện trên feed công khai.`;
+        setSubmitStatus({ message: pendingNotice, publishStatus: result.publishStatus });
+        setToast(pendingNotice, true);
+      } else {
+        setToast(`🎉 Đã đăng bài tại ${targetName}!`, true);
+      }
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "Không thể gửi bài viết. Nội dung đã nhập vẫn được giữ lại.";
+      const code = cause instanceof ApiError ? cause.code : undefined;
+      setSubmitError({ message, code });
+      setToast(message, true);
+    } finally {
+      publishingRef.current = false;
+      setPublishing(false);
+    }
   }
 
   return (
@@ -584,307 +817,499 @@ export function Composer({ visible }: { visible: boolean }) {
             }}
           >
             <fieldset disabled={publishing} style={{ display: "contents" }} aria-busy={publishing}>
-            <div className="composer-heading">
-              <span>New post</span>
-              <Button
-                id="minimizeComposer"
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="minimize-composer"
-                aria-label="Minimize new post"
-                onClick={() => {
-                  rememberSelection();
-                  focusTarget.current = "toggle";
-                  setExpanded(false);
-                }}
-              >
-                <Minus aria-hidden="true" />
-              </Button>
-            </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" id="composerPostType">
-              <div role="radiogroup" aria-label="Loại bài viết" className="flex gap-1">
-                {postKinds.map(([kind, label]) => (
-                  <Button
-                    key={kind}
-                    id={`postType${kind}`}
-                    type="button"
-                    role="radio"
-                    variant={postType === kind ? "default" : "ghost"}
-                    size="sm"
-                    className="h-7 px-3"
-                    aria-checked={postType === kind}
-                    onClick={() => setPostType(kind)}
-                  >
-                    {label}
-                  </Button>
-                ))}
+              <div className="composer-heading">
+                <span>Tạo bài viết mới</span>
+                <Button
+                  id="minimizeComposer"
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="minimize-composer"
+                  aria-label="Minimize new post"
+                  onClick={() => {
+                    rememberSelection();
+                    focusTarget.current = "toggle";
+                    setExpanded(false);
+                  }}
+                >
+                  <Minus aria-hidden="true" />
+                </Button>
               </div>
-              {postType === "REVIEW" && (
-                <div role="radiogroup" aria-label="Điểm đánh giá" id="reviewScore" className="flex items-center">
-                  {[1, 2, 3, 4, 5].map((value) => (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" id="composerPostType">
+                <div role="radiogroup" aria-label="Loại bài viết" className="flex gap-1">
+                  {postKinds.map(([kind, label]) => (
                     <Button
-                      key={value}
+                      key={kind}
+                      id={`postType${kind}`}
                       type="button"
                       role="radio"
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7"
-                      data-score={value}
-                      aria-checked={score === value}
-                      aria-label={`${value} sao`}
-                      onClick={() => setScore(value)}
+                      variant={postType === kind ? "default" : "ghost"}
+                      size="sm"
+                      className="h-7 px-3"
+                      aria-checked={postType === kind}
+                      onClick={() => setPostType(kind)}
                     >
-                      <Star aria-hidden="true" size={16} fill={score && value <= score ? "currentColor" : "none"} />
+                      {label}
                     </Button>
                   ))}
                 </div>
+                {postType === "REVIEW" && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div
+                      role="radiogroup"
+                      aria-label="Điểm đánh giá"
+                      aria-invalid={Boolean(fieldErrors.score)}
+                      aria-describedby={fieldErrors.score ? "composerScoreError" : undefined}
+                      id="reviewScore"
+                      className="flex items-center"
+                    >
+                      {[1, 2, 3, 4, 5].map((value) => (
+                        <Button
+                          key={value}
+                          type="button"
+                          role="radio"
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7"
+                          data-score={value}
+                          aria-checked={score === value}
+                          aria-label={`${value} sao`}
+                          onClick={() => setStarScore(value)}
+                        >
+                          <Star aria-hidden="true" size={16} fill={score && value <= score ? "currentColor" : "none"} />
+                        </Button>
+                      ))}
+                    </div>
+                    <Input
+                      id="reviewScoreInput"
+                      type="number"
+                      inputMode="numeric"
+                      aria-label="Điểm đánh giá (1 đến 5)"
+                      aria-invalid={Boolean(fieldErrors.score)}
+                      aria-describedby={fieldErrors.score ? "composerScoreError" : undefined}
+                      placeholder="1–5"
+                      value={displayedScoreInput}
+                      disabled={publishing}
+                      className="h-7 w-16 px-2 text-center text-xs"
+                      onChange={(event) => handleScoreInputChange(event.target.value)}
+                    />
+                  </div>
+                )}
+              </div>
+              {postType === "REVIEW" && fieldErrors.score && (
+                <p id="composerScoreError" role="alert" className="text-xs text-red-600 dark:text-red-400">
+                  {fieldErrors.score}
+                </p>
               )}
-            </div>
-            <div
-              className={`share-input-capsule ${keyboardFocus ? "focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-violet-500" : ""}`}
-              style={{ height: "auto", minHeight: 32 }}
-            >
-              <img
-                className="share-avatar-mini"
-                src={assetUrl(self.avatar)}
-                alt=""
-              />
-              <Textarea
-                ref={input}
-                id="shareTextInput"
-                className="share-text-input"
-                aria-label="Share something"
-                placeholder="Share something"
-                autoComplete="off"
-                rows={Math.min(4, text.split("\n").length)}
-                value={text}
-                disabled={publishing}
-                style={{
-                  minHeight: 32,
-                  resize: "none",
-                  outline: "none",
-                  boxShadow: "none",
-                  border: 0,
-                  borderRadius: 0,
-                  padding: "6px 0",
-                  lineHeight: "20px",
-                }}
-                onChange={(event) => {
-                  setText(event.target.value);
-                  rememberSelection();
-                }}
-                onSelect={rememberSelection}
-                onBlur={rememberSelection}
-                onKeyDown={(event) => {
-                  if (
-                    event.key === "Enter" &&
-                    !event.shiftKey &&
-                    !event.nativeEvent.isComposing &&
-                    event.nativeEvent.keyCode !== 229
-                  ) {
-                    event.preventDefault();
-                    publish();
-                  }
-                }}
-              />
-              <EmojiPicker
-                rememberSelection={rememberSelection}
-                onInsert={insertEmoji}
-                restoreSelection={restoreSelection}
-              />
-            </div>
-            <div
-              id="attachmentPreviewBar"
-              className={`attachment-preview-bar ${attachment || target ? "has-items" : ""}`}
-            >
-              {attachment && (
-                <div
-                  className="preview-pill"
-                  data-type={attachment.type === "document" ? "file" : "image"}
-                >
-                  {attachment.type === "document" ? (
-                    <a
-                      className="preview-open-btn"
-                      href={attachment.url}
-                      download={attachment.name}
-                      aria-label={`Download ${attachment.name}`}
-                    >
-                      <FileText aria-hidden="true" size={14} />
-                      <span className="truncate">{attachment.name}</span>
-                    </a>
-                  ) : (
-                    <motion.button
-                      type="button"
-                      className="preview-open-btn"
-                      layoutId={layoutId}
-                      transition={{ duration: 0.2 }}
-                      aria-label={`Preview ${attachment.name}`}
-                      onClick={() => setPreview({ ...attachment, layoutId })}
-                    >
-                      {attachment.type === "video" ? (
-                        <video
-                          src={attachment.url}
-                          muted
-                          playsInline
-                          preload="metadata"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <img src={attachment.url} alt="" />
-                      )}
-                      <span className="truncate">{attachment.name}</span>
-                    </motion.button>
-                  )}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="preview-remove-btn h-6 w-6 shrink-0"
-                    aria-label="Remove attachment"
-                    disabled={publishing}
-                    onClick={removeAttachment}
+              <div
+                className={`share-input-capsule ${keyboardFocus ? "focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-violet-500" : ""}`}
+                style={{ height: "auto", minHeight: 32 }}
+              >
+                <img
+                  className="share-avatar-mini"
+                  src={assetUrl(self.avatar)}
+                  alt=""
+                />
+                <Textarea
+                  ref={input}
+                  id="shareTextInput"
+                  className="share-text-input"
+                  aria-label="Share something"
+                  aria-invalid={Boolean(fieldErrors.content)}
+                  aria-describedby={fieldErrors.content ? "composerContentError" : undefined}
+                  placeholder={postType === "REVIEW" ? "Chia sẻ đánh giá trải nghiệm tại địa điểm…" : "Share something"}
+                  autoComplete="off"
+                  rows={Math.min(4, text.split("\n").length)}
+                  value={text}
+                  disabled={publishing}
+                  style={{
+                    minHeight: 32,
+                    resize: "none",
+                    outline: "none",
+                    boxShadow: "none",
+                    border: 0,
+                    borderRadius: 0,
+                    padding: "6px 0",
+                    lineHeight: "20px",
+                  }}
+                  onChange={(event) => {
+                    setText(event.target.value);
+                    rememberSelection();
+                  }}
+                  onSelect={rememberSelection}
+                  onBlur={rememberSelection}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Enter" &&
+                      !event.shiftKey &&
+                      !event.nativeEvent.isComposing &&
+                      event.nativeEvent.keyCode !== 229
+                    ) {
+                      event.preventDefault();
+                      publish();
+                    }
+                  }}
+                />
+                <EmojiPicker
+                  rememberSelection={rememberSelection}
+                  onInsert={insertEmoji}
+                  restoreSelection={restoreSelection}
+                />
+              </div>
+              {fieldErrors.content && (
+                <p id="composerContentError" role="alert" className="text-xs text-red-600 dark:text-red-400">
+                  {fieldErrors.content}
+                </p>
+              )}
+              <div
+                id="attachmentPreviewBar"
+                className={`attachment-preview-bar ${attachment || target ? "has-items" : ""}`}
+              >
+                {attachment && (
+                  <div
+                    className="preview-pill"
+                    data-type={attachment.type === "document" ? "file" : "image"}
                   >
-                    <X aria-hidden="true" size={12} />
-                  </Button>
-                </div>
-              )}
-              {target && (
-                <div className="preview-pill" data-type="location" id="composerPlace" data-target-kind={target.kind}>
-                  <DialogTrigger asChild>
+                    {attachment.type === "document" ? (
+                      <a
+                        className="preview-open-btn"
+                        href={attachment.url}
+                        download={attachment.name}
+                        aria-label={`Download ${attachment.name}`}
+                      >
+                        <FileText aria-hidden="true" size={14} />
+                        <span className="truncate">{attachment.name}</span>
+                      </a>
+                    ) : (
+                      <motion.button
+                        type="button"
+                        className="preview-open-btn"
+                        layoutId={layoutId}
+                        transition={{ duration: 0.2 }}
+                        aria-label={`Preview ${attachment.name}`}
+                        onClick={() => setPreview({ ...attachment, layoutId })}
+                      >
+                        {attachment.type === "video" ? (
+                          <video
+                            src={attachment.url}
+                            muted
+                            playsInline
+                            preload="metadata"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <img src={attachment.url} alt="" />
+                        )}
+                        <span className="truncate">{attachment.name}</span>
+                      </motion.button>
+                    )}
                     <Button
                       type="button"
                       variant="ghost"
-                      className="preview-open-btn h-auto"
-                      aria-label={`Đổi địa điểm: ${target.name}`}
+                      size="icon"
+                      className="preview-remove-btn h-6 w-6 shrink-0"
+                      aria-label="Remove attachment"
+                      disabled={publishing}
+                      onClick={removeAttachment}
                     >
-                      {target.kind === "proposal" ? <Clock aria-hidden="true" size={14} /> : <MapPin aria-hidden="true" size={14} />}
-                      <span className="truncate">{target.name}{target.kind === "proposal" ? " (chờ duyệt)" : ""}</span>
+                      <X aria-hidden="true" size={12} />
                     </Button>
-                  </DialogTrigger>
+                  </div>
+                )}
+                {target && (
+                  <div
+                    className="preview-pill"
+                    data-type="location"
+                    id="composerPlace"
+                    data-target-kind={target.kind}
+                    data-category-id={target.primaryCategoryId || ""}
+                  >
+                    <DialogTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="preview-open-btn h-auto"
+                        aria-label={`Đổi địa điểm: ${target.name}`}
+                      >
+                        {target.kind === "proposal" ? <Clock aria-hidden="true" size={14} /> : <MapPin aria-hidden="true" size={14} />}
+                        <span className="truncate">{target.name}{target.kind === "proposal" ? " (chờ duyệt)" : ""}</span>
+                      </Button>
+                    </DialogTrigger>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="preview-remove-btn h-6 w-6 shrink-0"
+                      aria-label="Bỏ địa điểm"
+                      onClick={() => {
+                        setTarget(undefined);
+                        input.current?.focus({ preventScroll: true });
+                      }}
+                    >
+                      <X aria-hidden="true" size={12} />
+                    </Button>
+                  </div>
+                )}
+              </div>
+              {fieldErrors.target && (
+                <p id="composerPlaceError" role="alert" className="text-xs text-red-600 dark:text-red-400">
+                  {fieldErrors.target}
+                </p>
+              )}
+              {target?.kind === "proposal" && (
+                <p id="composerPendingNotice" role="status" className="rounded-md bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                  Đề xuất địa điểm đang chờ duyệt: bài viết sẽ được lưu ở trạng thái chờ duyệt và chưa xuất hiện trên feed công khai cho đến khi được duyệt.
+                </p>
+              )}
+              {postType === "REVIEW" && (
+                <div id="reviewAttributesSection" className="rounded-lg border border-border/70 px-2.5 py-2 text-xs">
                   <Button
+                    id="toggleReviewAttributes"
                     type="button"
                     variant="ghost"
-                    size="icon"
-                    className="preview-remove-btn h-6 w-6 shrink-0"
-                    aria-label="Bỏ địa điểm"
-                    onClick={() => {
-                      setTarget(undefined);
-                      input.current?.focus({ preventScroll: true });
-                    }}
+                    size="sm"
+                    className="h-auto w-full justify-between px-1 py-0.5 text-xs font-medium"
+                    aria-expanded={attributesOpen}
+                    aria-controls="reviewAttributesPanel"
+                    onClick={toggleReviewAttributes}
                   >
-                    <X aria-hidden="true" size={12} />
+                    <span>Đánh giá thuộc tính chuyên sâu (tùy chọn)</span>
+                    {attributesOpen ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
                   </Button>
+                  {attributesOpen && (
+                    <div id="reviewAttributesPanel" className="mt-2 grid gap-2">
+                      {!target ? (
+                        <p id="reviewAttributesHint" className="text-muted-foreground">
+                          Hãy chọn địa điểm hoặc đề xuất trước để tải thuộc tính chuyên sâu theo lĩnh vực.
+                        </p>
+                      ) : !categoryId ? (
+                        <p id="reviewAttributesHint" className="text-muted-foreground">
+                          Địa điểm chưa có danh mục chính để gợi ý thuộc tính chuyên sâu.
+                        </p>
+                      ) : loadingAttributes ? (
+                        <p role="status" className="text-muted-foreground">Đang tải thuộc tính theo lĩnh vực…</p>
+                      ) : attributesLoadError ? (
+                        <p role="alert" className="text-red-600 dark:text-red-400">{attributesLoadError}</p>
+                      ) : (
+                        <>
+                          {attributes.length === 0 ? (
+                            <p id="reviewAttributesEmpty" className="text-muted-foreground">
+                              Không chọn thuộc tính chuyên sâu nào (các thuộc tính bỏ qua sẽ không tự gán điểm 3).
+                            </p>
+                          ) : (
+                            <div id="reviewAttributesList" className="grid gap-1.5">
+                              {attributes.map((entry) => {
+                                const def = categoryAttributes.find((item) => item.id === entry.attributeId);
+                                const label = def?.name || entry.attributeId;
+                                return (
+                                  <div
+                                    key={entry.attributeId}
+                                    data-attribute-id={entry.attributeId}
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/40 px-2 py-1"
+                                  >
+                                    <span className="font-medium">{label}</span>
+                                    <div className="flex items-center gap-1">
+                                      <div role="radiogroup" aria-label={`Điểm thuộc tính ${label}`} className="flex items-center">
+                                        {[1, 2, 3, 4, 5].map((value) => (
+                                          <Button
+                                            key={value}
+                                            type="button"
+                                            role="radio"
+                                            variant="ghost"
+                                            size="icon"
+                                            className="h-6 w-6"
+                                            data-attribute-score={value}
+                                            aria-checked={entry.score === value}
+                                            aria-label={`${label}: ${value} sao`}
+                                            onClick={() => setAttributeScore(entry.attributeId, value)}
+                                          >
+                                            <Star
+                                              aria-hidden="true"
+                                              size={13}
+                                              fill={entry.score && value <= entry.score ? "currentColor" : "none"}
+                                            />
+                                          </Button>
+                                        ))}
+                                      </div>
+                                      <span className="min-w-[4.5rem] text-right text-[11px] text-muted-foreground">
+                                        {entry.score ? `${entry.score}/5 sao` : "Chưa chấm"}
+                                      </span>
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        className="h-6 w-6"
+                                        data-remove-attribute={entry.attributeId}
+                                        aria-label={`Bỏ thuộc tính ${label}`}
+                                        onClick={() => removeAttribute(entry.attributeId)}
+                                      >
+                                        <X aria-hidden="true" size={12} />
+                                      </Button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                          {nextSuggestedAttribute && (
+                            <Button
+                              id="addReviewAttributeBtn"
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 w-fit px-2 text-xs"
+                              data-add-attribute={nextSuggestedAttribute.id}
+                              onClick={() => addNextAttribute(nextSuggestedAttribute.id)}
+                            >
+                              + Thêm thuộc tính: {nextSuggestedAttribute.name}
+                            </Button>
+                          )}
+                          <p className="text-[11px] text-muted-foreground">
+                            Tùy chọn: thuộc tính chưa chấm hoặc đã bỏ sẽ không gửi lên và không tự gán điểm 3.
+                          </p>
+                        </>
+                      )}
+                      {fieldErrors.attributes && (
+                        <p id="composerAttributesError" role="alert" className="text-red-600 dark:text-red-400">
+                          {fieldErrors.attributes}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
-            <div
-              className="share-actions-bar"
-              style={{ height: "auto", minHeight: 30, flexWrap: "wrap" }}
-            >
-              <div
-                className="share-tools-group"
-                style={{
-                  flexWrap: "wrap",
-                  columnGap: "clamp(5px, 2vw, 16px)",
-                  rowGap: 4,
-                }}
-              >
-                <Input
-                  ref={mediaInput}
-                  id="imageAttachmentInput"
-                  type="file"
-                  accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime"
-                  disabled={publishing}
-                  hidden
-                  aria-label="Attach image or video"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    event.target.value = "";
-                    if (file) attachFile(file);
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="tool-btn h-auto p-0"
-                  title="Attach Image or Video"
-                  disabled={publishing}
-                  onClick={() => mediaInput.current?.click()}
+              {submitError && (
+                <div
+                  id="composerSubmitError"
+                  role="alert"
+                  data-error-code={submitError.code || ""}
+                  className="rounded-md border border-red-300 bg-red-50 px-2.5 py-1.5 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
                 >
-                  <ImagePlus aria-hidden="true" />
-                  <span>Media</span>
-                </Button>
-                <DialogTrigger asChild>
+                  {submitError.message}
+                </div>
+              )}
+              {submitStatus && (
+                <div
+                  id="composerSubmitStatus"
+                  role="status"
+                  data-publish-status={submitStatus.publishStatus}
+                  className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                >
+                  {submitStatus.message}
+                </div>
+              )}
+              <div
+                className="share-actions-bar"
+                style={{ height: "auto", minHeight: 30, flexWrap: "wrap" }}
+              >
+                <div
+                  className="share-tools-group"
+                  style={{
+                    flexWrap: "wrap",
+                    columnGap: "clamp(5px, 2vw, 16px)",
+                    rowGap: 4,
+                  }}
+                >
+                  <Input
+                    ref={mediaInput}
+                    id="imageAttachmentInput"
+                    type="file"
+                    accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime"
+                    disabled={publishing}
+                    hidden
+                    aria-label="Attach image or video"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (file) attachFile(file);
+                    }}
+                  />
                   <Button
-                    id="locationToolBtn"
                     type="button"
                     variant="ghost"
                     className="tool-btn h-auto p-0"
-                    title="Chọn địa điểm (bắt buộc)"
+                    title="Attach Image or Video"
+                    disabled={publishing}
+                    onClick={() => mediaInput.current?.click()}
                   >
-                    <MapPin aria-hidden="true" />
-                    <span>Địa điểm</span>
+                    <ImagePlus aria-hidden="true" />
+                    <span>Media</span>
                   </Button>
-                </DialogTrigger>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
+                  <DialogTrigger asChild>
                     <Button
-                      id="privacySelectBtn"
+                      id="locationToolBtn"
                       type="button"
                       variant="ghost"
-                      className="tool-btn privacy-select-btn h-auto p-0"
-                      title="Audience"
-                      aria-label={`Audience: ${audience}`}
+                      className="tool-btn h-auto p-0"
+                      title="Chọn địa điểm (bắt buộc)"
+                      aria-invalid={Boolean(fieldErrors.target)}
+                      aria-describedby={fieldErrors.target ? "composerPlaceError" : undefined}
                     >
-                      <Globe aria-hidden="true" />
-                      <span id="privacyLabel">{audience}</span>
-                      <ChevronDown className="chevron-svg" aria-hidden="true" />
+                      <MapPin aria-hidden="true" />
+                      <span>Địa điểm</span>
                     </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    id="privacyMenu"
-                    className="privacy-menu show"
-                    side="top"
-                    align="start"
-                    collisionPadding={16}
-                    style={{
-                      position: "relative",
-                      bottom: "auto",
-                      left: "auto",
-                    }}
-                  >
-                    <DropdownMenuRadioGroup
-                      value={audience}
-                      onValueChange={(value) => {
-                        setSelectedAudience(value);
-                        setToast(`Audience set to: ${value}`);
+                  </DialogTrigger>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        id="privacySelectBtn"
+                        type="button"
+                        variant="ghost"
+                        className="tool-btn privacy-select-btn h-auto p-0"
+                        title="Quyền hiển thị"
+                        data-visibility={audienceToVisibility(audience)}
+                        aria-label={`Quyền hiển thị: ${visibilityLabel(audience)}`}
+                      >
+                        <Globe aria-hidden="true" />
+                        <span id="privacyLabel">{visibilityLabel(audience)}</span>
+                        <ChevronDown className="chevron-svg" aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      id="privacyMenu"
+                      className="privacy-menu show"
+                      side="top"
+                      align="start"
+                      collisionPadding={16}
+                      style={{
+                        position: "relative",
+                        bottom: "auto",
+                        left: "auto",
                       }}
                     >
-                      {composerAudiences.map((value) => (
-                        <DropdownMenuRadioItem
-                          key={value}
-                          value={value}
-                          className={`privacy-opt ${audience === value ? "active" : ""}`}
-                          style={{ paddingLeft: 28 }}
-                        >
-                          {value}
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                      <DropdownMenuRadioGroup
+                        value={audience}
+                        onValueChange={(value) => {
+                          setSelectedAudience(value);
+                          setToast(`Quyền hiển thị: ${visibilityLabel(value)}`);
+                        }}
+                      >
+                        {composerAudiences.map((value) => (
+                          <DropdownMenuRadioItem
+                            key={value}
+                            value={value}
+                            data-audience={value}
+                            data-visibility={audienceToVisibility(value)}
+                            className={`privacy-opt ${audience === value ? "active" : ""}`}
+                            style={{ paddingLeft: 28 }}
+                          >
+                            {visibilityLabel(value)} ({value})
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+                <Button
+                  id="sendPostBtn"
+                  type="button"
+                  className="send-post-btn ml-auto"
+                  onClick={publish}
+                  disabled={publishing}
+                >
+                  {publishing ? "Đang gửi…" : "Đăng"}
+                </Button>
               </div>
-              <Button
-                id="sendPostBtn"
-                type="button"
-                className="send-post-btn ml-auto"
-                onClick={publish}
-                disabled={publishing}
-              >
-                {publishing ? "Sending…" : "Send"}
-              </Button>
-            </div>
             </fieldset>
           </LocationDialog>
         )}

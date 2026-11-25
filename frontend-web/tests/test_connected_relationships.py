@@ -38,7 +38,7 @@ async def sign_out(browser):
 async def run(browser):
     user1_token = api_call("/api/auth/login", "POST", {"email": "son@example.test", "password": "Passw0rd!test"})["data"]["accessToken"]
     user2_token = api_call("/api/auth/login", "POST", {"email": "friend@example.test", "password": "Passw0rd!test"})["data"]["accessToken"]
-    user3_token = api_call("/api/auth/login", "POST", {"email": "invite@example.test", "password": "Passw0rd!test"})["data"]["accessToken"]
+    user3_token = api_call("/api/auth/login", "POST", {"email": "stranger@example.test", "password": "Passw0rd!test"})["data"]["accessToken"]
 
     # Seed user-3's place-linked SHARE PUBLIC and SHARE FRIENDS posts at place-test.
     share_public = api_call(
@@ -179,7 +179,7 @@ async def run(browser):
     await poll(browser, "document.querySelector('.profile-summary')?.dataset.relationshipStatus === 'PENDING_SENT'", "re-sent friend request")
     await sign_out(browser)
 
-    await login_as(browser, "invite@example.test")
+    await login_as(browser, "stranger@example.test")
     await navigate(browser, "/friends/requests", '[data-action="accept"][data-value="user-1"]')
     await click(browser, '[data-action="accept"][data-value="user-1"]')
     await server_check(
@@ -243,14 +243,25 @@ async def run(browser):
     await navigate(browser, "/friends/blocked", '[data-action="unblock"][data-value="user-2"]')
     assert not await browser.evaluate("Boolean(document.querySelector('[data-action=\"follow\"][data-value=\"user-2\"]'))"), "blocked tab must not show Follow"
 
-    # Switch to blocked account user-2: viewing user-1's profile disables Follow and hides user-1's posts.
+    # Switch to blocked account user-2: viewing user-1's profile blocks access/Follow and hides user-1's posts
+    # (supports both PB-28 disabled-Follow state and PB-63 AC5 403 profile-blocked screen).
+    author_posts_while_blocked = api_call("/api/posts/author/user-1", "GET", token=user2_token)["data"]["content"]
+    assert author_posts_while_blocked == [], f"blocker posts must be empty for blocked viewer: {author_posts_while_blocked}"
     await sign_out(browser)
     await login_as(browser, "friend@example.test")
-    await navigate(browser, "/profile/user-1", ".profile-summary")
+    await navigate(browser, "/profile/user-1", '.profile-summary, [data-testid="profile-blocked"]')
     await poll(
         browser,
-        "document.querySelector('.profile-summary')?.dataset.relationshipStatus === 'BLOCKED' && document.querySelector('[data-action=\"follow\"][data-value=\"user-1\"]')?.disabled === true && Boolean(document.querySelector('[data-blocked-notice]'))",
-        "blocked user sees blocked status and disabled Follow button on blocker profile",
+        """(() => {
+            if (document.querySelector('[data-testid="profile-blocked"]')) {
+                return !document.querySelector('[data-action="follow"][data-value="user-1"]')
+                    && !document.querySelector('#profilePosts [data-post-text]');
+            }
+            return document.querySelector('.profile-summary')?.dataset.relationshipStatus === 'BLOCKED'
+                && document.querySelector('[data-action="follow"][data-value="user-1"]')?.disabled === true
+                && Boolean(document.querySelector('[data-blocked-notice]'));
+        })()""",
+        "blocked user cannot follow or see blocker posts on blocker profile",
     )
     assert not await browser.evaluate("Boolean(document.querySelector('#profilePosts [data-post-text]'))"), "blocker posts are hidden from blocked viewer"
     print("PASS PB-28 AC3 (block clears friend + both-way follow, blocks Follow both ways, preserves historical interactions)", flush=True)

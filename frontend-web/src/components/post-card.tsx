@@ -27,6 +27,8 @@ import {
 import { useSocial } from "./social-provider";
 import type { Post, PostComment, Attachment } from "@/lib/types";
 import { assetUrl } from "@/lib/adapters";
+import { ApiError } from "@/lib/api-client";
+import { visibilityLabel, type PostVisibility } from "@/lib/place-post";
 import { SecureImage, SecureVideo } from "./secure-media";
 const reactions = [
   ["like", "👍", "Like"],
@@ -91,6 +93,7 @@ export function PostCard({
     friends,
     sharePost,
     editPost,
+    updatePostVisibility,
     editComment,
     deleteComment,
     reportPost,
@@ -102,23 +105,33 @@ export function PostCard({
   const [pending, setPending] = useState("");
   const pendingRef = useRef(false);
   const [actionError, setActionError] = useState("");
+  const [actionErrorCode, setActionErrorCode] = useState("");
   async function runAction(key: string, action: () => Promise<unknown>): Promise<boolean> {
     if (pendingRef.current) return false;
-    pendingRef.current = true; setPending(key); setActionError("");
+    pendingRef.current = true; setPending(key); setActionError(""); setActionErrorCode("");
     try { return (await action()) !== false; }
-    catch (cause) { const message = cause instanceof Error ? cause.message : "Request failed. Please retry."; setActionError(message); setToast(message, true); return false; }
+    catch (cause) {
+      const message = cause instanceof Error ? cause.message : "Request failed. Please retry.";
+      setActionError(message);
+      setActionErrorCode(cause instanceof ApiError && cause.code ? cause.code : "");
+      setToast(message, true);
+      return false;
+    }
     finally { pendingRef.current = false; setPending(""); }
   }
   const moreRef = useRef<HTMLButtonElement>(null),
     commentTriggerRef = useRef<HTMLButtonElement>(null),
     shareSubmitRef = useRef<HTMLButtonElement>(null),
-    closingDialog = useRef<"comments" | "copy" | "delete" | "report" | "edit" | null>(null),
+    closingDialog = useRef<"comments" | "copy" | "delete" | "report" | "edit" | "visibility" | null>(null),
     deleting = useRef(false);
   const [comment, setComment] = useState("");
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [editingComment, setEditingComment] = useState<string | null>(null);
   const [deletingComment, setDeletingComment] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
+  const [visibilityChoice, setVisibilityChoice] = useState<PostVisibility>(
+    post.audience === "Public" ? "PUBLIC" : "FRIENDS",
+  );
   const commentInputRef = useRef<HTMLInputElement>(null);
   const commentDeleteTrigger = useRef<HTMLButtonElement>(null);
   const replyTarget = post.comments.find((item) => item.id === replyTo);
@@ -127,7 +140,7 @@ export function PostCard({
   const [shareRecipients, setShareRecipients] = useState<string[]>([]);
   const [picker, setPicker] = useState(false),
     [dismissed, setDismissed] = useState(false);
-  const [dialog, setDialog] = useState<"report" | "copy" | "delete" | "comments" | "edit" | null>(null);
+  const [dialog, setDialog] = useState<"report" | "copy" | "delete" | "comments" | "edit" | "visibility" | null>(null);
   const [floatKey, setFloatKey] = useState(0);
   const likeRef = useRef<HTMLButtonElement>(null),
     reactionRef = useRef<HTMLDivElement>(null);
@@ -272,9 +285,23 @@ export function PostCard({
           >
             {own ? self.name : post.author}
           </Link>
-          <Link className="post-time" href={`/post/${post.id}`}>
+          <Link
+            className="post-time"
+            href={`/post/${post.id}`}
+            data-post-visibility={
+              post.audience === "Public"
+                ? "PUBLIC"
+                : post.audience === "Friends"
+                  ? "FRIENDS"
+                  : post.audience === "Only Me"
+                    ? "PRIVATE"
+                    : post.audience === "Custom"
+                      ? "CUSTOM"
+                      : undefined
+            }
+          >
             {post.time}
-            {post.audience ? ` · ${post.audience}` : ""}
+            {post.audience ? ` · ${visibilityLabel(post.audience)}` : ""}
           </Link>
         </div>
         <DropdownMenu>
@@ -312,8 +339,20 @@ export function PostCard({
             {own && (
               <>
                 {/* Place-linked Posts reject legacy PUT (USE_TYPED_PATCH); their typed edit flow is a separate story. */}
-                {!post.postType && <DropdownMenuItem onSelect={() => { setEditText(post.text); setDialog("edit"); }}>Edit Post</DropdownMenuItem>}
-                <DropdownMenuItem onSelect={() => setDialog("delete")}>Delete Post</DropdownMenuItem>
+                {!post.postType && <DropdownMenuItem onSelect={() => { setEditText(post.text); setActionError(""); setActionErrorCode(""); setDialog("edit"); }}>Edit Post</DropdownMenuItem>}
+                {post.postType && (
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      setVisibilityChoice(post.audience === "Public" ? "PUBLIC" : "FRIENDS");
+                      setActionError("");
+                      setActionErrorCode("");
+                      setDialog("visibility");
+                    }}
+                  >
+                    Đổi quyền hiển thị
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onSelect={() => { setActionError(""); setActionErrorCode(""); setDialog("delete"); }}>Delete Post</DropdownMenuItem>
               </>
             )}
           </DropdownMenuContent>
@@ -645,16 +684,26 @@ export function PostCard({
                 ? "Copy post link"
                 : dialog === "delete"
                   ? "Delete post?"
-                  : dialog === "edit" ? "Edit post"
-                  : "Report post"}
+                  : dialog === "edit"
+                    ? "Edit post"
+                    : dialog === "visibility"
+                      ? "Đổi quyền hiển thị"
+                      : "Report post"}
             </DialogTitle>
             <DialogDescription className="sr-only">
               {dialog === "comments"
                 ? `Comments on ${post.author}'s post.`
-                : "Review this post action before submitting."}
+                : dialog === "visibility"
+                  ? "Cập nhật quyền hiển thị một chiều từ Bạn bè sang Công khai."
+                  : "Review this post action before submitting."}
             </DialogDescription>
           </DialogHeader>
-          {actionError && <div role="alert"><p>{actionError}</p>{dialog === "comments" && <Button disabled={!!pending} onClick={() => void runAction("load-comments", () => loadComments(post.id))}>Reload comments</Button>}</div>}
+          {actionError && (
+            <div role="alert" data-error-code={actionErrorCode || undefined} className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+              <p>{actionError}</p>
+              {dialog === "comments" && <Button disabled={!!pending} onClick={() => void runAction("load-comments", () => loadComments(post.id))}>Reload comments</Button>}
+            </div>
+          )}
           {dialog === "comments" ? (
             <>
               {pending === "load-comments" && <p role="status">Loading comments…</p>}
@@ -729,6 +778,55 @@ export function PostCard({
               <div className="flex justify-end gap-2">
                 <Button disabled={!!pending} type="button" variant="outline" onClick={() => setDialog(null)}>Cancel</Button>
                 <Button type="submit" data-testid="save-post-edit" disabled={!!pending || (!editText.trim() && !post.media?.length)}>Save changes</Button>
+              </div>
+            </form>
+          ) : dialog === "visibility" ? (
+            <form
+              className="grid gap-4"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                if (await runAction("visibility", () => updatePostVisibility(post.id, visibilityChoice, post.version))) {
+                  setDialog(null);
+                  setToast(`Đã cập nhật quyền hiển thị: ${visibilityLabel(visibilityChoice)}.`, true);
+                }
+              }}
+            >
+              <p className="text-sm text-muted-foreground">
+                Quyền hiện tại: <strong>{visibilityLabel(post.audience)}</strong>. Sau khi xuất bản chỉ hỗ trợ mở rộng từ Bạn bè sang Công khai; không thể chuyển từ Công khai về Bạn bè.
+              </p>
+              <div role="radiogroup" aria-label="Chọn quyền hiển thị" data-testid="visibility-options" className="grid gap-2">
+                {([
+                  ["PUBLIC", "Công khai", "Mọi người đều có thể xem bài viết này."],
+                  ["FRIENDS", "Bạn bè", "Chỉ bạn bè và tác giả có thể xem đầy đủ bài viết này."],
+                ] as const).map(([value, label, description]) => (
+                  <label
+                    key={value}
+                    className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border p-2.5 text-sm"
+                  >
+                    <input
+                      type="radio"
+                      name="post-visibility"
+                      value={value}
+                      data-visibility-option={value}
+                      disabled={!!pending}
+                      checked={visibilityChoice === value}
+                      onChange={() => setVisibilityChoice(value)}
+                      className="mt-1"
+                    />
+                    <span className="grid gap-0.5">
+                      <strong>{label}</strong>
+                      <span className="text-xs text-muted-foreground">{description}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button disabled={!!pending} type="button" variant="outline" onClick={() => setDialog(null)}>
+                  Hủy
+                </Button>
+                <Button type="submit" data-testid="save-visibility" disabled={!!pending}>
+                  {pending === "visibility" ? "Đang lưu…" : "Lưu quyền hiển thị"}
+                </Button>
               </div>
             </form>
           ) : dialog === "delete" ? (

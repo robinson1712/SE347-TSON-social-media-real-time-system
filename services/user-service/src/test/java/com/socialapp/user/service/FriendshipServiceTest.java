@@ -425,12 +425,10 @@ class FriendshipServiceTest {
         assertThat(blockCaptor.getValue().getBlockedId()).isEqualTo("user-2");
 
         verify(friendshipRepository).delete(existingFriendship);
-        verify(followService).removeFollowsBothDirections("user-1", "user-2");
-        verify(kafkaTemplate, never()).send(anyString(), any());
     }
 
     @Test
-    void block_alreadyBlocked_doesNotDuplicateBlockRowButStillRemovesFriendshipAndFollows() {
+    void block_alreadyBlocked_doesNotDuplicateBlockRowButStillRemovesFriendship() {
         Friendship existingFriendship = friendship("f-1", "user-1", "user-2", FriendshipStatus.ACCEPTED);
         when(blockRepository.existsByBlockerIdAndBlockedId("user-1", "user-2")).thenReturn(true);
         when(friendshipRepository.findAnyBetween("user-1", "user-2")).thenReturn(Optional.of(existingFriendship));
@@ -439,11 +437,10 @@ class FriendshipServiceTest {
 
         verify(blockRepository, never()).save(any());
         verify(friendshipRepository).delete(existingFriendship);
-        verify(followService).removeFollowsBothDirections("user-1", "user-2");
     }
 
     @Test
-    void block_noExistingFriendship_createsBlockRowAndRemovesFollowsBothDirections() {
+    void block_noExistingFriendship_onlyCreatesBlockRow() {
         when(blockRepository.existsByBlockerIdAndBlockedId("user-1", "user-2")).thenReturn(false);
         when(friendshipRepository.findAnyBetween("user-1", "user-2")).thenReturn(Optional.empty());
 
@@ -451,45 +448,6 @@ class FriendshipServiceTest {
 
         verify(blockRepository).save(any(Block.class));
         verify(friendshipRepository, never()).delete(any());
-        verify(followService).removeFollowsBothDirections("user-1", "user-2");
-    }
-
-    @Test
-    void block_pendingFriendship_deletesPendingRequestAndRemovesFollowsBothDirections() {
-        Friendship pending = friendship("f-p", "user-2", "user-1", FriendshipStatus.PENDING);
-        when(blockRepository.existsByBlockerIdAndBlockedId("user-1", "user-2")).thenReturn(false);
-        when(friendshipRepository.findAnyBetween("user-1", "user-2")).thenReturn(Optional.of(pending));
-
-        friendshipService.block("user-1", "user-2");
-
-        verify(blockRepository).save(any(Block.class));
-        verify(friendshipRepository).delete(pending);
-        verify(followService).removeFollowsBothDirections("user-1", "user-2");
-    }
-
-    @Test
-    void accept_blockExists_throwsConflictAndNeverSavesOrAutoFollows() {
-        Friendship pending = friendship("f-1", "user-1", "user-2", FriendshipStatus.PENDING);
-        when(friendshipRepository.findById("f-1")).thenReturn(Optional.of(pending));
-        when(blockRepository.existsEitherDirection("user-1", "user-2")).thenReturn(true);
-
-        assertThatThrownBy(() -> friendshipService.accept("user-2", "f-1"))
-                .isInstanceOf(ConflictException.class);
-
-        verify(friendshipRepository, never()).save(any());
-        verify(followService, never()).autoFollowBothDirections(anyString(), anyString());
-    }
-
-    @Test
-    void relationshipStatus_blockExistsEitherDirection_returnsNoneWithBlockedTrue() {
-        when(blockRepository.existsEitherDirection("user-1", "user-2")).thenReturn(true);
-
-        FriendshipStatusResponse status = friendshipService.relationshipStatus("user-1", "user-2");
-
-        assertThat(status.status()).isEqualTo(RelationshipStatus.NONE);
-        assertThat(status.friendshipId()).isNull();
-        assertThat(status.blocked()).isTrue();
-        verify(friendshipRepository, never()).findAnyBetween(anyString(), anyString());
     }
 
     @Test

@@ -417,3 +417,14 @@ test('a successful refresh with the replaced token does not overwrite the new se
   assert.equal(await feed, '/api/feed/me');
   assert.deepEqual(client.getSession(), { ...session, accessToken: 'access-new', refreshToken: 'refresh-new' });
 });
+test('ApiError preserves backend error code and details metadata (retryAt, businessStatus)', async t => {
+  const { client } = await fixture(t, () => ({
+    status: 409,
+    body: { success: false, code: 'REVIEW_COOLDOWN', message: 'Chưa đủ 30 ngày', details: { retryAt: '2026-12-25T10:00:00Z' } },
+  }));
+  client.setSession(session);
+  await assert.rejects(
+    client.request('/api/posts', { method: 'POST', body: {} }),
+    error => error instanceof ApiError && error.status === 409 && error.code === 'REVIEW_COOLDOWN' && error.details?.retryAt === '2026-12-25T10:00:00Z',
+  );
+});

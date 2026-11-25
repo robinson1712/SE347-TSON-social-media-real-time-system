@@ -12,6 +12,7 @@ import { ApiError, SessionChangedError } from '../src/lib/api-client.ts';
 function harness() {
   const session = { accountId: 'self', accessToken: 'test' }, slots = [], effects = [], sockets = [], calls = [];
   let cursor = 0, request = async (path, options) => {
+    if (path === '/api/users/me') return { id: 'self', fullName: 'Person' };
     if (path.startsWith('/api/users/')) return { id: path.split('/').at(-1), fullName: 'Person' };
     if (path === '/api/chat/conversations') { const chat = { id: 'chat', type: 'PRIVATE', participantIds: ['self', 'friend'] }; return options?.method === 'POST' ? chat : [chat]; }
     if (path.includes('/messages')) return { content: [], last: true };
@@ -156,6 +157,7 @@ test('PB-28: blockUser clears friend/follow state, blocks follow retries, and pr
   await h.render().loadProfile('self');
   await h.render().loadComments('own-post');
   await h.render().loadProfile('user-b');
+  await h.render().syncRelationship('user-b');
   let state = h.render();
   assert.deepEqual(Array.from(state.friends), ['user-b']);
   assert.deepEqual(Array.from(state.following), ['user-b']);

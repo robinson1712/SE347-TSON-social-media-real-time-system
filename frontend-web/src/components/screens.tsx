@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { useSocial } from "@/components/social-provider";
+import { canViewPostByRelationship, isAcceptedFriend, isBlockedRelation } from "@/lib/relationships";
 import { motion, useAnimationControls } from "motion/react";
 import { PostCard } from "@/components/post-card";
 import { ChangePasswordForm } from "@/components/change-password-form";
@@ -26,7 +27,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { assetUrl } from "@/lib/adapters";
-import { canViewPostByRelationship, isAcceptedFriend, isBlockedRelation } from "@/lib/relationships";
 import type { Person } from "@/lib/types";
 
 const path = (page: string, value = "") =>
@@ -735,20 +735,10 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
     self,
     posts,
     friends,
-    requests,
     following,
-    blocked,
-    relationships,
     saved,
     loadProfile,
     toggleFollow,
-    acceptFriend,
-    declineFriend,
-    requestFriend,
-    cancelFriendRequest,
-    removeFriend,
-    blockUser,
-    unblockUser,
   } = useSocial();
   const action = useAsyncAction();
   const { run } = action;
@@ -757,6 +747,22 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
   const [tab, setTab] = useState("posts");
   const contentMotion = useAnimationControls();
   const previousTab = useRef(tab);
+  const {
+    requests,
+    blocked,
+    relationships,
+    syncRelationship,
+    acceptFriend,
+    declineFriend,
+    requestFriend,
+    cancelFriendRequest,
+    removeFriend,
+    blockUser,
+    unblockUser,
+  } = useSocial();
+  useEffect(() => {
+    if (profileId && profileId !== self.id) void syncRelationship(profileId).catch(() => {});
+  }, [profileId, self.id, syncRelationship]);
   useEffect(() => {
     if (previousTab.current === tab) return;
     previousTab.current = tab;
@@ -768,6 +774,13 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
   }, [contentMotion, tab]);
   const person = people.find((person) => person.id === profileId);
   const isSelf = person?.id === self.id;
+  const ownPosts = posts.filter((post) =>
+    post.authorId === person?.id,
+  );
+  const list =
+    tab === "saved" && isSelf
+      ? posts.filter((post) => saved.includes(post.id))
+      : ownPosts.filter((post) => canViewPostByRelationship(post, self.id, friends, blocked, relationships));
   const iBlocked = !!person && blocked.includes(person.id);
   const relationBlocked = !!person && !isSelf && isBlockedRelation(person.id, blocked, relationships);
   const isFriend = !!person && !isSelf && isAcceptedFriend(person.id, friends, blocked, relationships);
@@ -785,13 +798,6 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
           : isFollowing
             ? "FOLLOWING"
             : "NONE";
-  const ownPosts = posts.filter((post) =>
-    post.authorId === person?.id && canViewPostByRelationship(post, self.id, friends, blocked, relationships),
-  );
-  const list =
-    tab === "saved" && isSelf
-      ? posts.filter((post) => saved.includes(post.id))
-      : ownPosts;
   const photos = ownPosts
     .flatMap((post) =>
       (post.media || []).map((item) => ({
@@ -860,7 +866,7 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
                             data-value={person.id}
                             className="primary-btn h-auto"
                             disabled={!!action.pending}
-                            onClick={() => void run("accept", async () => { await acceptFriend(person.id); await loadProfile(person.id); })}
+                            onClick={() => void run("accept", async () => { await acceptFriend(person.id); await loadProfile(person.id); await syncRelationship(person.id); })}
                           >
                             Accept
                           </Button>
@@ -911,7 +917,7 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
                         data-value={person.id}
                         className="secondary-btn h-auto"
                         disabled={!!action.pending}
-                        onClick={() => void run("unblock", async () => { await unblockUser(person.id); await loadProfile(person.id); })}
+                        onClick={() => void run("unblock", async () => { await unblockUser(person.id); await loadProfile(person.id); await syncRelationship(person.id); })}
                       >
                         Unblock
                       </Button>

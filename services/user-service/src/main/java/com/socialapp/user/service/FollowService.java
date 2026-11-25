@@ -91,7 +91,7 @@ public class FollowService {
     }
 
     private void requireAuth(String currentUserId) {
-        if (currentUserId == null) {
+        if (currentUserId == null || currentUserId.isBlank()) {
             throw new UnauthorizedException("Not authenticated");
         }
     }

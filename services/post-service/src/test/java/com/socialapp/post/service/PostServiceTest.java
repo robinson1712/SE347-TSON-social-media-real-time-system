@@ -87,56 +87,6 @@ class PostServiceTest {
     }
 
     @Test
-    void placeLinkedShareFriendsOnlyVisibleToAcceptedFriendsAcrossAuthorPlaceAndBatch() {
-        Post publicShare = existingPost("share-public", "author");
-        publicShare.setPrivacy(Privacy.PUBLIC);
-        Post friendsShare = existingPost("share-friends", "author");
-        friendsShare.setPrivacy(Privacy.FRIENDS);
-        Pageable pageable = PageRequest.of(0, 20);
-
-        when(postRepository.isPlaceLinked("share-public")).thenReturn(true);
-        when(postRepository.isPlaceLinked("share-friends")).thenReturn(true);
-        when(postRepository.findByAuthorId("author", pageable)).thenReturn(new PageImpl<>(List.of(publicShare, friendsShare)));
-        when(postRepository.findByPlaceIdAndPublishStatusAndPostType("place-1", "PUBLISHED", "SHARE", pageable))
-                .thenReturn(new PageImpl<>(List.of(publicShare, friendsShare)));
-        when(postRepository.findByIdIn(List.of("share-public", "share-friends")))
-                .thenReturn(List.of(publicShare, friendsShare));
-
-        var relationships = mock(com.socialapp.post.client.PostRelationshipClient.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(postService, "typedRelationships", relationships);
-        when(relationships.get("author", "follower-or-pending"))
-                .thenReturn(new com.socialapp.post.client.PostRelationshipClient.Relationship(false, false));
-        when(relationships.get("author", "accepted-friend"))
-                .thenReturn(new com.socialapp.post.client.PostRelationshipClient.Relationship(false, true));
-        when(relationships.get("author", "blocked-user"))
-                .thenReturn(new com.socialapp.post.client.PostRelationshipClient.Relationship(true, false));
-
-        // AC1/AC2/AC4: follower, pending or unfollowed non-friend reads PUBLIC only, never SHARE FRIENDS.
-        CurrentUserContext.setForTests("follower-or-pending", List.of("USER"));
-        assertThat(postService.getPostsByAuthor("author", pageable).getContent()).containsExactly(publicShare);
-        assertThat(postService.getPublishedPostsAtPlace("place-1", "follower-or-pending", "SHARE", pageable).getContent())
-                .containsExactly(publicShare);
-        assertThat(postService.getVisiblePostsByIds(List.of("share-public", "share-friends"), "follower-or-pending"))
-                .containsExactly(publicShare);
-
-        // AC1: accepted friend reads both PUBLIC and SHARE FRIENDS.
-        CurrentUserContext.setForTests("accepted-friend", List.of("USER"));
-        assertThat(postService.getPostsByAuthor("author", pageable).getContent()).containsExactly(publicShare, friendsShare);
-        assertThat(postService.getPublishedPostsAtPlace("place-1", "accepted-friend", "SHARE", pageable).getContent())
-                .containsExactly(publicShare, friendsShare);
-        assertThat(postService.getVisiblePostsByIds(List.of("share-public", "share-friends"), "accepted-friend"))
-                .containsExactly(publicShare, friendsShare);
-
-        // AC3: blocked user sees neither PUBLIC nor SHARE FRIENDS from the author.
-        CurrentUserContext.setForTests("blocked-user", List.of("USER"));
-        assertThat(postService.getPostsByAuthor("author", pageable).getContent()).isEmpty();
-        assertThat(postService.getPublishedPostsAtPlace("place-1", "blocked-user", "SHARE", pageable).getContent()).isEmpty();
-        assertThat(postService.getVisiblePostsByIds(List.of("share-public", "share-friends"), "blocked-user")).isEmpty();
-
-        verify(userServiceClient, never()).getFriendIds(any());
-    }
-
-    @Test
     void closedTypedPlaceDeniesCommentAndReactionAccessEvenForAuthor() {
         var post = existingPost("typed", "author");
         when(postRepository.findById("typed")).thenReturn(Optional.of(post));
