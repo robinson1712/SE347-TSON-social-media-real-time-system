@@ -24,14 +24,16 @@ export function privacyToApi(value?: string) {
   return ({ Public: "PUBLIC", Friends: "FRIENDS", "Only Me": "PRIVATE" } as Record<string, string>)[value || "Public"] || "PUBLIC";
 }
 /** Accepts both the legacy entity shape and the place-linked read shape (postId/author/visibility). */
-export function normalizePostDto(dto: PostDto | PlaceLinkedPostDto): PostDto & { authorScore?: number } {
+export function normalizePostDto(dto: PostDto | PlaceLinkedPostDto): PostDto & { authorScore?: number; reviewAttributes?: { attributeId: string; score: number }[] } {
   if ("id" in dto && dto.id) return dto as PostDto;
   const typed = dto as PlaceLinkedPostDto;
   return {
-    id: typed.postId, authorId: typed.author?.id, content: typed.content, mediaUrls: typed.mediaUrls || [],
+    id: typed.postId, authorId: typed.author?.id ?? "", content: typed.content, mediaUrls: typed.mediaUrls || [],
     privacy: typed.visibility, createdAt: typed.publishedAt, publishedAt: typed.publishedAt,
     postType: typed.postType, placeId: typed.placeId, publishStatus: typed.publishStatus,
+    version: typed.version,
     authorScore: typed.review?.authorScore,
+    reviewAttributes: typed.review?.attributes,
   };
 }
 export function toPost(input: PostDto | PlaceLinkedPostDto, people: Person[], currentUserId: string): Post {
@@ -46,6 +48,8 @@ export function toPost(input: PostDto | PlaceLinkedPostDto, people: Person[], cu
     ...(dto.postType ? { postType: dto.postType } : {}),
     ...(dto.placeId ? { placeId: dto.placeId } : {}),
     ...(dto.authorScore ? { score: dto.authorScore } : {}),
+    ...(typeof dto.version === "number" ? { version: dto.version } : {}),
+    ...(dto.reviewAttributes?.length ? { reviewAttributes: dto.reviewAttributes } : {}),
   };
 }
 export function toComment(dto: CommentDto, people: Person[]): PostComment {

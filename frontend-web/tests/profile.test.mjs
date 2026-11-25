@@ -171,10 +171,13 @@ test('PB-63 AC5 & AC6: Follow never grants FRIENDS access, Place exposes REVIEW 
   const placeAll = await call('/api/places/place-test/posts', { token: 'access-user-3' });
   assert.ok(!placeAll.json.data.content.some(p => p.postId === shareCreated.json.data.postId));
 
-  // AC5: User 1 blocks user-3 -> profile read and follow return 403, author posts empty.
+  // AC5: User 1 blocks user-3 -> profile read returns 403, follow returns 409, follow-status returns following=false, author posts empty.
   const block = await call('/api/users/user-3/block', { method: 'POST', token: 'access-user-1' });
   assert.equal(block.status, 200);
   assert.equal((await call('/api/users/user-1', { token: 'access-user-3' })).status, 403);
-  assert.equal((await call('/api/users/user-1/follow', { method: 'POST', token: 'access-user-3' })).status, 403);
+  assert.equal((await call('/api/users/user-1/follow', { method: 'POST', token: 'access-user-3' })).status, 409);
+  const followStatusBlocked = await call('/api/users/user-1/follow-status', { token: 'access-user-3' });
+  assert.equal(followStatusBlocked.status, 200);
+  assert.equal(followStatusBlocked.json.data.following, false);
   assert.deepEqual((await call('/api/posts/author/user-1', { token: 'access-user-3' })).json.data.content, []);
 });

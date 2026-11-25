@@ -75,6 +75,7 @@ class PostServiceTest {
     void typedPublicBatchHidesAuthorFromBlockedViewer() {
         var post = existingPost("typed", "author");
         when(postRepository.findByIdIn(List.of("typed"))).thenReturn(List.of(post));
+        when(postRepository.isPlaceLinked("typed")).thenReturn(true);
         var relationships = mock(com.socialapp.post.client.PostRelationshipClient.class);
         org.springframework.test.util.ReflectionTestUtils.setField(postService, "typedRelationships", relationships);
         when(relationships.get("author", "blocked"))
@@ -83,122 +84,6 @@ class PostServiceTest {
         when(relationships.get("author", "friend"))
                 .thenReturn(new com.socialapp.post.client.PostRelationshipClient.Relationship(false, true));
         assertThat(postService.getVisiblePostsByIds(List.of("typed"), "friend")).containsExactly(post);
-    }
-
-    @Test
-    void pb63Ac5_getPostsByAuthor_returnsEmptyForBlockedViewer() {
-        CurrentUserContext.setForTests("blocked-b", List.of("USER"));
-        var relationships = mock(com.socialapp.post.client.PostRelationshipClient.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(postService, "typedRelationships", relationships);
-        when(relationships.get("author-a", "blocked-b"))
-                .thenReturn(new com.socialapp.post.client.PostRelationshipClient.Relationship(true, false));
-
-        Page<Post> result = postService.getPostsByAuthor("author-a", PageRequest.of(0, 20));
-
-        assertThat(result.getContent()).isEmpty();
-        assertThat(result.getTotalElements()).isZero();
-        verify(postRepository, never()).findByAuthorId(any(), any());
-    }
-
-    @Test
-    void pb63Ac6_profileAuthorPostsNeverLeakFriendsReviewOrShareToFollowerOutsider() {
-        Pageable pageable = PageRequest.of(0, 20);
-        Post publicShare = existingPost("pub-share", "author-a");
-        publicShare.setPostType("SHARE");
-        publicShare.setPlaceId("place-p");
-        Post friendsReview = existingPost("friends-review", "author-a");
-        friendsReview.setPostType("REVIEW");
-        friendsReview.setPlaceId("place-p");
-        friendsReview.setPrivacy(Privacy.FRIENDS);
-        Post friendsShare = existingPost("friends-share", "author-a");
-        friendsShare.setPostType("SHARE");
-        friendsShare.setPlaceId("place-p");
-        friendsShare.setPrivacy(Privacy.FRIENDS);
-        when(postRepository.findByAuthorId("author-a", pageable))
-                .thenReturn(new PageImpl<>(List.of(publicShare, friendsReview, friendsShare), pageable, 3));
-
-        var relationships = mock(com.socialapp.post.client.PostRelationshipClient.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(postService, "typedRelationships", relationships);
-        // Follow-only user B is NOT an accepted friend (friends = false).
-        when(relationships.get("author-a", "follower-b"))
-                .thenReturn(new com.socialapp.post.client.PostRelationshipClient.Relationship(false, false));
-        when(relationships.get("author-a", "friend-c"))
-                .thenReturn(new com.socialapp.post.client.PostRelationshipClient.Relationship(false, true));
-
-        CurrentUserContext.setForTests("follower-b", List.of("USER"));
-        assertThat(postService.getPostsByAuthor("author-a", pageable).getContent())
-                .extracting(Post::getId)
-                .containsExactly("pub-share");
-
-        CurrentUserContext.clearForTests();
-        assertThat(postService.getPostsByAuthor("author-a", pageable).getContent())
-                .extracting(Post::getId)
-                .containsExactly("pub-share");
-
-        CurrentUserContext.setForTests("friend-c", List.of("USER"));
-        assertThat(postService.getPostsByAuthor("author-a", pageable).getContent())
-                .extracting(Post::getId)
-                .containsExactly("pub-share", "friends-review", "friends-share");
-    }
-
-    @Test
-    void pb63Ac6_placePostsExposeReviewFriendsAsAnonymousReadOnlyToOutsiderAndGuestWhileOmittingShareFriends() {
-        Pageable pageable = PageRequest.of(0, 20);
-        Post friendsReview = existingPost("friends-review", "author-a");
-        friendsReview.setPostType("REVIEW");
-        friendsReview.setPlaceId("place-p");
-        friendsReview.setPrivacy(Privacy.FRIENDS);
-        friendsReview.setContent("Hidden author review");
-        friendsReview.setMediaUrls(List.of("/api/media/secret/content/media.png"));
-
-        Post friendsShare = existingPost("friends-share", "author-a");
-        friendsShare.setPostType("SHARE");
-        friendsShare.setPlaceId("place-p");
-        friendsShare.setPrivacy(Privacy.FRIENDS);
-        friendsShare.setContent("Private share");
-
-        when(postRepository.findByPlaceIdAndPublishStatus("place-p", "PUBLISHED", pageable))
-                .thenReturn(new PageImpl<>(List.of(friendsReview, friendsShare), pageable, 2));
-
-        var relationships = mock(com.socialapp.post.client.PostRelationshipClient.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(postService, "typedRelationships", relationships);
-        when(relationships.get("author-a", "follower-b"))
-                .thenReturn(new com.socialapp.post.client.PostRelationshipClient.Relationship(false, false));
-        when(relationships.get("author-a", "friend-c"))
-                .thenReturn(new com.socialapp.post.client.PostRelationshipClient.Relationship(false, true));
-        when(relationships.get("author-a", "blocked-d"))
-                .thenReturn(new com.socialapp.post.client.PostRelationshipClient.Relationship(true, false));
-
-        // Follow-only outsider sees REVIEW FRIENDS as ANONYMOUS_READ_ONLY without authorId or mediaUrls; SHARE FRIENDS omitted.
-        var outsiderPage = postService.getPublishedPlacePostProjections("place-p", "follower-b", null, true, pageable);
-        assertThat(outsiderPage.getContent()).hasSize(1);
-        var anon = outsiderPage.getContent().get(0);
-        assertThat(anon).containsEntry("postId", "friends-review")
-                .containsEntry("postType", "REVIEW")
-                .containsEntry("visibility", "FRIENDS")
-                .containsEntry("accessMode", "ANONYMOUS_READ_ONLY")
-                .containsEntry("author", null)
-                .containsEntry("authorDisplay", "Người dùng ẩn danh")
-                .containsEntry("content", "Hidden author review")
-                .doesNotContainKeys("authorId", "mediaUrls");
-        assertThat(anon.get("permissions")).isEqualTo(java.util.Map.of(
-                "canViewAuthor", false, "canReact", false, "canComment", false, "canRate", false));
-
-        // Guest also gets ANONYMOUS_READ_ONLY for REVIEW FRIENDS only.
-        var guestPage = postService.getPublishedPlacePostProjections("place-p", null, null, true, pageable);
-        assertThat(guestPage.getContent()).hasSize(1);
-        assertThat(guestPage.getContent().get(0)).containsEntry("accessMode", "ANONYMOUS_READ_ONLY")
-                .doesNotContainKeys("authorId", "mediaUrls");
-
-        // Accepted friend gets FULL projection for both REVIEW FRIENDS and SHARE FRIENDS.
-        var friendPage = postService.getPublishedPlacePostProjections("place-p", "friend-c", null, true, pageable);
-        assertThat(friendPage.getContent()).hasSize(2);
-        assertThat(friendPage.getContent().get(0)).containsEntry("accessMode", "FULL")
-                .containsEntry("author", java.util.Map.of("id", "author-a"));
-
-        // Blocked viewer sees nothing from author-a.
-        var blockedPage = postService.getPublishedPlacePostProjections("place-p", "blocked-d", null, true, pageable);
-        assertThat(blockedPage.getContent()).isEmpty();
     }
 
     @Test

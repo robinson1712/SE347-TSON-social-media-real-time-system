@@ -168,6 +168,37 @@ class PlaceCatalogPostgresTest {
     }
 
     @Test
+    void pb17Ac6CategoryAttributesApiListsExactTwelveSrsAttributesForGuestsAndRejectsUnknownCategory() throws Exception {
+        var cafe = data(mvc.perform(get("/api/categories/cafe/attributes")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true)));
+        var restaurant = data(mvc.perform(get("/api/categories/restaurant-food/attributes")).andExpect(status().isOk()));
+        var fashion = data(mvc.perform(get("/api/categories/fashion-store/attributes")).andExpect(status().isOk()));
+
+        var cafeIds = new ArrayList<String>();
+        var cafeNames = new ArrayList<String>();
+        cafe.forEach(item -> { cafeIds.add(item.path("id").asText()); cafeNames.add(item.path("name").asText()); });
+        assertThat(cafeIds).containsExactly("drink-quality", "quiet-space", "service-quality", "study-work-friendly");
+        assertThat(cafeNames).containsExactly(
+                "Chất lượng đồ uống", "Không gian yên tĩnh", "Chất lượng phục vụ", "Phù hợp học tập/làm việc");
+
+        var restaurantIds = new ArrayList<String>();
+        var restaurantNames = new ArrayList<String>();
+        restaurant.forEach(item -> { restaurantIds.add(item.path("id").asText()); restaurantNames.add(item.path("name").asText()); });
+        assertThat(restaurantIds).containsExactly("comfortable-space", "food-quality", "hygiene", "staff-attitude");
+        assertThat(restaurantNames).containsExactly(
+                "Không gian thoải mái", "Chất lượng món ăn", "Vệ sinh", "Thái độ nhân viên");
+
+        var fashionIds = new ArrayList<String>();
+        var fashionNames = new ArrayList<String>();
+        fashion.forEach(item -> { fashionIds.add(item.path("id").asText()); fashionNames.add(item.path("name").asText()); });
+        assertThat(fashionIds).containsExactly("fitting-room-experience", "staff-attitude", "style-variety", "value-for-money");
+        assertThat(fashionNames).containsExactly(
+                "Trải nghiệm phòng thử", "Thái độ nhân viên", "Đa dạng mẫu mã", "Tương xứng giá – chất lượng");
+
+        mvc.perform(get("/api/categories/missing/attributes")).andExpect(status().isNotFound());
+    }
+
+    @Test
     void ac1EveryPlaceHasOneSupportedPrimaryAndOnlyValidSecondaries() throws Exception {
         place("a", "Cafe A", "cafe", "1 Street", "ACTIVE", "ACTIVE");
         assertThatThrownBy(() -> place("bad", "Bar", "bar", "2 Street", "ACTIVE", "ACTIVE"))

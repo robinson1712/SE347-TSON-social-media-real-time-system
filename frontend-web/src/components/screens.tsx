@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/dialog";
 import { assetUrl } from "@/lib/adapters";
 import { ApiError } from "@/lib/api-client";
-import type { Person, Post } from "@/lib/types";
+import type { Person } from "@/lib/types";
 
 const path = (page: string, value = "") =>
   `${page === "feed" ? "" : `/${page}`}${value ? `/${encodeURIComponent(value)}` : ""}` ||
@@ -663,7 +663,6 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
     people,
     self,
     posts,
-    authorPostIds,
     friends,
     following,
     saved,
@@ -711,14 +710,10 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
       transition: { duration: 0.24, ease: [0.2, 0.8, 0.2, 1] },
     });
   }, [contentMotion, tab]);
-  const person = profileStatus === "blocked" ? undefined : people.find((person) => person.id === profileId);
+  const person = people.find((person) => person.id === profileId);
   const isSelf = person?.id === self.id;
-  const loadedIds = person ? authorPostIds[person.id] : undefined;
-  const ownPosts = loadedIds
-    ? loadedIds
-        .map((id) => posts.find((post) => post.id === id))
-        .filter((post): post is Post => !!post)
-    : isSelf
+  const ownPosts =
+    isSelf || profileStatus === "ready"
       ? posts.filter((post) => post.authorId === person?.id)
       : [];
   const list =
@@ -734,7 +729,6 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
       })),
     )
     .filter((item) => item.type === "image");
-  const genderLabels: Record<string, string> = { MALE: "Nam", FEMALE: "Nữ", OTHER: "Khác" };
 
   return (
     <Screen>
@@ -784,16 +778,7 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
                       className={`${following.includes(person.id) ? "secondary-btn" : "primary-btn"} h-auto`}
                       aria-pressed={following.includes(person.id)}
                       disabled={!!action.pending}
-                      onClick={() => void run("follow", async () => {
-                        try {
-                          await toggleFollow(person.id);
-                        } catch (cause) {
-                          if (cause instanceof ApiError && cause.status === 403) {
-                            setLoadedProfile({ id: person.id, status: "blocked" });
-                          }
-                          throw cause;
-                        }
-                      })}
+                      onClick={() => void run("follow", () => toggleFollow(person.id))}
                     >
                       {following.includes(person.id) ? "Following" : "Follow"}
                     </Button>
@@ -813,7 +798,7 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
             )}
             {person.gender && (
               <p className="muted" data-testid="profile-gender">
-                Giới tính: {genderLabels[person.gender] || person.gender}
+                Giới tính: {({ MALE: "Nam", FEMALE: "Nữ", OTHER: "Khác" }[person.gender] || person.gender)}
               </p>
             )}
             {isSelf && (person.dob || typeof person.readReceiptsEnabled === "boolean") && (

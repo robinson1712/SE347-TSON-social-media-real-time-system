@@ -164,6 +164,8 @@ select:focus-visible {
 }
 .composer-panel {
   animation: none;
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
 }
 .emoji-menu[data-slot="popover-content"] {
   position: relative;

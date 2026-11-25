@@ -63,7 +63,7 @@ async def login(browser, email):
 async def run(browser):
     token_a = control("/api/auth/login", {"email": "son@example.test", "password": "Passw0rd!test"})["data"]["accessToken"]
     token_b = control("/api/auth/login", {"email": "friend@example.test", "password": "Passw0rd!test"})["data"]["accessToken"]
-    token_c = control("/api/auth/login", {"email": "outsider@example.test", "password": "Passw0rd!test"})["data"]["accessToken"]
+    token_c = control("/api/auth/login", {"email": "stranger@example.test", "password": "Passw0rd!test"})["data"]["accessToken"]
 
     # AC1: Owner sees dob & readReceiptsEnabled on own profile; non-owner profile hides them in API & UI.
     status_other, other_body = api_call("/api/users/user-2", token=token_a)
@@ -195,7 +195,7 @@ async def run(browser):
     # Switch to outsider user-3 (not Friend with user-1).
     await click(browser, '[aria-label="Sign out"]')
     await poll(browser, "document.querySelector('#login-email')", "signed out user-1")
-    await login(browser, "outsider@example.test")
+    await login(browser, "stranger@example.test")
 
     await navigate(browser, "/profile/user-1", '[data-action="follow"][data-value="user-1"]')
     await click(browser, '[data-action="follow"][data-value="user-1"]')
@@ -228,7 +228,7 @@ async def run(browser):
     block_status, _ = api_call("/api/users/user-3/block", method="POST", token=token_a)
     assert block_status == 200, block_status
     follow_blocked_status, _ = api_call("/api/users/user-1/follow", method="POST", token=token_c)
-    assert follow_blocked_status == 403, follow_blocked_status
+    assert follow_blocked_status == 409, follow_blocked_status
 
     await navigate(browser, "/profile/user-1", '[data-testid="profile-blocked"]')
     await check(browser, "document.querySelector('[data-testid=\"profile-blocked\"]')?.textContent.includes('thiết lập chặn')", "blocked state message visible")

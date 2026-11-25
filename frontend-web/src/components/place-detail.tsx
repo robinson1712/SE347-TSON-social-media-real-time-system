@@ -4,10 +4,12 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { MapPin } from "lucide-react";
 import { api, ApiError } from "@/lib/api-client";
+import { resolvePlacePoint, type PlaceLocation } from "@/lib/google-maps";
+import { PlaceLocationMap } from "./place-location-map";
 import { useSocial } from "./social-provider";
 import { Button } from "./ui/button";
 
-type Place = { name: string; location: { address: string } };
+type Place = { name: string; location?: PlaceLocation | null };
 type PlacePost = {
   id?: string;
   postId?: string;
@@ -72,13 +74,17 @@ function PlaceContent({ id, guest }: { id: string; guest: boolean }) {
   if (placeError) return <p lang="vi" role="alert">{placeError}</p>;
   if (!place) return <p lang="vi" role="status">Đang tải địa điểm…</p>;
   const score = rating?.rating;
+  const address = place.location?.address?.trim() ?? "";
+  const point = resolvePlacePoint(place.location);
   return (
     <section lang="vi" className="mx-auto grid w-full max-w-2xl gap-6">
       <header className="grid gap-3 border-b border-border pb-5">
         <h1 id="place-name" className="text-2xl font-semibold leading-tight md:text-3xl">{place.name}</h1>
-        <p id="place-address" className="flex items-start gap-2 text-muted-foreground">
-          <MapPin className="mt-0.5 shrink-0" size={16} aria-hidden="true" /> {place.location.address}
-        </p>
+        {address && (
+          <p id="place-address" className="flex items-start gap-2 text-muted-foreground">
+            <MapPin className="mt-0.5 shrink-0" size={16} aria-hidden="true" /> {address}
+          </p>
+        )}
         <div aria-label="Điểm cộng đồng" id="place-rating" className="text-sm">
           {ratingError ? "Chưa tải được điểm cộng đồng."
             : rating === undefined ? "Đang tải điểm cộng đồng…"
@@ -87,6 +93,7 @@ function PlaceContent({ id, guest }: { id: string; guest: boolean }) {
                 : "Chưa có điểm cộng đồng."}
         </div>
       </header>
+      <PlaceLocationMap placeName={place.name} address={address} point={point} />
       <section aria-labelledby="place-reviews-title" className="grid gap-3">
         <h2 id="place-reviews-title" className="text-lg font-semibold">Đánh giá địa điểm</h2>
         {reviewsError && <p role="status">Chưa tải được đánh giá. Hãy thử tải lại trang.</p>}
