@@ -78,6 +78,7 @@ class ReviewEditPostgresTest {
         repository = new PlaceLinkedPostRepository(jdbc, schema);
         transactions = new TransactionInterceptor(new DataSourceTransactionManager(dataSource), new AnnotationTransactionAttributeSource());
         reviews = proxy(new ReviewEditService(repository, new TypedEditSupport(repository, accounts, mock(PostMediaClient.class), mapper),
+                new com.socialapp.post.repository.PlaceSummaryRepository(jdbc, schema),
                 Clock.fixed(now.plusSeconds(3600), ZoneOffset.UTC)));
         mvc = MockMvcBuilders.standaloneSetup(new ReviewEditController(reviews))
                 .setControllerAdvice(new PostPayloadExceptionHandler(), new com.socialapp.common.exception.GlobalExceptionHandler()).build();
@@ -143,6 +144,9 @@ class ReviewEditPostgresTest {
                 .andExpect(jsonPath("$.data.remainingEdits").value(1))
                 .andExpect(jsonPath("$.data.ratingRecalculation").value("NOT_NEEDED"));
         assertThat(ratings.rating("place").rating()).isEqualTo(4.0);
+        // Stored summary row as left by an earlier vote (PB-21 writes it on votes/removals).
+        new com.socialapp.post.repository.PlaceSummaryRepository(jdbc, schema).recalculateRatingSummary("place");
+        long versionBefore = ratings.rating("place").summaryVersion();
 
         // AC4: score + attributes in one save → +1 only, P/R and attribute stats recalculated.
         send(id, "k2", "{\"expectedVersion\":2,\"authorScore\":2,\"attributes\":[{\"attributeId\":\"drink-quality\",\"score\":5},"
@@ -152,8 +156,12 @@ class ReviewEditPostgresTest {
                 .andExpect(jsonPath("$.data.version").value(3))
                 .andExpect(jsonPath("$.data.ratingRecalculation").value("APPLIED"));
         assertThat(ratings.rating("place").rating()).isEqualTo(2.0);
+        // PB-21 stored summary moves with the edit, not only the live computation.
+        assertThat(jdbc.queryForObject("select rating from place_rating_summary where place_id='place'", java.math.BigDecimal.class))
+                .isEqualByComparingTo("2");
         assertThat(jdbc.queryForList("select attribute_id||':'||score from review_attribute_answers where review_post_id=? order by 1",
                 String.class, id)).containsExactly("drink-quality:5", "quiet-space:1");
+        assertThat(ratings.rating("place").summaryVersion()).isGreaterThan(versionBefore);
         assertThat(jdbc.queryForList("select revision_no||'='||changed_fields from review_revision_history where post_id=? order by revision_no",
                 String.class, id)).containsExactly("1=content", "2=authorScore,attributes");
 

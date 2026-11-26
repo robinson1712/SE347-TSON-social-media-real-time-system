@@ -17,8 +17,9 @@ import java.util.TreeMap;
 /**
  * PB-22: {@code PATCH /api/reviews/{id}}. content, authorScore and attributes share one
  * counter of two edits (BR-44); one changed save spends one edit, a no-op or a replay none.
- * Place and postType are immutable and the cooldown ledger is never touched. P and R are
- * read live from review_data, so updating the score in this transaction recalculates them.
+ * Place and postType are immutable and the cooldown ledger is never touched. P is read live
+ * from review_data; a score change also refreshes the stored Place summary (PB-21) in the
+ * same transaction, so R and summaryVersion move together.
  */
 @Service
 public class ReviewEditService {
@@ -26,16 +27,20 @@ public class ReviewEditService {
 
     private final PlaceLinkedPostRepository posts;
     private final TypedEditSupport support;
+    private final com.socialapp.post.repository.PlaceSummaryRepository summaries;
     private final Clock clock;
 
     @org.springframework.beans.factory.annotation.Autowired
-    public ReviewEditService(PlaceLinkedPostRepository posts, TypedEditSupport support) {
-        this(posts, support, Clock.systemUTC());
+    public ReviewEditService(PlaceLinkedPostRepository posts, TypedEditSupport support,
+                             com.socialapp.post.repository.PlaceSummaryRepository summaries) {
+        this(posts, support, summaries, Clock.systemUTC());
     }
 
-    ReviewEditService(PlaceLinkedPostRepository posts, TypedEditSupport support, Clock clock) {
+    ReviewEditService(PlaceLinkedPostRepository posts, TypedEditSupport support,
+                      com.socialapp.post.repository.PlaceSummaryRepository summaries, Clock clock) {
         this.posts = posts;
         this.support = support;
+        this.summaries = summaries;
         this.clock = clock;
     }
 
@@ -83,6 +88,9 @@ public class ReviewEditService {
             row = new LinkedHashMap<>(row);
             row.put("effective_edits", updated.editCount());
             row.put("version", updated.version());
+            if (changed.contains("authorScore") && summaries != null) {
+                summaries.recalculateRatingSummary((String) row.get("place_id"));
+            }
         }
         boolean recalculated = changed.contains("authorScore") || changed.contains("attributes");
         return support.remember(edit, result(id, row, recalculated));
