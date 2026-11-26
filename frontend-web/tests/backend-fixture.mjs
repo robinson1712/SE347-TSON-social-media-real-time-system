@@ -349,7 +349,9 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       if (path === '/api/place-proposals' || /^\/api\/place-proposals\/[^/]+\/decision$/.test(path) || path === '/api/posts' || /^\/api\/posts\/[^/]+\/visibility$/.test(path)) entry.idempotencyKey = req.headers['idempotency-key'];
       state.requests.push(entry);
       const failIndex = failures.findIndex(f => f.method === method && f.path === path);
-      if (failIndex !== -1) { const failure = failures.splice(failIndex, 1)[0]; throw Object.assign(new Error(failure.message || 'Lỗi backend kiểm thử'), { status: failure.status || 500, code: failure.code, details: failure.details }); }
+      // dropAfterCommit: the write is applied, then the connection is cut before any response (lost response).
+      const dropAfterCommit = failIndex !== -1 && failures[failIndex].dropAfterCommit ? failures.splice(failIndex, 1)[0] : null;
+      if (failIndex !== -1 && !dropAfterCommit) { const failure = failures.splice(failIndex, 1)[0]; throw Object.assign(new Error(failure.message || 'Lỗi backend kiểm thử'), { status: failure.status || 500, code: failure.code, details: failure.details }); }
       if (path === '/api/auth/password-reset/request' && method === 'POST') {
         if (fixturePasswords.has(body.email) && !resetRequests.has(body.email)) resetRequests.set(body.email, { attempts: 0, used: false });
         entry.status = 202; reply(202, null); return;
@@ -490,6 +492,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       }
       valid(validTokens.includes(token), 'Missing or invalid access token', 401);
       const actor = token.replace('access-', '');
+      if (dropAfterCommit) { dispatch(method, path, url.searchParams, body, actor); entry.status = 0; entry.dropped = true; req.socket.destroy(); return; }
       if (method === 'POST' && path === '/api/place-proposals') {
         const key = entry.idempotencyKey;
         valid(typeof key === 'string' && key.length > 0, 'Idempotency-Key is required');
