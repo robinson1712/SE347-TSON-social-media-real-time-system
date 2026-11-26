@@ -1,21 +1,35 @@
 package com.socialapp.gateway.config;
 
 import com.socialapp.common.security.JwtTokenProvider;
+import com.socialapp.gateway.ratelimit.AuthSlidingWindowRateLimiter;
+import com.socialapp.gateway.ratelimit.InMemorySlidingWindowRateLimiter;
+import com.socialapp.gateway.ratelimit.RedisSlidingWindowRateLimiter;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.cloud.gateway.filter.ratelimit.KeyResolver;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.reactive.CorsWebFilter;
 import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource;
 import org.springframework.web.util.pattern.PathPatternParser;
 import reactor.core.publisher.Mono;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 
 @Configuration
 public class GatewayConfig {
+
+    @Bean
+    @ConditionalOnMissingBean
+    public Clock gatewayClock() {
+        return Clock.systemUTC();
+    }
 
     /**
      * JwtTokenProvider is a plain POJO (jjwt only, no servlet dependency), so it is
@@ -28,6 +42,29 @@ public class GatewayConfig {
             @Value("${jwt.access-expiration-ms:900000}") long accessExp,
             @Value("${jwt.refresh-expiration-ms:604800000}") long refreshExp) {
         return new JwtTokenProvider(secret, accessExp, refreshExp);
+    }
+
+    @Bean
+    public TrustedProxyClientIpResolver trustedProxyClientIpResolver(
+            @Value("${app.security.trusted-proxies:127.0.0.1,::1}") String trustedProxies) {
+        return new TrustedProxyClientIpResolver(trustedProxies);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AuthSlidingWindowRateLimiter authSlidingWindowRateLimiter(
+            ObjectProvider<ReactiveStringRedisTemplate> redisTemplateProvider,
+            Clock gatewayClock,
+            @Value("${app.rate-limit.auth.max-requests:10}") int maxRequests,
+            @Value("${app.rate-limit.auth.window-seconds:60}") long windowSeconds,
+            @Value("${app.rate-limit.auth.storage:redis}") String storage) {
+        Duration window = Duration.ofSeconds(windowSeconds);
+        InMemorySlidingWindowRateLimiter localLimiter = new InMemorySlidingWindowRateLimiter(maxRequests, window, gatewayClock);
+        ReactiveStringRedisTemplate redisTemplate = redisTemplateProvider.getIfAvailable();
+        if ("memory".equalsIgnoreCase(storage) || redisTemplate == null) {
+            return localLimiter;
+        }
+        return new RedisSlidingWindowRateLimiter(redisTemplate, localLimiter, maxRequests, window, gatewayClock);
     }
 
     @Bean
@@ -45,8 +82,8 @@ public class GatewayConfig {
         corsConfig.setAllowedOrigins(allowedOrigins);
         corsConfig.setMaxAge(3600L);
         corsConfig.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        corsConfig.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "Origin", "X-Requested-With", "Idempotency-Key"));
-        corsConfig.setExposedHeaders(List.of("Retry-After"));
+        corsConfig.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "Origin", "X-Requested-With", "Idempotency-Key", "X-Request-Id"));
+        corsConfig.setExposedHeaders(List.of("Retry-After", "X-Request-Id"));
         corsConfig.setAllowCredentials(true);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource(new PathPatternParser());
@@ -55,25 +92,20 @@ public class GatewayConfig {
     }
 
     /**
-     * Resolves the Redis rate-limiter bucket key. JwtAuthenticationFilter runs
-     * before route filters (order -100) and, for an authenticated call, has
-     * already stamped X-User-Id onto the request — so an authenticated user gets
-     * one bucket per account regardless of which client/IP they call from.
-     * Public routes (/api/auth/**) never get that header, so those fall back to
-     * the caller's IP — the only identity available before login, and exactly
-     * what needs throttling to slow down brute-force/credential-stuffing and
-     * registration spam.
+     * Resolves the Redis rate-limiter bucket key for non-auth routes.
+     * JwtAuthenticationFilter runs before route filters (order -100) and, for an
+     * authenticated call, has already stamped X-User-Id onto the request — so an
+     * authenticated user gets one bucket per account regardless of client IP,
+     * while anonymous calls fall back to the caller's trusted IP.
      */
     @Bean
-    public KeyResolver userOrIpKeyResolver(
-            @Value("${app.security.trusted-proxies:127.0.0.1,::1}") String trustedProxies) {
-        TrustedProxyClientIpResolver clientIpResolver = new TrustedProxyClientIpResolver(trustedProxies);
+    public KeyResolver userOrIpKeyResolver(TrustedProxyClientIpResolver clientIpResolver) {
         return exchange -> {
             String userId = exchange.getRequest().getHeaders().getFirst("X-User-Id");
             if (userId != null && !userId.isBlank()) {
-                return Mono.just(userId);
+                return Mono.just("user:" + userId);
             }
-            return Mono.just(clientIpResolver.resolve(exchange.getRequest()));
+            return Mono.just("ip:" + clientIpResolver.resolve(exchange.getRequest()));
         };
     }
 }

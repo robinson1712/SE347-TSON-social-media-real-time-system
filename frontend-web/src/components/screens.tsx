@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { useSocial } from "@/components/social-provider";
+import { canViewPostByRelationship, isAcceptedFriend, isBlockedRelation } from "@/lib/relationships";
 import { motion, useAnimationControls } from "motion/react";
 import { PostCard } from "@/components/post-card";
 import { ChangePasswordForm } from "@/components/change-password-form";
@@ -26,6 +27,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { assetUrl } from "@/lib/adapters";
+import { ApiError } from "@/lib/api-client";
 import type { Person } from "@/lib/types";
 
 const path = (page: string, value = "") =>
@@ -444,33 +446,39 @@ export function FriendsScreen({ filter = "all" }: { filter?: string }) {
     friends,
     requests,
     following,
+    blocked,
+    relationships,
     self,
     acceptFriend,
     declineFriend,
     requestFriend,
+    cancelFriendRequest,
     removeFriend,
+    blockUser,
+    unblockUser,
     searchPeople,
     toggleFollow,
   } = useSocial();
   const action = useAsyncAction();
   const { run } = action;
   const [query, setQuery] = useState("");
-  const selected = ["all", "requests", "suggestions", "following"].includes(
+  const selected = ["all", "requests", "suggestions", "following", "blocked"].includes(
     filter,
   )
     ? filter
     : "all";
   const list = people
     .filter((person) => person.id !== self.id)
-    .filter((person) =>
-      selected === "requests"
-        ? requests.includes(person.id)
-        : selected === "following"
-          ? following.includes(person.id)
-          : selected === "all"
-            ? friends.includes(person.id)
-            : !friends.includes(person.id) && !requests.includes(person.id),
-    );
+    .filter((person) => {
+      const relationBlocked = isBlockedRelation(person.id, blocked, relationships);
+      const isFriend = isAcceptedFriend(person.id, friends, blocked, relationships);
+      if (selected === "blocked") return blocked.includes(person.id);
+      if (relationBlocked) return false;
+      if (selected === "requests") return requests.includes(person.id);
+      if (selected === "following") return following.includes(person.id);
+      if (selected === "all") return isFriend;
+      return !isFriend && !requests.includes(person.id);
+    });
   const visible = list.filter((person) =>
     matches(`${person.name} ${person.location}`, query),
   );
@@ -491,15 +499,21 @@ export function FriendsScreen({ filter = "all" }: { filter?: string }) {
           ["requests", `Requests (${requests.length})`],
           ["suggestions", "Suggestions"],
           ["following", "Following"],
+          ["blocked", `Blocked (${blocked.length})`],
         ]}
       />
       <Search label="Search people" value={query} onChange={setQuery} />
       <ActionFeedback {...action} />
-      {selected === "following" && <p className="muted">Following among loaded profiles.</p>}
+      {selected === "following" && <p className="muted">Following among loaded profiles. Following alone does not grant Friends access.</p>}
+      {selected === "blocked" && <p className="muted">Blocked accounts cannot friend or follow you. Historical comments, reactions and ratings remain intact.</p>}
       <div className="person-list">
-        {visible.map((person) => (
+        {visible.map((person) => {
+          const isFriend = isAcceptedFriend(person.id, friends, blocked, relationships);
+          const isPendingSent = relationships[person.id]?.status === "PENDING_SENT";
+          const isFollowing = following.includes(person.id);
+          return (
           <div key={person.id} data-search-item>
-            <article className="person-row">
+            <article className="person-row" data-person-id={person.id} data-relationship-status={blocked.includes(person.id) ? "BLOCKED" : isFriend ? "FRIENDS" : isPendingSent ? "PENDING_SENT" : requests.includes(person.id) ? "PENDING_RECEIVED" : "NONE"}>
               <Link
                 href={path("profile", person.id)}
                 aria-label={`View ${person.name} profile`}
@@ -510,10 +524,25 @@ export function FriendsScreen({ filter = "all" }: { filter?: string }) {
                 <Link className="text-link" href={path("profile", person.id)}>
                   {person.name}
                 </Link>
-                <p>{person.location}</p>
+                <p>
+                  {person.location}
+                  {selected === "following" && !isFriend ? " · Following (not friends)" : ""}
+                  {selected !== "blocked" && isPendingSent ? " · Friend request sent" : ""}
+                </p>
               </div>
               <div className="row-actions">
-                {selected === "requests" ? (
+                {selected === "blocked" ? (
+                  <Button
+                    type="button"
+                    data-action="unblock"
+                    data-value={person.id}
+                    className="secondary-btn h-auto"
+                    disabled={!!action.pending}
+                    onClick={() => void run("unblock", () => unblockUser(person.id))}
+                  >
+                    Unblock
+                  </Button>
+                ) : selected === "requests" ? (
                   <>
                     <Button
                       type="button"
@@ -541,30 +570,70 @@ export function FriendsScreen({ filter = "all" }: { filter?: string }) {
                     <Button asChild className="secondary-btn h-auto">
                       <Link href={path("messages", person.id)}>Message</Link>
                     </Button>
-                    <Button className="secondary-btn h-auto" disabled={!!action.pending}
-                      onClick={() => void run("remove", () => removeFriend(person.id))}>Unfriend</Button>
+                    <Button
+                      type="button"
+                      data-action="unfriend"
+                      data-value={person.id}
+                      className="secondary-btn h-auto"
+                      disabled={!!action.pending}
+                      onClick={() => void run("remove", () => removeFriend(person.id))}
+                    >
+                      Unfriend
+                    </Button>
+                    <Button
+                      type="button"
+                      data-action="block"
+                      data-value={person.id}
+                      className="secondary-btn h-auto"
+                      disabled={!!action.pending}
+                      onClick={() => void run("block", () => blockUser(person.id))}
+                    >
+                      Block
+                    </Button>
                   </>
                 ) : (
                   <>
-                  {selected === "suggestions" && <Button type="button" className="secondary-btn h-auto"
-                    disabled={!!action.pending} onClick={() => void run("request", () => requestFriend(person.id))}>Add friend</Button>}
+                  {!isFriend && (isPendingSent ? (
+                    <Button
+                      type="button"
+                      data-action="cancel-request"
+                      data-value={person.id}
+                      className="secondary-btn h-auto"
+                      disabled={!!action.pending}
+                      onClick={() => void run("cancel-request", () => cancelFriendRequest(person.id))}
+                    >
+                      Cancel request
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      data-action="add-friend"
+                      data-value={person.id}
+                      className="secondary-btn h-auto"
+                      disabled={!!action.pending}
+                      onClick={() => void run("request", () => requestFriend(person.id))}
+                    >
+                      Add friend
+                    </Button>
+                  ))}
                   <Button
                     type="button"
                     data-action="follow"
                     data-value={person.id}
-                    className={`${following.includes(person.id) ? "secondary-btn" : "primary-btn"} h-auto`}
-                    aria-pressed={following.includes(person.id)}
+                    className={`${isFollowing ? "secondary-btn" : "primary-btn"} h-auto`}
+                    aria-pressed={isFollowing}
                     disabled={!!action.pending}
                     onClick={() => void run("follow", () => toggleFollow(person.id))}
                   >
-                    {following.includes(person.id) ? "Following" : "Follow"}
+                    {isFollowing ? "Following" : "Follow"}
                   </Button>
                   </>
                 )}
               </div>
             </article>
           </div>
-        ))}
+          );
+        })}
         {!visible.length &&
           (list.length || query.trim() ? (
             <NoMatches />
@@ -573,10 +642,14 @@ export function FriendsScreen({ filter = "all" }: { filter?: string }) {
               title={
                 selected === "requests"
                   ? "All caught up"
-                  : "No connections here yet"
+                  : selected === "blocked"
+                    ? "No blocked accounts"
+                    : "No connections here yet"
               }
             >
-              Explore suggestions to find someone new.
+              {selected === "blocked"
+                ? "Accounts you block will appear here."
+                : "Explore suggestions to find someone new."}
             </Empty>
           ))}
       </div>
@@ -671,10 +744,51 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
   const action = useAsyncAction();
   const { run } = action;
   const profileId = name || self.id;
-  useEffect(() => { if (profileId) void run("profile", () => loadProfile(profileId)); }, [profileId, loadProfile, run]);
+  const [loadedProfile, setLoadedProfile] = useState<{
+    id: string;
+    status: "ready" | "blocked" | "not-found" | "error";
+  } | null>(null);
+  const profileStatus = loadedProfile?.id === profileId ? loadedProfile.status : "loading";
+  useEffect(() => {
+    if (!profileId) return;
+    let active = true;
+    void run("profile", async () => {
+      try {
+        await loadProfile(profileId);
+        if (active) setLoadedProfile({ id: profileId, status: "ready" });
+      } catch (cause) {
+        if (!active) return;
+        if (cause instanceof ApiError && cause.status === 403) {
+          setLoadedProfile({ id: profileId, status: "blocked" });
+        } else if (cause instanceof ApiError && cause.status === 404) {
+          setLoadedProfile({ id: profileId, status: "not-found" });
+        } else {
+          setLoadedProfile({ id: profileId, status: "error" });
+        }
+        throw cause;
+      }
+    });
+    return () => { active = false; };
+  }, [profileId, loadProfile, run]);
   const [tab, setTab] = useState("posts");
   const contentMotion = useAnimationControls();
   const previousTab = useRef(tab);
+  const {
+    requests,
+    blocked,
+    relationships,
+    syncRelationship,
+    acceptFriend,
+    declineFriend,
+    requestFriend,
+    cancelFriendRequest,
+    removeFriend,
+    blockUser,
+    unblockUser,
+  } = useSocial();
+  useEffect(() => {
+    if (profileId && profileId !== self.id) void syncRelationship(profileId).catch(() => {});
+  }, [profileId, self.id, syncRelationship]);
   useEffect(() => {
     if (previousTab.current === tab) return;
     previousTab.current = tab;
@@ -686,13 +800,31 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
   }, [contentMotion, tab]);
   const person = people.find((person) => person.id === profileId);
   const isSelf = person?.id === self.id;
-  const ownPosts = posts.filter((post) =>
-    post.authorId === person?.id,
-  );
+  const ownPosts =
+    isSelf || profileStatus === "ready"
+      ? posts.filter((post) => post.authorId === person?.id)
+      : [];
   const list =
     tab === "saved" && isSelf
       ? posts.filter((post) => saved.includes(post.id))
-      : ownPosts;
+      : ownPosts.filter((post) => canViewPostByRelationship(post, self.id, friends, blocked, relationships));
+  const iBlocked = !!person && blocked.includes(person.id);
+  const relationBlocked = !!person && !isSelf && isBlockedRelation(person.id, blocked, relationships);
+  const isFriend = !!person && !isSelf && isAcceptedFriend(person.id, friends, blocked, relationships);
+  const isPendingSent = !!person && !isSelf && !relationBlocked && relationships[person.id]?.status === "PENDING_SENT";
+  const isPendingReceived = !!person && !isSelf && !relationBlocked && (relationships[person.id]?.status === "PENDING_RECEIVED" || requests.includes(person.id));
+  const isFollowing = !!person && !isSelf && !relationBlocked && following.includes(person.id);
+  const relationshipStatus = relationBlocked
+    ? "BLOCKED"
+    : isFriend
+      ? "FRIENDS"
+      : isPendingSent
+        ? "PENDING_SENT"
+        : isPendingReceived
+          ? "PENDING_RECEIVED"
+          : isFollowing
+            ? "FOLLOWING"
+            : "NONE";
   const photos = ownPosts
     .flatMap((post) =>
       (post.media || []).map((item) => ({
@@ -705,7 +837,21 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
 
   return (
     <Screen>
-      {person ? (
+      {profileStatus === "blocked" ? (
+        <div data-testid="profile-blocked" role="status">
+          <Empty title="Không thể xem hồ sơ này">
+            Hồ sơ và nội dung của người dùng này không khả dụng do thiết lập chặn.
+          </Empty>
+          <div className="row-actions">
+            <Link className="text-link" href="/">
+              Về bảng tin →
+            </Link>
+            <Link className="text-link" href="/friends">
+              Danh sách bạn bè →
+            </Link>
+          </div>
+        </div>
+      ) : person ? (
         <>
           <section className="profile-cover">
             <img
@@ -713,7 +859,7 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
               alt="Profile cover"
             />
           </section>
-          <section className="profile-summary">
+          <section className="profile-summary" data-relationship-status={isSelf ? "SELF" : relationshipStatus}>
             <Avatar person={person} />
             <div className="profile-heading">
               <div className="min-w-0">
@@ -730,26 +876,150 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
                   </Button>
                 ) : (
                   <>
+                    {!relationBlocked && (
+                      isFriend ? (
+                        <Button
+                          type="button"
+                          data-action="unfriend"
+                          data-value={person.id}
+                          className="secondary-btn h-auto"
+                          disabled={!!action.pending}
+                          onClick={() => void run("unfriend", () => removeFriend(person.id))}
+                        >
+                          Unfriend
+                        </Button>
+                      ) : isPendingSent ? (
+                        <Button
+                          type="button"
+                          data-action="cancel-request"
+                          data-value={person.id}
+                          className="secondary-btn h-auto"
+                          disabled={!!action.pending}
+                          onClick={() => void run("cancel-request", () => cancelFriendRequest(person.id))}
+                        >
+                          Cancel request
+                        </Button>
+                      ) : isPendingReceived ? (
+                        <>
+                          <Button
+                            type="button"
+                            data-action="accept"
+                            data-value={person.id}
+                            className="primary-btn h-auto"
+                            disabled={!!action.pending}
+                            onClick={() => void run("accept", async () => { await acceptFriend(person.id); await loadProfile(person.id); await syncRelationship(person.id); })}
+                          >
+                            Accept
+                          </Button>
+                          <Button
+                            type="button"
+                            data-action="decline"
+                            data-value={person.id}
+                            className="secondary-btn h-auto"
+                            disabled={!!action.pending}
+                            onClick={() => void run("decline", () => declineFriend(person.id))}
+                          >
+                            Decline
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          type="button"
+                          data-action="add-friend"
+                          data-value={person.id}
+                          className="secondary-btn h-auto"
+                          disabled={!!action.pending}
+                          onClick={() => void run("add-friend", () => requestFriend(person.id))}
+                        >
+                          Add friend
+                        </Button>
+                      )
+                    )}
                     <Button
                       type="button"
                       data-action="follow"
                       data-value={person.id}
-                      className={`${following.includes(person.id) ? "secondary-btn" : "primary-btn"} h-auto`}
-                      aria-pressed={following.includes(person.id)}
-                      disabled={!!action.pending}
+                      className={`${isFollowing ? "secondary-btn" : "primary-btn"} h-auto`}
+                      aria-pressed={isFollowing}
+                      disabled={!!action.pending || relationBlocked}
                       onClick={() => void run("follow", () => toggleFollow(person.id))}
                     >
-                      {following.includes(person.id) ? "Following" : "Follow"}
+                      {isFollowing ? "Following" : "Follow"}
                     </Button>
-                    <Button asChild className="secondary-btn h-auto">
-                      <Link href={path("messages", person.id)}>Message</Link>
-                    </Button>
+                    {!relationBlocked && (
+                      <Button asChild className="secondary-btn h-auto">
+                        <Link href={path("messages", person.id)}>Message</Link>
+                      </Button>
+                    )}
+                    {iBlocked ? (
+                      <Button
+                        type="button"
+                        data-action="unblock"
+                        data-value={person.id}
+                        className="secondary-btn h-auto"
+                        disabled={!!action.pending}
+                        onClick={() => void run("unblock", async () => { await unblockUser(person.id); await loadProfile(person.id); await syncRelationship(person.id); })}
+                      >
+                        Unblock
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        data-action="block"
+                        data-value={person.id}
+                        className="secondary-btn h-auto"
+                        disabled={!!action.pending}
+                        onClick={() => void run("block", () => blockUser(person.id))}
+                      >
+                        Block
+                      </Button>
+                    )}
                   </>
                 )}
               </div>
             </div>
+            {!isSelf && relationBlocked && (
+              <p className="muted" role="status" data-blocked-notice>
+                {iBlocked
+                  ? "Bạn đã chặn tài khoản này. Quan hệ bạn bè và theo dõi đã được gỡ; tương tác lịch sử không bị xóa."
+                  : "Không thể kết bạn hoặc theo dõi tài khoản này do đang có trạng thái chặn."}
+              </p>
+            )}
+            {!isSelf && !relationBlocked && (
+              <p className="muted" data-relationship-label>
+                {isFriend
+                  ? "Friends"
+                  : isPendingSent
+                    ? "Friend request sent"
+                    : isPendingReceived
+                      ? "Sent you a friend request"
+                      : isFollowing
+                        ? "Following · Not friends"
+                        : "Not friends"}
+              </p>
+            )}
             <p>{person.bio}</p>
             <p className="muted">{person.location}</p>
+            {person.workplace && (
+              <p className="muted" data-testid="profile-workplace">
+                Làm việc / học tập: {person.workplace}
+              </p>
+            )}
+            {person.gender && (
+              <p className="muted" data-testid="profile-gender">
+                Giới tính: {({ MALE: "Nam", FEMALE: "Nữ", OTHER: "Khác" }[person.gender] || person.gender)}
+              </p>
+            )}
+            {isSelf && (person.dob || typeof person.readReceiptsEnabled === "boolean") && (
+              <div className="muted" data-testid="profile-private-info">
+                {person.dob && <p data-testid="profile-dob">Ngày sinh: {person.dob}</p>}
+                {typeof person.readReceiptsEnabled === "boolean" && (
+                  <p data-testid="profile-read-receipts">
+                    Trạng thái đã xem: {person.readReceiptsEnabled ? "Đang bật" : "Đang tắt"}
+                  </p>
+                )}
+              </div>
+            )}
             <div className="profile-stats">
               {isSelf ? (
                 <>
@@ -837,23 +1107,39 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
 
 export function SettingsScreen() {
   const {
-    self, updateProfile, preferences, setPreferences, theme, setTheme,
+    self, updateProfile, updateAvatar, updateCover, preferences, setPreferences, theme, setTheme,
     storageStatus, storageError,
   } = useSocial();
   const action = useAsyncAction();
   const { run } = action;
+  const mediaAction = useAsyncAction();
+  const [mediaStatus, setMediaStatus] = useState("");
   const [status, setStatus] = useState("Profile is saved to your account; preferences stay on this browser.");
+  const todayIso = new Date().toISOString().slice(0, 10);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const name = String(data.get("name") || "").trim().slice(0, 60);
-    const bio = String(data.get("bio") || "").trim().slice(0, 240);
-    const location = String(data.get("location") || "").trim().slice(0, 80);
+    const name = String(data.get("name") || "").trim().slice(0, 100);
+    const bio = String(data.get("bio") || "").trim().slice(0, 500);
+    const location = String(data.get("location") || "").trim().slice(0, 120);
+    const workplace = String(data.get("workplace") || "").trim().slice(0, 150);
+    const dob = String(data.get("dob") || "").trim();
+    const genderRaw = String(data.get("gender") || "").trim();
+    const gender = (["MALE", "FEMALE", "OTHER"].includes(genderRaw) ? genderRaw : "") as "MALE" | "FEMALE" | "OTHER" | "";
+    const readReceiptsEnabled = data.has("readReceiptsEnabled");
     const nextTheme = String(data.get("theme"));
     const audience = String(data.get("audience"));
     if (!name || !["light", "dark"].includes(nextTheme) || !["Public", "Friends", "Only Me"].includes(audience)) return;
     void run("save", async () => {
-      await updateProfile({ name, bio, location });
+      await updateProfile({
+        name,
+        bio,
+        location,
+        workplace,
+        ...(dob ? { dob } : {}),
+        ...(gender ? { gender } : {}),
+        readReceiptsEnabled,
+      });
       setTheme(nextTheme);
       setPreferences({ audience, notifications: data.has("notifications") });
       setStatus("Changes saved.");
@@ -880,7 +1166,7 @@ export function SettingsScreen() {
               disabled={!!action.pending}
               defaultValue={self.name}
               required
-              maxLength={60}
+              maxLength={100}
               pattern=".*\S.*"
               autoComplete="name"
               onChange={(event) => event.target.setCustomValidity("")}
@@ -888,7 +1174,7 @@ export function SettingsScreen() {
           </label>
           <label>
             Bio
-            <Textarea disabled={!!action.pending} name="bio" defaultValue={self.bio} maxLength={240} />
+            <Textarea disabled={!!action.pending} name="bio" defaultValue={self.bio} maxLength={500} />
           </label>
           <label>
             Location
@@ -896,8 +1182,47 @@ export function SettingsScreen() {
               name="location"
               disabled={!!action.pending}
               defaultValue={self.location}
-              maxLength={80}
+              maxLength={120}
               autoComplete="address-level2"
+            />
+          </label>
+          <label>
+            Workplace
+            <Input
+              name="workplace"
+              disabled={!!action.pending}
+              defaultValue={self.workplace || ""}
+              maxLength={150}
+              autoComplete="organization"
+            />
+          </label>
+          <label>
+            Date of birth (chỉ hiển thị với chủ tài khoản)
+            <Input
+              type="date"
+              name="dob"
+              disabled={!!action.pending}
+              defaultValue={self.dob || ""}
+              max={todayIso}
+            />
+          </label>
+          <label>
+            Gender
+            <select disabled={!!action.pending} name="gender" defaultValue={self.gender || ""}>
+              <option value="">Không chọn</option>
+              <option value="MALE">Nam</option>
+              <option value="FEMALE">Nữ</option>
+              <option value="OTHER">Khác</option>
+            </select>
+          </label>
+          <label className="switch-row">
+            <span>Trạng thái đã xem tin nhắn (chỉ hiển thị với chủ tài khoản)</span>
+            <Input
+              className="h-5 w-5 shadow-none"
+              type="checkbox"
+              name="readReceiptsEnabled"
+              disabled={!!action.pending}
+              defaultChecked={self.readReceiptsEnabled !== false}
             />
           </label>
         </section>
@@ -946,6 +1271,48 @@ export function SettingsScreen() {
           </Button>
         </div>
       </form>
+      <section className="settings-section" aria-label="Profile photos">
+        <h2>Ảnh đại diện và ảnh bìa</h2>
+        <p className="muted">Chỉ nhận ảnh JPEG, PNG, GIF hoặc WebP thuộc chính tài khoản này.</p>
+        <label>
+          Cập nhật ảnh đại diện
+          <Input
+            type="file"
+            accept="image/jpeg,image/png,image/gif,image/webp"
+            data-testid="avatar-upload-input"
+            disabled={!!mediaAction.pending}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              setMediaStatus("");
+              void mediaAction.run("avatar", async () => {
+                await updateAvatar(file);
+                setMediaStatus("Đã cập nhật ảnh đại diện.");
+              });
+            }}
+          />
+        </label>
+        <label>
+          Cập nhật ảnh bìa
+          <Input
+            type="file"
+            accept="image/jpeg,image/png,image/gif,image/webp"
+            data-testid="cover-upload-input"
+            disabled={!!mediaAction.pending}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              setMediaStatus("");
+              void mediaAction.run("cover", async () => {
+                await updateCover(file);
+                setMediaStatus("Đã cập nhật ảnh bìa.");
+              });
+            }}
+          />
+        </label>
+        {mediaStatus && <p data-media-status role="status">{mediaStatus}</p>}
+        <ActionFeedback {...mediaAction} />
+      </section>
       <ChangePasswordForm />
     </Screen>
   );

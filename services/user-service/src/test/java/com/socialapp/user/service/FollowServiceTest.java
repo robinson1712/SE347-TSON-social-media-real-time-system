@@ -6,6 +6,7 @@ import com.socialapp.common.exception.ConflictException;
 import com.socialapp.common.exception.UnauthorizedException;
 import com.socialapp.user.dto.FollowStatusResponse;
 import com.socialapp.user.entity.Follow;
+import com.socialapp.user.repository.BlockRepository;
 import com.socialapp.user.repository.FollowRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,8 @@ class FollowServiceTest {
 
     @Mock
     private FollowRepository followRepository;
+    @Mock
+    private BlockRepository blockRepository;
 
     private KafkaTemplate<String, Object> kafkaTemplate;
     private FollowService followService;
@@ -43,7 +46,7 @@ class FollowServiceTest {
     @BeforeEach
     void setUp() {
         kafkaTemplate = mock(KafkaTemplate.class);
-        followService = new FollowService(followRepository, kafkaTemplate);
+        followService = new FollowService(followRepository, blockRepository, kafkaTemplate);
     }
 
     @Test
