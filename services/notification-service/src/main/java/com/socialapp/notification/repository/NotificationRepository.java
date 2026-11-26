@@ -17,4 +17,7 @@ public interface NotificationRepository extends MongoRepository<Notification, St
     long countByRecipientIdAndReadFalse(String recipientId);
 
     Optional<Notification> findBySourceEventId(String sourceEventId);
+
+    /** PB-65 AC1: a notification is only ever looked up together with its owner. */
+    Optional<Notification> findByIdAndRecipientId(String id, String recipientId);
 }

@@ -227,7 +227,8 @@ public class FriendshipService {
     }
 
     private void publish(Friendship friendship) {
-        kafkaTemplate.send(KafkaTopics.FRIEND_REQUEST, new FriendRequestEvent(
-                friendship.getRequesterId(), friendship.getAddresseeId(), friendship.getStatus().name(), Instant.now()));
+        FriendRequestEvent event = new FriendRequestEvent(
+                friendship.getRequesterId(), friendship.getAddresseeId(), friendship.getStatus().name(), Instant.now());
+        com.socialapp.user.kafka.AfterCommit.run(() -> kafkaTemplate.send(KafkaTopics.FRIEND_REQUEST, event));
     }
 }

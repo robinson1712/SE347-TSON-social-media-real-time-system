@@ -195,6 +195,7 @@ function useSocialState(session: Session | null) {
     setNotifications(data.map(item => {
       const other = item.targetId ? conversationIndex.current.get(item.targetId) : undefined;
       const href = item.type === "FRIEND_REQUEST" ? "/friends/requests" : item.type === "MESSAGE" ? other ? `/messages/${encodeURIComponent(other)}` : "/messages"
+        : item.type === "CHAT_REQUEST" || item.type === "CHAT_REQUEST_ACCEPTED" ? "/messages"
         : item.targetType === "POST" ? `/post/${encodeURIComponent(item.targetId || "")}`
         : item.targetType === "USER" ? `/profile/${encodeURIComponent(item.actorId || item.targetId || "")}` : "/notifications";
       return { id: item.id, actorId: item.actorId, name: profileCache.current.get(item.actorId || "")?.name || "Thông báo", href, text: item.message || item.type, detail: new Date(item.createdAt).toLocaleString("vi"), unread: !item.read };

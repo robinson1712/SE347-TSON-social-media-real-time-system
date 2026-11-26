@@ -1,5 +1,6 @@
 package com.socialapp.notification.event;
 
+import com.socialapp.common.event.ChatRequestEvent;
 import com.socialapp.common.event.CommentCreatedEvent;
 import com.socialapp.common.event.FollowEvent;
 import com.socialapp.common.event.FriendRequestEvent;
@@ -9,12 +10,21 @@ import com.socialapp.common.event.PlaceProposalNotificationEvent;
 import com.socialapp.common.event.PostTaggedEvent;
 import com.socialapp.common.event.ReactionEvent;
 import com.socialapp.notification.document.NotificationType;
+import com.socialapp.notification.service.NotificationAudience;
 import com.socialapp.notification.service.NotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
+
+/**
+ * Turns domain events into notifications. PB-65: every notification is created through
+ * {@link NotificationService#createAndPushOnce} with an id derived from its source event, so a
+ * redelivered or retried Kafka record never produces a second notification, and every notification
+ * that points at a Post or comment is checked against what its recipient may read right now.
+ */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -23,36 +33,44 @@ public class NotificationEventListener {
     private static final int MESSAGE_PREVIEW_MAX_LENGTH = 60;
 
     private final NotificationService notificationService;
+    private final NotificationAudience audience;
 
     @KafkaListener(topics = KafkaTopics.FRIEND_REQUEST, groupId = "${spring.kafka.consumer.group-id}")
     public void onFriendRequest(FriendRequestEvent event) {
+        String key = "friend-request:" + event.requesterId() + ":" + event.targetUserId() + ":" + event.status()
+                + ":" + millis(event.occurredAt());
         if ("PENDING".equals(event.status())) {
-            notificationService.createAndPush(event.targetUserId(), event.requesterId(), NotificationType.FRIEND_REQUEST,
+            notify(key, event.targetUserId(), event.requesterId(), NotificationType.FRIEND_REQUEST,
                     null, null, "Someone sent you a friend request");
         } else if ("ACCEPTED".equals(event.status())) {
-            notificationService.createAndPush(event.requesterId(), event.targetUserId(), NotificationType.FRIEND_REQUEST,
+            notify(key, event.requesterId(), event.targetUserId(), NotificationType.FRIEND_REQUEST,
                     null, null, "Your friend request was accepted");
         }
     }
 
+    /** Notifies the content owner and, for a reply, the author of the parent comment. */
     @KafkaListener(topics = KafkaTopics.COMMENT_CREATED, groupId = "${spring.kafka.consumer.group-id}")
     public void onCommentCreated(CommentCreatedEvent event) {
-        if (event.authorId().equals(event.targetOwnerId())) {
-            return;
+        String target = event.targetType() == null ? "content" : event.targetType().toLowerCase();
+        notify("comment:" + event.commentId() + ":owner", event.targetOwnerId(), event.authorId(),
+                NotificationType.COMMENT, event.targetType(), event.targetId(), "Someone commented on your " + target);
+        String parentAuthorId = event.parentAuthorId();
+        if (parentAuthorId != null && !parentAuthorId.equals(event.targetOwnerId())) {
+            notify("comment:" + event.commentId() + ":reply", parentAuthorId, event.authorId(),
+                    NotificationType.COMMENT, event.targetType(), event.targetId(), "Someone replied to your comment");
         }
-        notificationService.createAndPush(event.targetOwnerId(), event.authorId(), NotificationType.COMMENT,
-                event.targetType(), event.targetId(),
-                "Someone commented on your " + event.targetType().toLowerCase());
     }
 
     @KafkaListener(topics = KafkaTopics.REACTION, groupId = "${spring.kafka.consumer.group-id}")
     public void onReaction(ReactionEvent event) {
         // Only a brand-new reaction notifies; switching LIKE -> LOVE or removing does not.
-        if (!event.addsReaction() || event.userId().equals(event.targetOwnerId())) {
+        if (!event.addsReaction()) {
             return;
         }
-        notificationService.createAndPush(event.targetOwnerId(), event.userId(), NotificationType.REACTION,
-                event.targetType(), event.targetId(), "Someone reacted to your " + event.targetType().toLowerCase());
+        String key = event.reactionId() != null ? "reaction:" + event.reactionId()
+                : "reaction:" + event.userId() + ":" + event.targetType() + ":" + event.targetId() + ":" + millis(event.occurredAt());
+        notify(key, event.targetOwnerId(), event.userId(), NotificationType.REACTION, event.targetType(), event.targetId(),
+                "Someone reacted to your " + (event.targetType() == null ? "content" : event.targetType().toLowerCase()));
     }
 
     @KafkaListener(topics = KafkaTopics.MESSAGE, groupId = "${spring.kafka.consumer.group-id}")
@@ -64,24 +82,43 @@ public class NotificationEventListener {
         String truncated = (preview != null && preview.length() > MESSAGE_PREVIEW_MAX_LENGTH)
                 ? preview.substring(0, MESSAGE_PREVIEW_MAX_LENGTH) + "..."
                 : preview;
-        notificationService.createAndPush(event.recipientId(), event.senderId(), NotificationType.MESSAGE,
+        notify("message:" + event.messageId(), event.recipientId(), event.senderId(), NotificationType.MESSAGE,
                 "CONVERSATION", event.conversationId(), "New message: " + truncated);
     }
 
+    /** A tag on a Post that is not published yet (or that the tagged user cannot read) notifies nobody. */
     @KafkaListener(topics = KafkaTopics.POST_TAGGED, groupId = "${spring.kafka.consumer.group-id}")
     public void onPostTagged(PostTaggedEvent event) {
-        if (event.authorId().equals(event.taggedUserId())) {
-            return;
-        }
-        notificationService.createAndPush(event.taggedUserId(), event.authorId(), NotificationType.TAG,
-                "POST", event.postId(), "Someone tagged you in a post");
+        notify("tag:" + event.postId() + ":" + event.taggedUserId(), event.taggedUserId(), event.authorId(),
+                NotificationType.TAG, "POST", event.postId(), "Someone tagged you in a post");
     }
 
     /** Only published on an explicit follow — see FollowService — so there's no unfollow counterpart to filter out here. */
     @KafkaListener(topics = KafkaTopics.FOLLOW, groupId = "${spring.kafka.consumer.group-id}")
     public void onFollow(FollowEvent event) {
-        notificationService.createAndPush(event.followeeId(), event.followerId(), NotificationType.FOLLOW,
+        notify("follow:" + event.followerId() + ":" + event.followeeId() + ":" + millis(event.occurredAt()),
+                event.followeeId(), event.followerId(), NotificationType.FOLLOW,
                 "USER", event.followerId(), "Someone started following you");
+    }
+
+    /**
+     * New chat requests notify the recipient; an accepted one notifies the sender. A Fanpage request
+     * is shown as coming from the Fanpage, never from the personal account of its manager.
+     */
+    @KafkaListener(topics = KafkaTopics.CHAT_REQUEST, groupId = "${spring.kafka.consumer.group-id}")
+    public void onChatRequest(ChatRequestEvent event) {
+        if (event == null || event.eventId() == null) {
+            return;
+        }
+        if ("PENDING".equals(event.status())) {
+            boolean fromFanpage = event.fanpageId() != null;
+            notify(event.eventId(), event.recipientId(), fromFanpage ? null : event.senderId(),
+                    NotificationType.CHAT_REQUEST, "CHAT_REQUEST", event.requestId(),
+                    fromFanpage ? "Một Fanpage muốn nhắn tin với bạn" : "Bạn có một yêu cầu nhắn tin mới");
+        } else if ("ACCEPTED".equals(event.status())) {
+            notify(event.eventId(), event.senderId(), event.recipientId(), NotificationType.CHAT_REQUEST_ACCEPTED,
+                    "CONVERSATION", event.conversationId(), "Yêu cầu nhắn tin của bạn đã được chấp nhận");
+        }
     }
 
     @KafkaListener(topics = KafkaTopics.PLACE_PROPOSAL_NOTIFICATION, groupId = "${spring.kafka.consumer.group-id}")
@@ -108,6 +145,28 @@ public class NotificationEventListener {
                 message,
                 event.reasonCode(),
                 event.retryAt());
+    }
+
+    /**
+     * Self-notifications are skipped; content the recipient cannot read creates nothing; content
+     * the recipient only reads anonymously is notified without its actor.
+     */
+    private void notify(String eventId, String recipientId, String actorId, NotificationType type,
+                        String targetType, String targetId, String message) {
+        if (recipientId == null || recipientId.isBlank() || recipientId.equals(actorId)) {
+            return;
+        }
+        NotificationAudience.Decision decision = audience.decide(recipientId, targetType, targetId);
+        if (decision == NotificationAudience.Decision.HIDDEN) {
+            return;
+        }
+        String shownActor = decision == NotificationAudience.Decision.ANONYMOUS ? null : actorId;
+        notificationService.createAndPushOnce(eventId, recipientId, shownActor, type, targetType, targetId,
+                message, null, null);
+    }
+
+    private static String millis(Instant at) {
+        return at == null ? "0" : Long.toString(at.toEpochMilli());
     }
 
     private String formatProposalMessage(NotificationType type, PlaceProposalNotificationEvent event) {

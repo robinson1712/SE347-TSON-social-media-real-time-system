@@ -10,6 +10,7 @@ import com.socialapp.common.event.ReactionEvent;
 import com.socialapp.notification.document.Notification;
 import com.socialapp.notification.document.NotificationType;
 import com.socialapp.notification.repository.NotificationRepository;
+import com.socialapp.notification.service.NotificationAudience;
 import com.socialapp.notification.service.NotificationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,10 +22,12 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -46,12 +49,136 @@ class NotificationEventListenerTest {
 
     private SimpMessagingTemplate messagingTemplate;
     private NotificationEventListener listener;
+    private NotificationAudience audience;
 
     @BeforeEach
     void setUp() {
         messagingTemplate = mock(SimpMessagingTemplate.class);
+        audience = mock(NotificationAudience.class);
+        org.mockito.Mockito.lenient().when(audience.decide(any(), any(), any()))
+                .thenReturn(NotificationAudience.Decision.VISIBLE);
         NotificationService notificationService = new NotificationService(notificationRepository, messagingTemplate);
-        listener = new NotificationEventListener(notificationService);
+        listener = new NotificationEventListener(notificationService, audience);
+    }
+
+    private Notification savedNotification() {
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationRepository).save(captor.capture());
+        return captor.getValue();
+    }
+
+    // ---- PB-65 ----
+
+    @Test
+    void pb65_ac2_redeliveredCommentEventCreatesOneNotification() {
+        stubSaveEcho();
+        CommentCreatedEvent event = new CommentCreatedEvent("c1", "POST", "post-1", "alice", "bob", null, Instant.now());
+
+        listener.onCommentCreated(event);
+        Notification first = savedNotification();
+        assertThat(first.getSourceEventId()).isEqualTo("comment:c1:owner");
+        when(notificationRepository.findBySourceEventId("comment:c1:owner")).thenReturn(java.util.Optional.of(first));
+        listener.onCommentCreated(event);
+
+        verify(notificationRepository, times(1)).save(any(Notification.class));
+        verify(messagingTemplate, times(1)).convertAndSendToUser(eq("bob"), eq("/queue/notifications"), any());
+    }
+
+    @Test
+    void pb65_ac2_everyListenerUsesAStableEventId() {
+        stubSaveEcho();
+        Instant at = Instant.ofEpochMilli(1_700_000_000_000L);
+        listener.onReaction(new ReactionEvent("r1", "POST", "post-1", "bob", "alice", "LIKE", false, at));
+        listener.onMessage(new MessageEvent("m1", "conv-1", "alice", "bob", "hi", at));
+        listener.onPostTagged(new PostTaggedEvent("post-1", "alice", "bob", at));
+        listener.onFollow(new FollowEvent("alice", "bob", at));
+        listener.onFriendRequest(new FriendRequestEvent("alice", "bob", "PENDING", at));
+
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationRepository, times(5)).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(Notification::getSourceEventId).containsExactly(
+                "reaction:r1", "message:m1", "tag:post-1:bob", "follow:alice:bob:1700000000000",
+                "friend-request:alice:bob:PENDING:1700000000000");
+    }
+
+    @Test
+    void pb65_ac6_tagOnAPostTheRecipientCannotReadCreatesNothing() {
+        when(audience.decide("bob", "POST", "pending-post")).thenReturn(NotificationAudience.Decision.HIDDEN);
+
+        listener.onPostTagged(new PostTaggedEvent("pending-post", "alice", "bob", Instant.now()));
+
+        verify(notificationRepository, never()).save(any());
+        verify(messagingTemplate, never()).convertAndSendToUser(any(), any(), any());
+    }
+
+    @Test
+    void pb65_ac7_anonymousReaderNeverLearnsTheActor() {
+        stubSaveEcho();
+        when(audience.decide("outsider", "POST", "friends-review")).thenReturn(NotificationAudience.Decision.ANONYMOUS);
+
+        listener.onPostTagged(new PostTaggedEvent("friends-review", "author", "outsider", Instant.now()));
+
+        Notification saved = savedNotification();
+        assertThat(saved.getRecipientId()).isEqualTo("outsider");
+        assertThat(saved.getActorId()).isNull();
+    }
+
+    @Test
+    void pb65_ac5_failedAccessLookupIsRetriedWithoutStoringAnything() {
+        when(audience.decide("bob", "POST", "post-1")).thenThrow(new IllegalStateException("post-service down"));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> listener.onCommentCreated(
+                        new CommentCreatedEvent("c1", "POST", "post-1", "alice", "bob", null, Instant.now())))
+                .isInstanceOf(IllegalStateException.class);
+        verify(notificationRepository, never()).save(any());
+    }
+
+    @Test
+    void pb65_ac2_replyNotifiesTheParentAuthorOnce() {
+        stubSaveEcho();
+        listener.onCommentCreated(new CommentCreatedEvent("c2", "POST", "post-1", "carol", "bob", "c1", Instant.now(), "alice"));
+
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationRepository, times(2)).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(Notification::getRecipientId).containsExactly("bob", "alice");
+        assertThat(captor.getAllValues().get(1).getSourceEventId()).isEqualTo("comment:c2:reply");
+    }
+
+    @Test
+    void pb65_replyToTheOwnerOrBySelfIsNotDoubled() {
+        stubSaveEcho();
+        // Parent written by the Post owner: the owner already gets the comment notification.
+        listener.onCommentCreated(new CommentCreatedEvent("c3", "POST", "post-1", "carol", "bob", "c1", Instant.now(), "bob"));
+        // Replying to your own comment notifies nobody but the owner.
+        listener.onCommentCreated(new CommentCreatedEvent("c4", "POST", "post-1", "carol", "bob", "c1", Instant.now(), "carol"));
+
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationRepository, times(2)).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(Notification::getRecipientId).containsExactly("bob", "bob");
+    }
+
+    @Test
+    void pb65_ac2_chatRequestsNotifyRecipientThenSenderAndHideTheFanpageManager() {
+        stubSaveEcho();
+        listener.onChatRequest(new com.socialapp.common.event.ChatRequestEvent(
+                "req-1:PENDING", "req-1", "stranger", null, "bob", "PENDING", null, Instant.now()));
+        listener.onChatRequest(new com.socialapp.common.event.ChatRequestEvent(
+                "req-2:PENDING", "req-2", "manager", "page-1", "bob", "PENDING", null, Instant.now()));
+        listener.onChatRequest(new com.socialapp.common.event.ChatRequestEvent(
+                "req-1:ACCEPTED", "req-1", "stranger", null, "bob", "ACCEPTED", "dm:bob:stranger", Instant.now()));
+        listener.onChatRequest(new com.socialapp.common.event.ChatRequestEvent(
+                "req-3:REJECTED", "req-3", "stranger", null, "bob", "REJECTED", null, Instant.now()));
+
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationRepository, times(3)).save(captor.capture());
+        List<Notification> saved = captor.getAllValues();
+        assertThat(saved.get(0)).extracting(Notification::getRecipientId, Notification::getActorId, Notification::getType)
+                .containsExactly("bob", "stranger", NotificationType.CHAT_REQUEST);
+        assertThat(saved.get(1)).extracting(Notification::getRecipientId, Notification::getActorId)
+                .containsExactly("bob", null);
+        assertThat(saved.get(2)).extracting(Notification::getRecipientId, Notification::getActorId, Notification::getType,
+                        Notification::getTargetId)
+                .containsExactly("stranger", "bob", NotificationType.CHAT_REQUEST_ACCEPTED, "dm:bob:stranger");
     }
 
     private void stubSaveEcho() {
