@@ -2,6 +2,7 @@ package com.socialapp.reaction.service;
 
 import com.socialapp.common.dto.ContentAccessResponse;
 import com.socialapp.common.enums.TargetType;
+import com.socialapp.common.exception.CodedApiException;
 import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.exception.ResourceNotFoundException;
 import com.socialapp.reaction.client.CommentAccessClient;
@@ -25,6 +26,23 @@ public class ReactionTargetAccessService {
             throw new ForbiddenException("You do not have permission to interact with this content");
         }
         return access;
+    }
+
+    /** Readable target that still accepts new writes; a closed Place answers 409 PLACE_CLOSED (PB-50). */
+    public ContentAccessResponse requireWritable(TargetType type, String targetId, String viewerId) {
+        ContentAccessResponse access = requireReadable(type, targetId, viewerId);
+        if (access.interactionClosed()) {
+            throw CodedApiException.placeClosed();
+        }
+        return access;
+    }
+
+    /** A user may always take back their own reaction unless the Place is closed (no new events then). */
+    public void requireNotClosed(TargetType type, String targetId, String viewerId) {
+        ContentAccessResponse access = check(type, targetId, viewerId);
+        if (access.exists() && access.interactionClosed()) {
+            throw CodedApiException.placeClosed();
+        }
     }
 
     private ContentAccessResponse check(TargetType type, String targetId, String viewerId) {

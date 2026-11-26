@@ -56,6 +56,29 @@ class ReactionServiceTest {
         reactionService = new ReactionService(reactionRepository, kafkaTemplate, targetAccessService);
         lenient().when(targetAccessService.requireReadable(any(), anyString(), any()))
                 .thenReturn(new ContentAccessResponse(true, true, "post-owner-1"));
+        lenient().when(targetAccessService.requireWritable(any(), anyString(), any()))
+                .thenReturn(new ContentAccessResponse(true, true, "post-owner-1"));
+    }
+
+    @Test
+    void pb50_reactOrUnreactOnClosedPlaceIsRejectedWithoutEvent() {
+        CurrentUserContext.setForTests("user-1", List.of("USER"));
+        when(targetAccessService.requireWritable(TargetType.POST, "post-1", "user-1"))
+                .thenThrow(com.socialapp.common.exception.CodedApiException.placeClosed());
+        assertThatThrownBy(() -> reactionService.upsert(new UpsertReactionRequest(TargetType.POST, "post-1", null, ReactionType.LIKE)))
+                .isInstanceOf(com.socialapp.common.exception.CodedApiException.class);
+
+        Reaction old = existingReaction("r-1", "user-1", ReactionType.LIKE);
+        when(reactionRepository.findByTargetTypeAndTargetIdAndUserId(TargetType.POST, "post-1", "user-1"))
+                .thenReturn(Optional.of(old));
+        org.mockito.Mockito.doThrow(com.socialapp.common.exception.CodedApiException.placeClosed())
+                .when(targetAccessService).requireNotClosed(TargetType.POST, "post-1", "user-1");
+        assertThatThrownBy(() -> reactionService.delete(TargetType.POST, "post-1"))
+                .isInstanceOf(com.socialapp.common.exception.CodedApiException.class);
+
+        verify(reactionRepository, never()).save(any());
+        verify(reactionRepository, never()).delete(any());
+        verify(kafkaTemplate, never()).send(any(), any(), any());
     }
 
     @AfterEach

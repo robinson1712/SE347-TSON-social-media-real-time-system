@@ -4,6 +4,7 @@ import com.socialapp.comment.client.PostAccessClient;
 import com.socialapp.common.dto.ContentAccessResponse;
 import com.socialapp.common.enums.TargetType;
 import com.socialapp.common.exception.BadRequestException;
+import com.socialapp.common.exception.CodedApiException;
 import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +23,15 @@ public class CommentTargetAccessService {
         }
         if (!result.accessible()) {
             throw new ForbiddenException("You do not have permission to view or comment on this content");
+        }
+        return result;
+    }
+
+    /** Readable target that still accepts new writes; a closed Place answers 409 PLACE_CLOSED (PB-50). */
+    public ContentAccessResponse requireWritable(TargetType type, String targetId, String viewerId) {
+        ContentAccessResponse result = requireReadable(type, targetId, viewerId);
+        if (result.interactionClosed()) {
+            throw CodedApiException.placeClosed();
         }
         return result;
     }

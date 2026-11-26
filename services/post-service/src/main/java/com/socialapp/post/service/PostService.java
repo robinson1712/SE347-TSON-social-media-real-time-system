@@ -139,11 +139,16 @@ public class PostService {
         return filterVisible(page, blankToNull(viewerId));
     }
 
-    /** Private Feign endpoint used by comment-service to enforce current post privacy. */
+    /**
+     * Private Feign endpoint used by comment-service and reaction-service. Reading and
+     * interacting are reported separately (PB-50): history at a closed Place stays readable
+     * while callers refuse new writes with 409 PLACE_CLOSED. The Place status is read on
+     * every call, i.e. at the moment the caller is about to write.
+     */
     public ContentAccessResponse commentAccess(String id, String viewerId) {
         return postRepository.findById(id)
-                .map(post -> new ContentAccessResponse(true, !postRepository.isInteractionClosed(id)
-                        && canView(post, blankToNull(viewerId)), post.getAuthorId()))
+                .map(post -> new ContentAccessResponse(true, canView(post, blankToNull(viewerId)),
+                        post.getAuthorId(), postRepository.isInteractionClosed(id)))
                 .orElseGet(() -> new ContentAccessResponse(false, false, null));
     }
 
@@ -257,6 +262,9 @@ public class PostService {
         String currentUserId = CurrentUserContext.getUserId();
         if (!canView(original, currentUserId)) {
             throw new ForbiddenException("You do not have permission to share this post");
+        }
+        if (postRepository.isInteractionClosed(id)) {
+            throw new PostPayloadFailure(409, "PLACE_CLOSED", "Place does not allow new interactions");
         }
         if (request.content() != null) {
             rejectIfProfane(request.content());

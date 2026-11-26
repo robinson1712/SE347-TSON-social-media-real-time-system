@@ -36,7 +36,7 @@ public class ReactionService {
         String userId = CurrentUserContext.getUserId();
         requireAuthenticated(userId);
         String targetOwnerId = targetAccessService
-                .requireReadable(request.targetType(), request.targetId(), userId)
+                .requireWritable(request.targetType(), request.targetId(), userId)
                 .ownerId();
         if (targetOwnerId == null || targetOwnerId.isBlank()) {
             throw new IllegalStateException("Readable reaction target did not provide its owner");
@@ -87,6 +87,7 @@ public class ReactionService {
             // Retried remove: already gone, nothing to publish, counters stay put.
             return;
         }
+        targetAccessService.requireNotClosed(targetType, targetId, userId);
         Reaction reaction = existing.get();
         reactionRepository.delete(reaction);
         publishEvent(reaction, ReactionEvent.REMOVED);

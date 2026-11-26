@@ -189,3 +189,10 @@ test('PB-20 AC1/AC5: legacy PRIVATE and CUSTOM posts keep original privacy witho
   assert.equal(normalizePostDto(typedRead).authorId, 'user-9');
   assert.equal(normalizePostDto(typedRead).version, 1);
 });
+
+test('PB-50 AC4: PLACE_CLOSED on a comment/reaction (no businessStatus) explains the closure instead of a fake success', () => {
+  const message = placeLinkedErrorMessage('PLACE_CLOSED', undefined) || '';
+  assert.match(message, /đóng cửa/);
+  assert.match(message, /PLACE_CLOSED/);
+  assert.doesNotMatch(message, /thành công/);
+});
