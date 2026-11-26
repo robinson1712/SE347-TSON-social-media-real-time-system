@@ -186,11 +186,16 @@ public class MediaService {
         catch (Exception ex) { throw new com.socialapp.common.exception.ApiException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"Media is temporarily unavailable"); }
     }
 
+    /**
+     * Every read asks post-service about the viewer's rights now, so a URL handed out earlier never keeps
+     * access after a Block, an unfriend or a removal. A Guest (no viewer) is asked about too: post-service
+     * grants it only media of PUBLIC Posts.
+     */
     private void authorize(MediaFile file,String viewerId) {
-        if (viewerId == null || viewerId.isBlank()) throw new ResourceNotFoundException("Media not found");
-        if (viewerId.equals(file.getOwnerId())) return;
+        String viewer = viewerId == null || viewerId.isBlank() ? "" : viewerId;
+        if (!viewer.isEmpty() && viewer.equals(file.getOwnerId())) return;
         boolean allowed;
-        try { allowed = postAccess.canRead(file.getUrl(),file.getOwnerId(),viewerId); }
+        try { allowed = postAccess.canRead(file.getUrl(),file.getOwnerId(),viewer); }
         catch (RuntimeException ex) { throw new com.socialapp.common.exception.ApiException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"Media access could not be verified"); }
         if (!allowed) throw new ResourceNotFoundException("Media not found");
     }
