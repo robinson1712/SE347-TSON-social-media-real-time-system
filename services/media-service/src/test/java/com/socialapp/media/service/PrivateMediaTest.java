@@ -61,6 +61,20 @@ class PrivateMediaTest {
             .isInstanceOf(com.socialapp.common.exception.ApiException.class);
         verifyNoInteractions(storage,repository);
     }
+    @Test void guestIsCheckedByPostServiceAndOnlyGetsWhatItGrants() throws Exception {
+        var file=file();when(repository.findById("media-1")).thenReturn(Optional.of(file));
+        when(storage.getObject("post-private","POST/key")).thenAnswer(i->new ByteArrayInputStream(new byte[]{7}));
+        when(access.canRead(file.getUrl(),"alice","")).thenReturn(true,false);
+        assertThat(service.content("media-1",null).stream().readAllBytes()).containsExactly(7);
+        assertThatThrownBy(()->service.content("media-1","  ")).isInstanceOf(com.socialapp.common.exception.ResourceNotFoundException.class);
+        verify(access,times(2)).canRead(file.getUrl(),"alice","");
+    }
+    @Test void guestNeverGetsTheOwnerShortcut() {
+        var file=file();file.setOwnerId("");when(repository.findById("media-1")).thenReturn(Optional.of(file));
+        assertThatThrownBy(()->service.content("media-1","")).isInstanceOf(com.socialapp.common.exception.ResourceNotFoundException.class);
+        verify(access).canRead(file.getUrl(),"","");
+        verifyNoInteractions(storage);
+    }
     @Test void deniesStrangerAnonymousAndReusedUrlWithoutReadingBytes() throws Exception {
         when(repository.findById("media-1")).thenReturn(Optional.of(file()));
         assertThatThrownBy(()->service.content("media-1","bob")).isInstanceOf(com.socialapp.common.exception.ResourceNotFoundException.class);
