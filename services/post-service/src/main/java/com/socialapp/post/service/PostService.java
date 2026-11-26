@@ -153,10 +153,24 @@ public class PostService {
      */
     public Page<Map<String, Object>> getPublishedPlacePostProjections(
             String placeId, String viewerId, String postType, boolean placeInteractive, Pageable pageable) {
+        return getPublishedPlacePostProjections(placeId, viewerId, postType, placeInteractive, pageable, null);
+    }
+
+    /**
+     * Same projection, optionally read in a Fanpage context (PB-27 AC3). Only a manager of the verified
+     * Official Fanpage of THIS Place sees the author of a FRIENDS REVIEW; any other Fanpage gets the
+     * anonymous projection, like a Stranger. A Fanpage context never rates and never reads SHARE FRIENDS.
+     * The Fanpage check fails closed when fanpage-service is unavailable.
+     */
+    public Page<Map<String, Object>> getPublishedPlacePostProjections(
+            String placeId, String viewerId, String postType, boolean placeInteractive, Pageable pageable,
+            String actingFanpageId) {
         Page<Post> page = postType == null
                 ? postRepository.findByPlaceIdAndPublishStatus(placeId, "PUBLISHED", pageable)
                 : postRepository.findByPlaceIdAndPublishStatusAndPostType(placeId, "PUBLISHED", postType, pageable);
         String viewer = blankToNull(viewerId);
+        String fanpage = viewer == null ? null : blankToNull(actingFanpageId);
+        boolean officialFanpage = fanpage != null && isOfficialFanpageManager(fanpage, placeId, viewer);
         Map<String, Optional<com.socialapp.post.client.PostRelationshipClient.Relationship>> relCache = new HashMap<>();
         List<Map<String, Object>> projected = new ArrayList<>();
         for (Post post : page.getContent()) {
@@ -183,6 +197,15 @@ public class PostService {
                 }
             }
             if (!owner && blocked) {
+                continue;
+            }
+            if (fanpage != null) {
+                boolean friendsReview = post.getPrivacy() == Privacy.FRIENDS && "REVIEW".equals(post.getPostType());
+                if (post.getPrivacy() == Privacy.PUBLIC || (friendsReview && officialFanpage)) {
+                    projected.add(toFullPlaceProjection(post, placeInteractive, false));
+                } else if (friendsReview) {
+                    projected.add(toAnonymousReviewProjection(post));
+                }
                 continue;
             }
             boolean fullVisible = owner || switch (post.getPrivacy()) {
@@ -252,6 +275,19 @@ public class PostService {
                 "canComment", false,
                 "canRate", false));
         return item;
+    }
+
+    private boolean isOfficialFanpageManager(String fanpageId, String placeId, String userId) {
+        if (fanpageAuthorizationClient == null || placeId == null) {
+            return false;
+        }
+        try {
+            var access = fanpageAuthorizationClient.getPlaceAccess(fanpageId, placeId, userId);
+            return access != null && access.officialForPlace() && access.manager();
+        } catch (RuntimeException unavailable) {
+            // Never reveal an author because fanpage-service could not confirm the branch.
+            return false;
+        }
     }
 
     /** Private Feign endpoint used by comment-service to enforce current post privacy. */

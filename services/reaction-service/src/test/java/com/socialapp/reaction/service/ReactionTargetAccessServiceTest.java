@@ -25,4 +25,17 @@ class ReactionTargetAccessServiceTest {
                 .isInstanceOf(ResourceNotFoundException.class);
         verifyNoInteractions(posts, comments);
     }
+
+    /** PB-27 AC1: an outsider reacting to a FRIENDS REVIEW read anonymously gets 403 PERMISSION_DENIED. */
+    @org.junit.jupiter.api.Test
+    void inaccessiblePost_isRefusedWithPermissionDenied() {
+        PostAccessClient posts = mock(PostAccessClient.class);
+        org.mockito.Mockito.when(posts.check("review-1", "stranger"))
+                .thenReturn(new com.socialapp.common.dto.ContentAccessResponse(true, false, "author"));
+        ReactionTargetAccessService service = new ReactionTargetAccessService(posts, mock(CommentAccessClient.class));
+
+        assertThatThrownBy(() -> service.requireReadable(TargetType.POST, "review-1", "stranger"))
+                .isInstanceOf(com.socialapp.common.exception.ForbiddenException.class)
+                .extracting("code").isEqualTo("PERMISSION_DENIED");
+    }
 }
