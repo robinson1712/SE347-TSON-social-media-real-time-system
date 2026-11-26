@@ -101,7 +101,8 @@ public class TypedEditSupport {
     public JsonNode remember(Edit edit, Map<String, Object> result) {
         JsonNode json = mapper.valueToTree(result);
         posts.remember(edit.actor(), edit.operation(), edit.key(), edit.hash(), 200, json.toString());
-        return json;
+        // Re-read like a replay does, so the first answer and every retry are the same JSON value.
+        return parse(json.toString());
     }
 
     /** Resolves owned image/video media to their stored URLs, same rules as Post creation. */

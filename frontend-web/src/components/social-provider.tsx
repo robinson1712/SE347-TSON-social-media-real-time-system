@@ -293,14 +293,14 @@ function useSocialState(session: Session | null) {
     return post;
   }), [perform, hydratePosts]);
   const editPost = useCallback((id: string, text: string, target?: { postType?: "SHARE" | "REVIEW"; version?: number }) => perform(async () => {
-    if (target?.postType === "SHARE") {
-      // PB-53: typed PATCH with the version this card loaded; a retry of the same save reuses its key.
+    if (target?.postType === "SHARE" || target?.postType === "REVIEW") {
+      // PB-53 / PB-22: typed PATCH with the version this card loaded; a retry of the same save reuses its key.
       const body = buildSharePatch(text, target.version ?? 1);
-      const signature = `share:${id}:${JSON.stringify(body)}`;
+      const path = target.postType === "SHARE" ? "shares" : "reviews", signature = `${path}:${id}:${JSON.stringify(body)}`;
       let attempt = editAttempts.current.get(id);
       if (attempt?.signature !== signature) { attempt = { signature, key: crypto.randomUUID() }; editAttempts.current.set(id, attempt); }
       try {
-        await api.request(`/api/shares/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "Idempotency-Key": attempt.key }, body });
+        await api.request(`/api/${path}/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "Idempotency-Key": attempt.key }, body });
       } catch (failure) {
         if (failure instanceof ApiError) {
           if (failure.code !== undefined) editAttempts.current.delete(id);

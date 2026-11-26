@@ -2160,7 +2160,7 @@
             "$ref": "#/components/responses/RateLimited"
           }
         },
-        "x-implementation-status": "planned-sprint-3"
+        "x-implementation-status": "implemented"
       }
     },
     "/api/reviews/{id}/community-rating": {

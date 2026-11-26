@@ -213,6 +213,7 @@ const errorMessages: Record<string, string> = {
   RESOURCE_NOT_FOUND: "Không tìm thấy tài nguyên hoặc đề xuất. Hãy chọn lại địa điểm (RESOURCE_NOT_FOUND).",
   VISIBILITY_DOWNGRADE_NOT_ALLOWED: "Không thể chuyển bài Công khai về Bạn bè sau khi xuất bản (VISIBILITY_DOWNGRADE_NOT_ALLOWED).",
   CONCURRENT_MODIFICATION: "Bài viết vừa được cập nhật ở nơi khác. Hãy tải lại rồi thử lại (CONCURRENT_MODIFICATION).",
+  REVIEW_EDIT_LIMIT_REACHED: "Bài Đánh giá đã dùng hết 2 lượt sửa chung cho nội dung, điểm và thuộc tính (REVIEW_EDIT_LIMIT_REACHED).",
   SHARE_EDIT_LIMIT_REACHED: "Bài Chia sẻ đã dùng hết 2 lượt sửa nội dung và ảnh (SHARE_EDIT_LIMIT_REACHED).",
   USE_TYPED_PATCH: "Bài gắn địa điểm phải được sửa qua chức năng sửa riêng của loại bài (USE_TYPED_PATCH).",
   IDEMPOTENCY_KEY_REUSED: "Khóa chống gửi trùng đã được dùng cho nội dung khác. Hãy thử gửi lại (IDEMPOTENCY_KEY_REUSED).",

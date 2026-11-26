@@ -136,6 +136,7 @@ public class PlaceLinkedPostService {
         result.put("visibility", body.get("visibility").textValue());
         result.put("publishStatus", pending ? "PENDING_PLACE" : "PUBLISHED");
         result.put("editCount", 0);
+        result.put("remainingEdits", TypedEditSupport.MAX_EDITS);
         result.put("version", 1);
         JsonNode json = mapper.valueToTree(result);
         posts.remember(actor, key, hash, json.toString());
