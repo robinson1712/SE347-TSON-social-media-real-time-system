@@ -84,6 +84,7 @@ class ReactionCounterRegressionTest {
         });
         ReactionTargetAccessService access = mock(ReactionTargetAccessService.class);
         when(access.requireReadable(any(), anyString(), any())).thenReturn(new ContentAccessResponse(true, true, "owner"));
+        when(access.requireWritable(any(), anyString(), any())).thenReturn(new ContentAccessResponse(true, true, "owner"));
         service = new ReactionService(repository, kafka, access);
     }
 

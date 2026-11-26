@@ -68,7 +68,15 @@ function useSocialState(session: Session | null) {
   const refreshPending = useRef<{ version: number; promise: Promise<void> } | null>(null);
   const setToast = useCallback((message: string, always = false) => { if (always || preferences.notifications) writeToast(message); }, [preferences.notifications]);
   const perform = useCallback(async <T,>(operation: () => Promise<T>) => {
-    try { return await operation(); } catch (failure) { if (!(failure instanceof SessionChangedError)) writeToast(failure instanceof Error ? failure.message : "Thao tác thất bại."); throw failure; }
+    try { return await operation(); } catch (caught) {
+      let failure = caught;
+      // PB-50: a Place closed while this page held stale data — show why, never a fake success.
+      if (failure instanceof ApiError && failure.code === "PLACE_CLOSED") {
+        failure = new ApiError(placeLinkedErrorMessage(failure.code, failure.details) ?? failure.message, failure.status, failure.code, failure.fieldErrors, failure.details);
+      }
+      if (!(failure instanceof SessionChangedError)) writeToast(failure instanceof Error ? failure.message : "Thao tác thất bại.");
+      throw failure;
+    }
   }, []);
   const syncPeople = useCallback(() => {
     const id = api.getSession()?.accountId, list = [...profileCache.current.values()];

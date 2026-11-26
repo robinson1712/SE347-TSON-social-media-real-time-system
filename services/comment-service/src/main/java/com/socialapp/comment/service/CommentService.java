@@ -50,7 +50,7 @@ public class CommentService {
         if (authorId == null) {
             throw new UnauthorizedException("Authentication required");
         }
-        ContentAccessResponse target = targetAccessService.requireReadable(
+        ContentAccessResponse target = targetAccessService.requireWritable(
                 request.targetType(), request.targetId(), authorId);
 
         if (request.parentCommentId() != null && !request.parentCommentId().isBlank()) {
@@ -100,9 +100,10 @@ public class CommentService {
                 .map(comment -> {
                     ContentAccessResponse target = targetAccessService.check(
                             comment.getTargetType(), comment.getTargetId(), viewerId);
-                    // PB-54: a Block with the comment author also closes access to that comment.
+                    // PB-54: a Block with the comment author closes access; PB-50: a closed Place closes interactions.
                     return new ContentAccessResponse(target.exists(), target.exists() && target.accessible()
-                            && !blockGuard.blocked(comment.getAuthorId(), viewerId), comment.getAuthorId());
+                            && !blockGuard.blocked(comment.getAuthorId(), viewerId), comment.getAuthorId(),
+                            target.interactionClosed());
                 })
                 .orElseGet(() -> new ContentAccessResponse(false, false, null));
     }
@@ -127,7 +128,7 @@ public class CommentService {
         if (!comment.getAuthorId().equals(currentUserId)) {
             throw new ForbiddenException("Only the author can edit this comment");
         }
-        targetAccessService.requireReadable(comment.getTargetType(), comment.getTargetId(), currentUserId);
+        targetAccessService.requireWritable(comment.getTargetType(), comment.getTargetId(), currentUserId);
         rejectIfProfane(request.content());
         comment.setContent(request.content());
         comment.setUpdatedAt(Instant.now());

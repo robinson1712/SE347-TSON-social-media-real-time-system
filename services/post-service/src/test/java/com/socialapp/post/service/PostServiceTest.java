@@ -89,11 +89,14 @@ class PostServiceTest {
     }
 
     @Test
-    void closedTypedPlaceDeniesCommentAndReactionAccessEvenForAuthor() {
+    void closedTypedPlaceStaysReadableButFlagsInteractionsClosedEvenForAuthor() {
+        // PB-50: history at a closed Place is readable (200), new writes are refused by callers.
         var post = existingPost("typed", "author");
         when(postRepository.findById("typed")).thenReturn(Optional.of(post));
         when(postRepository.isInteractionClosed("typed")).thenReturn(true);
-        assertThat(postService.commentAccess("typed", "author").accessible()).isFalse();
+        var access = postService.commentAccess("typed", "author");
+        assertThat(access.accessible()).isTrue();
+        assertThat(access.interactionClosed()).isTrue();
     }
 
     private Post existingPost(String id, String authorId) {

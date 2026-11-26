@@ -101,6 +101,41 @@ class CommentServiceTest {
         commentService = new CommentService(commentRepository, kafkaTemplate, targetAccessService, blockGuard);
         lenient().when(targetAccessService.requireReadable(any(), any(), any()))
                 .thenReturn(new ContentAccessResponse(true, true, "post-owner-1"));
+        lenient().when(targetAccessService.requireWritable(any(), any(), any()))
+                .thenReturn(new ContentAccessResponse(true, true, "post-owner-1"));
+    }
+
+    @Test
+    void pb50_createCommentOnClosedPlaceIsRejectedWithoutSaveOrEvent() {
+        CurrentUserContext.setForTests("user-1", List.of("USER"));
+        when(targetAccessService.requireWritable(TargetType.POST, "post-1", "user-1"))
+                .thenThrow(com.socialapp.common.exception.CodedApiException.placeClosed());
+
+        assertThatThrownBy(() -> commentService.createComment(new CreateCommentRequest(
+                TargetType.POST, "post-1", "post-owner-1", "Hello", null)))
+                .isInstanceOfSatisfying(com.socialapp.common.exception.CodedApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("PLACE_CLOSED"));
+        verify(commentRepository, never()).save(any());
+        verify(kafkaTemplate, never()).send(any(), any(), any());
+    }
+
+    @Test
+    void pb50_editCommentOnClosedPlaceIsRejectedAndHistoryStaysReadable() {
+        CurrentUserContext.setForTests("user-1", List.of("USER"));
+        Comment existing = existingComment("c-1", "user-1", "post-1");
+        when(commentRepository.findById("c-1")).thenReturn(Optional.of(existing));
+        when(targetAccessService.requireWritable(TargetType.POST, "post-1", "user-1"))
+                .thenThrow(com.socialapp.common.exception.CodedApiException.placeClosed());
+
+        assertThatThrownBy(() -> commentService.updateComment("c-1", new UpdateCommentRequest("changed")))
+                .isInstanceOf(com.socialapp.common.exception.CodedApiException.class);
+        assertThat(existing.getContent()).isEqualTo("original content");
+        verify(commentRepository, never()).save(any());
+
+        when(commentRepository.findByTargetTypeAndTargetIdAndParentCommentIdIsNullAndDeletedFalseOrderByCreatedAtDesc(
+                eq(TargetType.POST), eq("post-1"), any())).thenReturn(new PageImpl<>(List.of(existing)));
+        assertThat(commentService.getTopLevelComments(TargetType.POST, "post-1", Pageable.unpaged()).getContent())
+                .containsExactly(existing);
     }
 
     @AfterEach
@@ -243,7 +278,7 @@ class CommentServiceTest {
     void createComment_privateTargetAfterPermissionRevoked_rejectedWithoutSaveOrEvent() {
         CurrentUserContext.setForTests("former-friend", List.of("USER"));
         Mockito.doThrow(new ForbiddenException("no longer visible"))
-                .when(targetAccessService).requireReadable(TargetType.POST, "post-1", "former-friend");
+                .when(targetAccessService).requireWritable(TargetType.POST, "post-1", "former-friend");
 
         assertThatThrownBy(() -> commentService.createComment(new CreateCommentRequest(
                 TargetType.POST, "post-1", "post-owner-1", "late comment", null)))

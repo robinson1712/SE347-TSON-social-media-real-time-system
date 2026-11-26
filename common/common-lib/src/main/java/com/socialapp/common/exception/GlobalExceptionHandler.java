@@ -9,10 +9,25 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    /** Same envelope as {@link ApiResponse} errors, plus the stable {@code code} and {@code details}. */
+    @ExceptionHandler(CodedApiException.class)
+    public ResponseEntity<Map<String, Object>> handleCodedApiException(CodedApiException ex) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("success", false);
+        body.put("message", ex.getMessage());
+        body.put("code", ex.getCode());
+        body.put("details", ex.getDetails());
+        body.put("timestamp", Instant.now());
+        return ResponseEntity.status(ex.getStatus()).body(body);
+    }
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ApiResponse<Void>> handleApiException(ApiException ex) {

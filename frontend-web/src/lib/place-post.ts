@@ -216,7 +216,8 @@ export function placeLinkedErrorMessage(code?: string, details?: Record<string, 
     if (status === "PERMANENTLY_CLOSED") {
       return "Địa điểm đã đóng cửa vĩnh viễn và không nhận bài viết hoặc cập nhật mới (PLACE_CLOSED).";
     }
-    return "Địa điểm này hiện không nhận loại bài viết bạn chọn (PLACE_CLOSED).";
+    // Comment/reaction/rating writes on a closed Place carry no businessStatus.
+    return "Địa điểm đã đóng cửa nên không nhận bình luận, cảm xúc hay chỉnh sửa mới; nội dung cũ vẫn xem được (PLACE_CLOSED).";
   }
   if (code === "REVIEW_COOLDOWN") {
     const retryText = formatRetryAt(details?.retryAt);
