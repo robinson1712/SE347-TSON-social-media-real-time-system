@@ -1,5 +1,5 @@
 import type { Person, Post, PostComment, Message } from "./types";
-import type { ProfileDto, PostDto, PlaceLinkedPostDto, CommentDto, MessageDto } from "./backend";
+import type { ProfileDto, PostDto, PlaceLinkedPostDto, CommentDto, MessageDto, FeedPageDto } from "./backend";
 
 export function assetUrl(value?: string) {
   if (!value) return "/assets/share_avatar_circle.png";
@@ -19,6 +19,17 @@ export function toPerson(profile: ProfileDto): Person {
     ...(profile.dob ? { dob: profile.dob } : {}),
     ...(typeof profile.readReceiptsEnabled === "boolean" ? { readReceiptsEnabled: profile.readReceiptsEnabled } : {}),
   };
+}
+/**
+ * Normalises a feed response. The backend returns { items, hasNext }; hasNext is
+ * the only end-of-feed signal, because a page may come back short (or empty)
+ * after posts the viewer may not read were filtered out. A bare array is still
+ * accepted from older backends, where only a full page implies more data.
+ */
+export function toFeedPage(data: FeedPageDto | PostDto[] | null | undefined, size: number): { items: PostDto[]; hasNext: boolean } {
+  if (Array.isArray(data)) return { items: data, hasNext: data.length >= size };
+  if (!data || !Array.isArray(data.items)) return { items: [], hasNext: false };
+  return { items: data.items, hasNext: data.hasNext === true };
 }
 export function privacyToApi(value?: string) {
   return ({ Public: "PUBLIC", Friends: "FRIENDS", "Only Me": "PRIVATE" } as Record<string, string>)[value || "Public"] || "PUBLIC";

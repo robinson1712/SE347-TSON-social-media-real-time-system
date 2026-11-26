@@ -2,11 +2,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { MotionConfig } from "motion/react";
 import { api, ApiError, SessionChangedError, type Session } from "@/lib/api-client";
-import { normalizePostDto, toComment, toMessage, toPerson, toPost } from "@/lib/adapters";
+import { normalizePostDto, toComment, toFeedPage, toMessage, toPerson, toPost } from "@/lib/adapters";
 import { buildPlaceLinkedPost, buildVisibilityPatch, placeLinkedErrorMessage, type PlaceLinkedCreated, type PlaceTarget, type PostKind, type PostVisibility, type ReviewAttributeDraft } from "@/lib/place-post";
 import { StompConnection } from "@/lib/realtime";
-import type { CommentDto, ConversationDto, FriendshipDto, MessageDto, NotificationDto, PageDto, PlaceDto, PlaceLinkedPostDto, PostDto, ProfileDto } from "@/lib/backend";
+import type { CommentDto, ConversationDto, FeedPageDto, FriendshipDto, MessageDto, NotificationDto, PageDto, PlaceDto, PlaceLinkedPostDto, PostDto, ProfileDto } from "@/lib/backend";
 import type { Attachment, ComposerDraft, Conversation, Message, Person, Post, Preview } from "@/lib/types";
+
+const FEED_PAGE_SIZE = 20;
+/** A page can be empty after permission filtering while later pages still hold readable posts. */
+const FEED_EMPTY_PAGE_SKIP_LIMIT = 5;
 
 const emptySelf: Person = { id: "", name: "", avatar: "share_avatar_circle.png", bio: "", location: "" };
 const subscribeSession = (listener: () => void) => api.subscribe(listener);
@@ -192,7 +196,7 @@ function useSocialState(session: Session | null) {
       setLoading(true); setError("");
       try {
         const result = await Promise.allSettled([
-          api.request<ProfileDto>("/api/users/me", { retryRateLimit: true }), api.request<PostDto[]>("/api/feed/me?page=0&size=20"), pages<ProfileDto>("/api/users/me/friends"), pages<FriendshipDto>("/api/users/me/friend-requests"),
+          api.request<ProfileDto>("/api/users/me", { retryRateLimit: true }), api.request<FeedPageDto | PostDto[]>(`/api/feed/me?page=0&size=${FEED_PAGE_SIZE}`), pages<ProfileDto>("/api/users/me/friends"), pages<FriendshipDto>("/api/users/me/friend-requests"),
           api.request<{ profile: ProfileDto }[]>("/api/users/me/suggestions?limit=20"), pages<{ id: string; targetId: string; targetType: string }>("/api/saved/mine"),
         ] as const);
         if (version !== api.getVersion()) throw new SessionChangedError();
@@ -203,7 +207,7 @@ function useSocialState(session: Session | null) {
         [...friendProfiles, ...value(result[4], []).map(item => item.profile)].forEach(profile => profileCache.current.set(profile.id, toPerson(profile)));
         requestCache.current = new Map(incoming.map(item => [item.requesterId, item])); setFriends(friendProfiles.map(profile => profile.id)); setRequests(incoming.map(item => item.requesterId)); await ensureProfiles(incoming.map(item => item.requesterId));
         const savedItems = value(result[5], []).filter(item => item.targetType === "POST"); setSaved(savedItems.map(item => item.targetId));
-        const feed = value(result[1], []); await hydratePosts(feed); setFeedIds(feed.map(post => post.id)); feedPage.current = 0; setHasMoreFeed(feed.length === 20);
+        const feed = toFeedPage(value(result[1], []), FEED_PAGE_SIZE); await hydratePosts(feed.items); setFeedIds(feed.items.map(post => post.id)); feedPage.current = 0; setHasMoreFeed(feed.hasNext);
         if (savedItems.length) await hydratePosts(await api.request<PostDto[]>(`/api/posts/batch?${query({ ids: savedItems.map(item => item.targetId).join(",") })}`));
         const extra = await Promise.allSettled([refreshNotifications(), loadConversations(),
           ...[...profileCache.current.keys()].filter(id => id !== self.id).map(async id => { const status = await api.request<{ following: boolean }>(`/api/users/${encodeURIComponent(id)}/follow-status`); setFollowing(current => status.following ? [...new Set([...current, id])] : current.filter(user => user !== id)); }),
@@ -218,8 +222,13 @@ function useSocialState(session: Session | null) {
     if (feedPending.current) return;
     feedPending.current = true;
     try {
-      const next = feedPage.current + 1, data = await api.request<PostDto[]>(`/api/feed/me?page=${next}&size=20`);
-      await hydratePosts(data); setFeedIds(current => [...new Set([...current, ...data.map(post => post.id)])]); feedPage.current = next; setHasMoreFeed(data.length === 20);
+      let next = feedPage.current, data: { items: PostDto[]; hasNext: boolean } = { items: [], hasNext: true };
+      for (let attempt = 0; attempt < FEED_EMPTY_PAGE_SKIP_LIMIT && data.items.length === 0 && data.hasNext; attempt++) {
+        next += 1;
+        data = toFeedPage(await api.request<FeedPageDto | PostDto[]>(`/api/feed/me?page=${next}&size=${FEED_PAGE_SIZE}`), FEED_PAGE_SIZE);
+      }
+      const items = data.items;
+      await hydratePosts(items); setFeedIds(current => [...new Set([...current, ...items.map(post => post.id)])]); feedPage.current = next; setHasMoreFeed(data.hasNext);
     } finally { feedPending.current = false; }
   }), [perform, hydratePosts]);
   const uploadMedia = useCallback((file: File, purpose: string) => perform(async (): Promise<Attachment> => {

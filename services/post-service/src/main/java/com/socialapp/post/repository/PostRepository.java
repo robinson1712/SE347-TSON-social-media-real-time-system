@@ -12,6 +12,11 @@ import java.util.List;
 
 public interface PostRepository extends JpaRepository<Post, String> {
 
+    @org.springframework.transaction.annotation.Transactional
+    @org.springframework.data.jpa.repository.Modifying(clearAutomatically = true)
+    @Query("update Post p set p.reactionCount = :count where p.id = :id")
+    int setReactionCount(@Param("id") String id, @Param("count") int count);
+
     @org.springframework.data.jpa.repository.Query("select distinct p from Post p join p.mediaUrls url where url=:url and p.authorId=:ownerId")
     List<Post> findOwnedMediaPosts(@org.springframework.data.repository.query.Param("url") String url,
             @org.springframework.data.repository.query.Param("ownerId") String ownerId);

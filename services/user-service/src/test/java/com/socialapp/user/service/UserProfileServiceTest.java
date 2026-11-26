@@ -10,7 +10,6 @@ import com.socialapp.user.client.UserMediaClient;
 import com.socialapp.user.dto.MediaUrlRequest;
 import com.socialapp.user.dto.UpdateProfileRequest;
 import com.socialapp.user.dto.UserProfileResponse;
-import com.socialapp.user.entity.Block;
 import com.socialapp.user.entity.Gender;
 import com.socialapp.user.entity.UserProfile;
 import com.socialapp.user.repository.BlockRepository;
@@ -187,20 +186,22 @@ class UserProfileServiceTest {
     }
 
     @Test
-    void search_excludesBlockedUsersAndHidesPrivateFields() {
-        Pageable pageable = PageRequest.of(0, 20);
-        UserProfile visible = profile("user-1");
-        UserProfile blocked = profile("user-blocked");
-        when(userProfileRepository.findByFullNameContainingIgnoreCase("Alice", pageable))
-                .thenReturn(new PageImpl<>(List.of(visible, blocked), pageable, 2));
-        when(blockRepository.findByBlockerIdOrBlockedId("viewer", "viewer"))
-                .thenReturn(List.of(Block.builder().id("b-1").blockerId("user-blocked").blockedId("viewer").build()));
+    void search_authenticatedViewer_usesBlockAwareRepositoryQueryAndPreservesPaginationTotals() {
+        Pageable pageable = PageRequest.of(0, 2);
+        UserProfile visible1 = profile("user-1");
+        UserProfile visible2 = profile("user-2");
+        when(userProfileRepository.searchVisibleByFullName("Alice", "viewer", pageable))
+                .thenReturn(new PageImpl<>(List.of(visible1, visible2), pageable, 5));
 
-        Page<UserProfileResponse> result = userProfileService.search("Alice", "viewer", pageable);
+        Page<UserProfileResponse> result = userProfileService.search("  Alice  ", " viewer ", pageable);
 
-        assertThat(result.getContent()).extracting(UserProfileResponse::id).containsExactly("user-1");
+        assertThat(result.getContent()).extracting(UserProfileResponse::id).containsExactly("user-1", "user-2");
+        assertThat(result.getTotalElements()).isEqualTo(5L);
+        assertThat(result.getTotalPages()).isEqualTo(3);
         assertThat(result.getContent().get(0).dob()).isNull();
         assertThat(result.getContent().get(0).readReceiptsEnabled()).isNull();
+        verify(userProfileRepository, never()).findByFullNameContainingIgnoreCase(any(), any());
+        verifyNoInteractions(blockRepository);
     }
 
     // ---- AC2 & AC3: updateMe ----
@@ -542,10 +543,11 @@ class UserProfileServiceTest {
     void search_blankQuery_throwsBadRequestAndNeverQueriesRepository() {
         Pageable pageable = PageRequest.of(0, 20);
 
-        assertThatThrownBy(() -> userProfileService.search("   ", pageable))
+        assertThatThrownBy(() -> userProfileService.search("   ", "viewer", pageable))
                 .isInstanceOf(BadRequestException.class);
 
         verify(userProfileRepository, never()).findByFullNameContainingIgnoreCase(any(), any());
+        verify(userProfileRepository, never()).searchVisibleByFullName(any(), any(), any());
     }
 
     @Test

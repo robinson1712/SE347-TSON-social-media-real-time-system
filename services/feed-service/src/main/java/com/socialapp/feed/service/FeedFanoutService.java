@@ -11,7 +11,9 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Each Feign client here (UserClient, FanpageClient) is wired
@@ -54,14 +56,26 @@ public class FeedFanoutService {
         pushToFeed(event.authorId(), event.postId());
     }
 
+    /**
+     * PUBLIC reaches Friends and Followers; FRIENDS reaches Friends only — a
+     * Follow alone never grants Friend audience. PRIVATE/CUSTOM stay with the
+     * author. Read-time filtering in FeedQueryService still re-checks the
+     * relation, so an Unfollow or Unfriend later hides these entries again.
+     */
     private void fanoutPersonal(PostCreatedEvent event) {
         pushToFeed(event.authorId(), event.postId());
 
-        if ("PUBLIC".equals(event.privacy()) || "FRIENDS".equals(event.privacy())) {
-            List<String> friendIds = fetchFriendIds(event.authorId());
-            for (String friendId : friendIds) {
-                pushToFeed(friendId, event.postId());
-            }
+        boolean isPublic = "PUBLIC".equals(event.privacy());
+        if (!isPublic && !"FRIENDS".equals(event.privacy())) {
+            return;
+        }
+        Set<String> audience = new LinkedHashSet<>(fetchFriendIds(event.authorId()));
+        if (isPublic) {
+            audience.addAll(fetchFollowerIds(event.authorId()));
+        }
+        audience.remove(event.authorId());
+        for (String userId : audience) {
+            pushToFeed(userId, event.postId());
         }
     }
 
@@ -86,5 +100,10 @@ public class FeedFanoutService {
     private List<String> fetchFriendIds(String userId) {
         List<String> friendIds = userClient.getFriendIds(userId);
         return friendIds == null ? Collections.emptyList() : friendIds;
+    }
+
+    private List<String> fetchFollowerIds(String userId) {
+        List<String> followerIds = userClient.getFollowerIds(userId);
+        return followerIds == null ? Collections.emptyList() : followerIds;
     }
 }

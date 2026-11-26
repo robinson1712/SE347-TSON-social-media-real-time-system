@@ -10,14 +10,12 @@ import com.socialapp.user.client.UserMediaClient;
 import com.socialapp.user.dto.MediaUrlRequest;
 import com.socialapp.user.dto.UpdateProfileRequest;
 import com.socialapp.user.dto.UserProfileResponse;
-import com.socialapp.user.entity.Block;
 import com.socialapp.user.entity.UserProfile;
 import com.socialapp.user.repository.BlockRepository;
 import com.socialapp.user.repository.UserProfileRepository;
 import feign.FeignException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,10 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.HashSet;
-import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 
 @Service
 public class UserProfileService {
@@ -152,23 +147,12 @@ public class UserProfileService {
         if (query == null || query.isBlank()) {
             throw new BadRequestException("Search query must not be blank");
         }
-        Page<UserProfile> page = userProfileRepository.findByFullNameContainingIgnoreCase(query.strip(), pageable);
+        String stripped = query.strip();
         String viewer = blankToNull(viewerId);
-        if (viewer == null) {
-            return page.map(UserProfileResponse::fromPublic);
-        }
-        Set<String> blockedIds = new HashSet<>();
-        for (Block block : blockRepository.findByBlockerIdOrBlockedId(viewer, viewer)) {
-            blockedIds.add(block.getBlockerId().equals(viewer) ? block.getBlockedId() : block.getBlockerId());
-        }
-        if (blockedIds.isEmpty()) {
-            return page.map(UserProfileResponse::fromPublic);
-        }
-        List<UserProfileResponse> visible = page.getContent().stream()
-                .filter(profile -> !blockedIds.contains(profile.getId()))
-                .map(UserProfileResponse::fromPublic)
-                .toList();
-        return new PageImpl<>(visible, page.getPageable(), visible.size());
+        Page<UserProfile> page = viewer == null
+                ? userProfileRepository.findByFullNameContainingIgnoreCase(stripped, pageable)
+                : userProfileRepository.searchVisibleByFullName(stripped, viewer, pageable);
+        return page.map(UserProfileResponse::fromPublic);
     }
 
     private void validateUpdateRequest(UpdateProfileRequest request) {
