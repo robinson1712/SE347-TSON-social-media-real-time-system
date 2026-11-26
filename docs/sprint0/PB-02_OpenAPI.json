@@ -37,6 +37,10 @@
     },
     {
       "name": "Rating"
+    },
+    {
+      "name": "Fanpage",
+      "description": "Xác minh Fanpage theo chi nhánh (PB-31)."
     }
   ],
   "paths": {
@@ -2028,7 +2032,7 @@
             "$ref": "#/components/responses/RateLimited"
           }
         },
-        "x-implementation-status": "planned-sprint-3"
+        "x-implementation-status": "implemented"
       }
     },
     "/api/reviews/{id}": {
@@ -2160,7 +2164,7 @@
             "$ref": "#/components/responses/RateLimited"
           }
         },
-        "x-implementation-status": "planned-sprint-3"
+        "x-implementation-status": "implemented"
       }
     },
     "/api/reviews/{id}/community-rating": {
@@ -2417,6 +2421,416 @@
         },
         "x-implementation-status": "planned-sprint-3"
       }
+    },
+    "/api/pages/{pageId}/verifications": {
+      "post": {
+        "tags": [
+          "Fanpage"
+        ],
+        "operationId": "submitFanpageVerification",
+        "summary": "Nộp hồ sơ xác minh Fanpage cho đúng một chi nhánh",
+        "description": "Chỉ OWNER/ADMIN của Fanpage. Hồ sơ gắn duy nhất một placeId, trạng thái PENDING và không cấp quyền Official. Café, Restaurant/Food cần ảnh SPACE + MENU; Fashion Store cần SPACE + CATALOG. Thiếu bằng chứng vẫn nộp được nhưng không thể duyệt.",
+        "parameters": [
+          {
+            "name": "pageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FanpageVerificationSubmit"
+              }
+            }
+          }
+        },
+        "x-srs-references": [
+          "PB-31 AC1",
+          "PB-31 AC5"
+        ],
+        "responses": {
+          "201": {
+            "description": "Đã tạo hồ sơ PENDING.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/FanpageVerification"
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "x-implementation-status": "implemented"
+      },
+      "get": {
+        "tags": [
+          "Fanpage"
+        ],
+        "operationId": "listFanpageVerifications",
+        "summary": "Hồ sơ xác minh của Fanpage và kết quả",
+        "description": "Chỉ người quản lý Fanpage (OWNER/ADMIN/EDITOR). Hiện trạng thái và lý do từ chối.",
+        "parameters": [
+          {
+            "name": "pageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/Size"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Danh sách hồ sơ.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "content": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/FanpageVerification"
+                          }
+                        },
+                        "page": {
+                          "type": "integer"
+                        },
+                        "size": {
+                          "type": "integer"
+                        },
+                        "totalElements": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/api/pages/verifications": {
+      "get": {
+        "tags": [
+          "Fanpage"
+        ],
+        "operationId": "listFanpageVerificationQueue",
+        "summary": "Hàng đợi duyệt xác minh Fanpage (Admin)",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/FanpageVerificationStatus"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/Size"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Hồ sơ theo trạng thái, mặc định PENDING.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "content": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/FanpageVerification"
+                          }
+                        },
+                        "page": {
+                          "type": "integer"
+                        },
+                        "size": {
+                          "type": "integer"
+                        },
+                        "totalElements": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/api/pages/verifications/{id}/approve": {
+      "post": {
+        "tags": [
+          "Fanpage"
+        ],
+        "operationId": "approveFanpageVerification",
+        "summary": "Admin duyệt hồ sơ xác minh",
+        "description": "Kích hoạt quyền Official Fanpage ở đúng placeId. Mỗi Place tối đa một Official Fanpage (khóa chính official_place_fanpages.place_id); hồ sơ thứ hai cho cùng Place được đánh dấu CONFLICT và trả 409 kèm hồ sơ. Thiếu bằng chứng theo lĩnh vực trả 422, hồ sơ giữ PENDING.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "x-srs-references": [
+          "PB-31 AC2",
+          "PB-31 AC4",
+          "PB-31 AC5"
+        ],
+        "responses": {
+          "200": {
+            "description": "APPROVED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/FanpageVerification"
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "CONFLICT (data là hồ sơ đã đánh dấu) hoặc hồ sơ đã được quyết định.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "const": false
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/FanpageVerification"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/api/pages/verifications/{id}/reject": {
+      "post": {
+        "tags": [
+          "Fanpage"
+        ],
+        "operationId": "rejectFanpageVerification",
+        "summary": "Admin từ chối hồ sơ có lý do",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000,
+                    "pattern": "\\S"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "REJECTED, không cấp quyền; người nộp thấy lý do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/FanpageVerification"
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
     }
   },
   "components": {
@@ -2552,6 +2966,131 @@
       }
     },
     "schemas": {
+      "FanpageVerificationStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING",
+          "APPROVED",
+          "REJECTED",
+          "CONFLICT"
+        ]
+      },
+      "FanpageEvidence": {
+        "type": "object",
+        "required": [
+          "kind",
+          "mediaId"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "SPACE",
+              "MENU",
+              "CATALOG"
+            ]
+          },
+          "mediaId": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FanpageVerificationSubmit": {
+        "type": "object",
+        "required": [
+          "placeId"
+        ],
+        "properties": {
+          "placeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "evidence": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/FanpageEvidence"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "FanpageVerification": {
+        "type": "object",
+        "required": [
+          "id",
+          "fanpageId",
+          "placeId",
+          "requesterId",
+          "sector",
+          "status",
+          "evidence",
+          "requiredEvidence",
+          "evidenceComplete",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "fanpageId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "placeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "requesterId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "sector": {
+            "type": "string",
+            "enum": [
+              "CAFE_FOOD",
+              "FASHION"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/FanpageVerificationStatus"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FanpageEvidence"
+            }
+          },
+          "requiredEvidence": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "SPACE",
+                "MENU",
+                "CATALOG"
+              ]
+            }
+          },
+          "evidenceComplete": {
+            "type": "boolean"
+          },
+          "decisionReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "decidedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "Id": {
         "type": "string",
         "minLength": 1,

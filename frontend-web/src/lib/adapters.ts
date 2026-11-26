@@ -64,6 +64,8 @@ export function toPost(input: PostDto | PlaceLinkedPostDto, people: Person[], cu
   };
 }
 export function toComment(dto: CommentDto, people: Person[]): PostComment {
+  // PB-64: an anonymous projection has no authorId, only a neutral display name.
+  if (!dto.authorId) return { id: dto.id, author: dto.authorDisplay || "Người dùng ẩn danh", text: dto.content, createdAt: dto.createdAt, parentId: dto.parentCommentId || undefined };
   return { id: dto.id, authorId: dto.authorId, author: people.find(person => person.id === dto.authorId)?.name || dto.authorId, text: dto.content, createdAt: dto.createdAt, parentId: dto.parentCommentId || undefined };
 }
 export function toMessage(dto: MessageDto, currentUserId: string): Message {

@@ -2,8 +2,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { MotionConfig } from "motion/react";
 import { api, ApiError, SessionChangedError, type Session } from "@/lib/api-client";
+import { commentErrorMessage, commentTargetOwnerId, isOutcomeUnknown } from "@/lib/comment-submission";
 import { normalizePostDto, toComment, toFeedPage, toMessage, toPerson, toPost } from "@/lib/adapters";
-import { buildPlaceLinkedPost, buildVisibilityPatch, placeLinkedErrorMessage, type PlaceLinkedCreated, type PlaceTarget, type PostKind, type PostVisibility, type ReviewAttributeDraft } from "@/lib/place-post";
+import { buildPlaceLinkedPost, buildSharePatch, buildVisibilityPatch, placeLinkedErrorMessage, type PlaceLinkedCreated, type PlaceTarget, type PostKind, type PostVisibility, type ReviewAttributeDraft } from "@/lib/place-post";
 import { StompConnection } from "@/lib/realtime";
 import type { CommentDto, ConversationDto, FeedPageDto, FollowStatusDto, FriendshipDto, FriendshipStatusDto, MessageDto, NotificationDto, PageDto, PlaceDto, PlaceLinkedPostDto, PostDto, ProfileDto } from "@/lib/backend";
 import type { Attachment, ComposerDraft, Conversation, Message, Person, Post, Preview } from "@/lib/types";
@@ -65,10 +66,19 @@ function useSocialState(session: Session | null) {
   const placeNames = useRef(new Map<string, Promise<string | undefined>>());
   const createAttempt = useRef<{ signature: string; key: string } | null>(null);
   const visibilityAttempts = useRef(new Map<string, { signature: string; key: string }>());
+  const editAttempts = useRef(new Map<string, { signature: string; key: string }>());
   const refreshPending = useRef<{ version: number; promise: Promise<void> } | null>(null);
   const setToast = useCallback((message: string, always = false) => { if (always || preferences.notifications) writeToast(message); }, [preferences.notifications]);
   const perform = useCallback(async <T,>(operation: () => Promise<T>) => {
-    try { return await operation(); } catch (failure) { if (!(failure instanceof SessionChangedError)) writeToast(failure instanceof Error ? failure.message : "Thao tác thất bại."); throw failure; }
+    try { return await operation(); } catch (caught) {
+      let failure = caught;
+      // PB-50: a Place closed while this page held stale data — show why, never a fake success.
+      if (failure instanceof ApiError && failure.code === "PLACE_CLOSED") {
+        failure = new ApiError(placeLinkedErrorMessage(failure.code, failure.details) ?? failure.message, failure.status, failure.code, failure.fieldErrors, failure.details);
+      }
+      if (!(failure instanceof SessionChangedError)) writeToast(failure instanceof Error ? failure.message : "Thao tác thất bại.");
+      throw failure;
+    }
   }, []);
   const syncPeople = useCallback(() => {
     const id = api.getSession()?.accountId, list = [...profileCache.current.values()];
@@ -342,21 +352,54 @@ function useSocialState(session: Session | null) {
     const [post] = await hydratePosts([updated]);
     return post;
   }), [perform, hydratePosts]);
-  const editPost = useCallback((id: string, text: string) => perform(async () => {
+  const editPost = useCallback((id: string, text: string, target?: { postType?: "SHARE" | "REVIEW"; version?: number }) => perform(async () => {
+    if (target?.postType === "SHARE" || target?.postType === "REVIEW") {
+      // PB-53 / PB-22: typed PATCH with the version this card loaded; a retry of the same save reuses its key.
+      const body = buildSharePatch(text, target.version ?? 1);
+      const path = target.postType === "SHARE" ? "shares" : "reviews", signature = `${path}:${id}:${JSON.stringify(body)}`;
+      let attempt = editAttempts.current.get(id);
+      if (attempt?.signature !== signature) { attempt = { signature, key: crypto.randomUUID() }; editAttempts.current.set(id, attempt); }
+      try {
+        await api.request(`/api/${path}/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "Idempotency-Key": attempt.key }, body });
+      } catch (failure) {
+        if (failure instanceof ApiError) {
+          if (failure.code !== undefined) editAttempts.current.delete(id);
+          const message = placeLinkedErrorMessage(failure.code, failure.details);
+          if (message) throw new ApiError(message, failure.status, failure.code, failure.fieldErrors, failure.details);
+        }
+        throw failure;
+      }
+      editAttempts.current.delete(id);
+      await hydratePosts([await api.request<PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(id)}`)]);
+      return true;
+    }
     const dto = await api.request<PostDto>(`/api/posts/${encodeURIComponent(id)}`, { method: "PUT", body: { content: text.trim() } }); await hydratePosts([dto]); return true;
   }), [perform, hydratePosts]);
   const deletePost = useCallback((id: string) => perform(async () => {
     await api.request(`/api/posts/${encodeURIComponent(id)}`, { method: "DELETE" });
     setPosts(current => current.filter(post => post.id !== id)); setFeedIds(current => current.filter(post => post !== id)); setSaved(current => current.filter(post => post !== id));
   }), [perform]);
-  const addComment = useCallback((postId: string, text: string, parentId?: string) => perform(async () => {
-    const post = normalizePostDto(await api.request<PostDto | PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(postId)}`));
-    const dto = await api.request<CommentDto>("/api/comments", { method: "POST", body: { targetType: "POST", targetId: postId, targetOwnerId: post.authorId, content: text.trim(), parentCommentId: parentId } });
+  const addComment = useCallback(async (postId: string, text: string, parentId?: string) => {
+    const content = text.trim();
+    // SHARE/REVIEW reads carry the owner as author.id, legacy posts as authorId; the backend
+    // resolves the owner itself, so the request stays valid either way.
+    const targetOwnerId = commentTargetOwnerId(await perform(() => api.request<PostDto | PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(postId)}`)));
+    let dto: CommentDto;
+    try {
+      dto = await api.request<CommentDto>("/api/comments", { method: "POST", body: { targetType: "POST", targetId: postId, targetOwnerId, content, parentCommentId: parentId } });
+    } catch (failure) {
+      if (failure instanceof SessionChangedError) throw failure;
+      // PB-64 AC6: never report success or resend the POST; when the outcome is unknown,
+      // reload the list so the user sees what the backend actually stored.
+      if (isOutcomeUnknown(failure)) await loadComments(postId).catch(() => undefined);
+      const message = commentErrorMessage(failure); writeToast(message);
+      throw new ApiError(message, failure instanceof ApiError ? failure.status : 0, failure instanceof ApiError ? failure.code : undefined);
+    }
     const comment = toComment(dto, [...profileCache.current.values()]);
     setPosts(current => current.map(item => item.id === postId ? { ...item, comments: unique([...item.comments, comment]), commentCount: (item.commentCount ?? item.comments.length) + 1 } : item));
     // The POST is confirmed. A failed synchronization must not invite a duplicate POST.
     void loadComments(postId).catch(failure => { if (!(failure instanceof SessionChangedError)) writeToast("Đã lưu bình luận. Chưa tải lại được danh sách từ backend."); });
-  }), [perform, loadComments]);
+  }, [perform, loadComments]);
   const editComment = useCallback((postId: string, commentId: string, text: string) => perform(async () => {
     const dto = await api.request<CommentDto>(`/api/comments/${encodeURIComponent(commentId)}`, { method: "PUT", body: { content: text.trim() } });
     const comment = toComment(dto, [...profileCache.current.values()]);

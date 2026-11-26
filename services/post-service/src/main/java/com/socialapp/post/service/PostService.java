@@ -49,6 +49,9 @@ public class PostService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.socialapp.post.client.PostRelationshipClient typedRelationships;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.socialapp.post.client.FanpagePlaceAccessClient fanpagePlaceAccess;
+
     public Post createPost(CreatePostRequest request) {
         String authorId = CurrentUserContext.getUserId();
         if (authorId == null || authorId.isBlank()) {
@@ -157,27 +160,39 @@ public class PostService {
     }
 
     /**
-     * Same projection, optionally read in a Fanpage context (PB-27 AC3). Only a manager of the verified
-     * Official Fanpage of THIS Place sees the author of a FRIENDS REVIEW; any other Fanpage gets the
-     * anonymous projection, like a Stranger. A Fanpage context never rates and never reads SHARE FRIENDS.
-     * The Fanpage check fails closed when fanpage-service is unavailable.
+     * PB-31 AC3: with {@code actingFanpageId} the list is read in the Fanpage's context, never
+     * the manager's personal one. Only the Official Fanpage of this Place sees the author of a
+     * FRIENDS REVIEW; any other Fanpage reads like a Stranger (anonymous REVIEW, no FRIENDS SHARE).
+     * The Fanpage is a reader only: every interaction permission is false.
      */
-    public Page<Map<String, Object>> getPublishedPlacePostProjections(
-            String placeId, String viewerId, String postType, boolean placeInteractive, Pageable pageable,
-            String actingFanpageId) {
+    public Page<Map<String, Object>> getPublishedPlacePostProjections(String placeId, String viewerId, String postType,
+            boolean placeInteractive, Pageable pageable, String actingFanpageId) {
+        boolean fanpageContext = actingFanpageId != null && !actingFanpageId.isBlank();
+        boolean officialFanpage = false;
+        if (fanpageContext) {
+            String user = blankToNull(viewerId);
+            if (user == null) throw new UnauthorizedException("Authentication required");
+            com.socialapp.post.client.FanpagePlaceAccessClient.PlaceAccess access;
+            try {
+                access = fanpagePlaceAccess == null ? null : fanpagePlaceAccess.get(actingFanpageId, placeId, user);
+            } catch (RuntimeException failure) {
+                access = null;
+            }
+            if (access == null || !access.manager()) throw new ForbiddenException("You do not manage this Fanpage");
+            officialFanpage = access.officialForPlace();
+            placeInteractive = false;
+        }
         Page<Post> page = postType == null
                 ? postRepository.findByPlaceIdAndPublishStatus(placeId, "PUBLISHED", pageable)
                 : postRepository.findByPlaceIdAndPublishStatusAndPostType(placeId, "PUBLISHED", postType, pageable);
         String viewer = blankToNull(viewerId);
-        String fanpage = viewer == null ? null : blankToNull(actingFanpageId);
-        boolean officialFanpage = fanpage != null && isOfficialFanpageManager(fanpage, placeId, viewer);
         Map<String, Optional<com.socialapp.post.client.PostRelationshipClient.Relationship>> relCache = new HashMap<>();
         List<Map<String, Object>> projected = new ArrayList<>();
         for (Post post : page.getContent()) {
             if (postRepository.isUnpublished(post.getId())) {
                 continue;
             }
-            boolean owner = viewer != null && post.getAuthorId().equals(viewer);
+            boolean owner = !fanpageContext && viewer != null && post.getAuthorId().equals(viewer);
             if (!owner && post.getGroupId() != null && !post.getGroupId().isBlank()) {
                 continue;
             }
@@ -199,20 +214,15 @@ public class PostService {
             if (!owner && blocked) {
                 continue;
             }
-            if (fanpage != null) {
-                boolean friendsReview = post.getPrivacy() == Privacy.FRIENDS && "REVIEW".equals(post.getPostType());
-                if (post.getPrivacy() == Privacy.PUBLIC || (friendsReview && officialFanpage)) {
-                    projected.add(toFullPlaceProjection(post, placeInteractive, false));
-                } else if (friendsReview) {
-                    projected.add(toAnonymousReviewProjection(post));
-                }
-                continue;
+            if (fanpageContext) {
+                // A Fanpage has no personal friendships; only the branch's Official Fanpage sees REVIEW authors.
+                friends = officialFanpage && "REVIEW".equals(post.getPostType());
             }
             boolean fullVisible = owner || switch (post.getPrivacy()) {
                 case PUBLIC -> true;
                 case PRIVATE -> false;
                 case FRIENDS -> friends;
-                case CUSTOM -> viewer != null && post.getCustomAudienceUserIds().contains(viewer);
+                case CUSTOM -> !fanpageContext && viewer != null && post.getCustomAudienceUserIds().contains(viewer);
             };
             if (fullVisible) {
                 boolean interactive = viewer != null && placeInteractive;
@@ -277,25 +287,42 @@ public class PostService {
         return item;
     }
 
-    private boolean isOfficialFanpageManager(String fanpageId, String placeId, String userId) {
-        if (fanpageAuthorizationClient == null || placeId == null) {
-            return false;
+
+    /**
+     * Private Feign endpoint used by comment-service and reaction-service. Reading and
+     * interacting are reported separately (PB-50): history at a closed Place stays readable
+     * while callers refuse new writes with 409 PLACE_CLOSED. The Place status is read on
+     * every call, i.e. at the moment the caller is about to write.
+     *
+     * <p>PB-64: a published FRIENDS REVIEW at a Place that an outsider (Guest, Stranger,
+     * Follow-only; never a blocked user) may only read anonymously there is reported as
+     * {@code anonymousReadOnly} with the owner withheld, so comment and reaction services can
+     * show its history without the author and refuse every new interaction. Whoever cannot
+     * read the post at all does not learn its owner either.
+     */
+    public ContentAccessResponse commentAccess(String id, String viewerId) {
+        String viewer = blankToNull(viewerId);
+        Post post = postRepository.findById(id).orElse(null);
+        if (post == null) {
+            return new ContentAccessResponse(false, false, null);
         }
-        try {
-            var access = fanpageAuthorizationClient.getPlaceAccess(fanpageId, placeId, userId);
-            return access != null && access.officialForPlace() && access.manager();
-        } catch (RuntimeException unavailable) {
-            // Never reveal an author because fanpage-service could not confirm the branch.
-            return false;
+        boolean closed = postRepository.isInteractionClosed(id);
+        if (canView(post, viewer)) {
+            return new ContentAccessResponse(true, true, post.getAuthorId(), closed, false);
         }
+        return new ContentAccessResponse(true, false, null, closed, readsAnonymouslyAtPlace(post, viewer));
     }
 
-    /** Private Feign endpoint used by comment-service to enforce current post privacy. */
-    public ContentAccessResponse commentAccess(String id, String viewerId) {
-        return postRepository.findById(id)
-                .map(post -> new ContentAccessResponse(true, !postRepository.isInteractionClosed(id)
-                        && canView(post, blankToNull(viewerId)), post.getAuthorId()))
-                .orElseGet(() -> new ContentAccessResponse(false, false, null));
+    /** Same rule as the Place feed: an unblocked outsider sees a published FRIENDS REVIEW anonymously. */
+    private boolean readsAnonymouslyAtPlace(Post post, String viewer) {
+        if (post.getPrivacy() != Privacy.FRIENDS || !"REVIEW".equals(post.getPostType())
+                || post.getPlaceId() == null || postRepository.isUnpublished(post.getId())) {
+            return false;
+        }
+        if (viewer == null) return true;
+        if (post.getAuthorId().equals(viewer) || typedRelationships == null) return false;
+        var relationship = resolveRelationship(post.getAuthorId(), viewer);
+        return relationship != null && !relationship.blocked();
     }
 
     /**
@@ -428,6 +455,9 @@ public class PostService {
         String currentUserId = CurrentUserContext.getUserId();
         if (!canView(original, currentUserId)) {
             throw new ForbiddenException("You do not have permission to share this post");
+        }
+        if (postRepository.isInteractionClosed(id)) {
+            throw new PostPayloadFailure(409, "PLACE_CLOSED", "Place does not allow new interactions");
         }
         if (request.content() != null) {
             rejectIfProfane(request.content());

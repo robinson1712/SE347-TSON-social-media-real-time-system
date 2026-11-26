@@ -1,5 +1,6 @@
 package com.socialapp.comment.service;
 
+import com.socialapp.comment.dto.CommentView;
 import com.socialapp.comment.dto.CreateCommentRequest;
 import com.socialapp.comment.dto.UpdateCommentRequest;
 import com.socialapp.comment.entity.Comment;
@@ -9,6 +10,7 @@ import com.socialapp.common.enums.TargetType;
 import com.socialapp.common.event.CommentCreatedEvent;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.exception.BadRequestException;
+import com.socialapp.common.exception.CodedApiException;
 import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.exception.ResourceNotFoundException;
 import com.socialapp.common.security.CurrentUserContext;
@@ -50,6 +52,76 @@ class CommentServiceTest {
     private CommentRepository commentRepository;
     @Mock
     private CommentTargetAccessService targetAccessService;
+    @Mock
+    private CommentBlockGuard blockGuard;
+
+    @Test
+    void pb54_replyToCommentOfUserWhoBlockedMeIsRejectedWithoutSaveOrEvent() {
+        CurrentUserContext.setForTests("user-b", List.of("USER"));
+        when(commentRepository.findByIdAndDeletedFalse("parent-1"))
+                .thenReturn(Optional.of(existingComment("parent-1", "user-a", "post-1")));
+        Mockito.doThrow(new ForbiddenException("blocked")).when(blockGuard).requireNotBlocked("user-a", "user-b");
+
+        assertThatThrownBy(() -> commentService.createComment(new CreateCommentRequest(
+                TargetType.POST, "post-1", "post-owner-1", "reply", "parent-1")))
+                .isInstanceOf(ForbiddenException.class);
+        verify(commentRepository, never()).save(any());
+        verify(kafkaTemplate, never()).send(any(), any(), any());
+    }
+
+    @Test
+    void pb54_reactionAccessToBlockedCommentAuthorIsClosedButCommentIsKept() {
+        Comment byA = existingComment("c-a", "user-a", "post-1");
+        when(commentRepository.findByIdAndDeletedFalse("c-a")).thenReturn(Optional.of(byA));
+        when(targetAccessService.check(TargetType.POST, "post-1", "user-b")).thenReturn(new ContentAccessResponse(true, true, "post-owner-1"));
+        when(blockGuard.blocked("user-a", "user-b")).thenReturn(true);
+
+        ContentAccessResponse access = commentService.reactionAccess("c-a", "user-b");
+        assertThat(access.exists()).isTrue();
+        assertThat(access.accessible()).isFalse();
+        assertThat(byA.isDeleted()).isFalse();
+        verify(commentRepository, never()).save(any());
+    }
+
+    @Test
+    void pb64_reactionAccessOnCommentOfAnonymousReviewStaysReadOnlyAndHidesCommenter() {
+        Comment byFriend = existingComment("c-f", "friend-1", "review-1");
+        when(commentRepository.findByIdAndDeletedFalse("c-f")).thenReturn(Optional.of(byFriend));
+        when(targetAccessService.check(TargetType.POST, "review-1", "stranger"))
+                .thenReturn(new ContentAccessResponse(true, false, null, false, true));
+
+        ContentAccessResponse access = commentService.reactionAccess("c-f", "stranger");
+
+        assertThat(access.exists()).isTrue();
+        assertThat(access.accessible()).isFalse();
+        assertThat(access.anonymousReadOnly()).isTrue();
+        assertThat(access.ownerId()).isNull();
+    }
+
+    @Test
+    void pb64_fullReaderStillSeesCommenterAndPostOwner() {
+        CurrentUserContext.setForTests("friend-1", List.of("USER"));
+        Comment byFriend = existingComment("c-f", "friend-1", "post-1");
+        when(commentRepository.findByTargetTypeAndTargetIdAndParentCommentIdIsNullAndDeletedFalseOrderByCreatedAtDesc(
+                eq(TargetType.POST), eq("post-1"), any())).thenReturn(new PageImpl<>(List.of(byFriend)));
+
+        CommentView view = commentService.getTopLevelComments(TargetType.POST, "post-1", Pageable.unpaged()).getContent().get(0);
+
+        assertThat(view.authorId()).isEqualTo("friend-1");
+        assertThat(view.targetOwnerId()).isEqualTo("target-owner-1");
+        assertThat(view.authorDisplay()).isNull();
+    }
+
+    @Test
+    void pb54_blockGuardFailsClosed() {
+        var client = mock(com.socialapp.comment.client.CommentRelationshipClient.class);
+        var guard = new CommentBlockGuard(client);
+        when(client.get("a", "b")).thenThrow(new RuntimeException("down"));
+        assertThat(guard.blocked("a", "b")).isTrue();
+        when(client.get("a", "c")).thenReturn(new com.socialapp.comment.client.CommentRelationshipClient.Relationship(false, false));
+        assertThat(guard.blocked("a", "c")).isFalse();
+        assertThat(guard.blocked("a", "")).isFalse();
+    }
 
     private KafkaTemplate<String, Object> kafkaTemplate;
     private CommentService commentService;
@@ -57,9 +129,44 @@ class CommentServiceTest {
     @BeforeEach
     void setUp() {
         kafkaTemplate = mock(KafkaTemplate.class);
-        commentService = new CommentService(commentRepository, kafkaTemplate, targetAccessService);
+        commentService = new CommentService(commentRepository, kafkaTemplate, targetAccessService, blockGuard);
         lenient().when(targetAccessService.requireReadable(any(), any(), any()))
                 .thenReturn(new ContentAccessResponse(true, true, "post-owner-1"));
+        lenient().when(targetAccessService.requireWritable(any(), any(), any()))
+                .thenReturn(new ContentAccessResponse(true, true, "post-owner-1"));
+    }
+
+    @Test
+    void pb50_createCommentOnClosedPlaceIsRejectedWithoutSaveOrEvent() {
+        CurrentUserContext.setForTests("user-1", List.of("USER"));
+        when(targetAccessService.requireWritable(TargetType.POST, "post-1", "user-1"))
+                .thenThrow(com.socialapp.common.exception.CodedApiException.placeClosed());
+
+        assertThatThrownBy(() -> commentService.createComment(new CreateCommentRequest(
+                TargetType.POST, "post-1", "post-owner-1", "Hello", null)))
+                .isInstanceOfSatisfying(com.socialapp.common.exception.CodedApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("PLACE_CLOSED"));
+        verify(commentRepository, never()).save(any());
+        verify(kafkaTemplate, never()).send(any(), any(), any());
+    }
+
+    @Test
+    void pb50_editCommentOnClosedPlaceIsRejectedAndHistoryStaysReadable() {
+        CurrentUserContext.setForTests("user-1", List.of("USER"));
+        Comment existing = existingComment("c-1", "user-1", "post-1");
+        when(commentRepository.findById("c-1")).thenReturn(Optional.of(existing));
+        when(targetAccessService.requireWritable(TargetType.POST, "post-1", "user-1"))
+                .thenThrow(com.socialapp.common.exception.CodedApiException.placeClosed());
+
+        assertThatThrownBy(() -> commentService.updateComment("c-1", new UpdateCommentRequest("changed")))
+                .isInstanceOf(com.socialapp.common.exception.CodedApiException.class);
+        assertThat(existing.getContent()).isEqualTo("original content");
+        verify(commentRepository, never()).save(any());
+
+        when(commentRepository.findByTargetTypeAndTargetIdAndParentCommentIdIsNullAndDeletedFalseOrderByCreatedAtDesc(
+                eq(TargetType.POST), eq("post-1"), any())).thenReturn(new PageImpl<>(List.of(existing)));
+        assertThat(commentService.getTopLevelComments(TargetType.POST, "post-1", Pageable.unpaged()).getContent())
+                .extracting(CommentView::id).containsExactly("c-1");
     }
 
     @AfterEach
@@ -85,18 +192,18 @@ class CommentServiceTest {
                 new CreateCommentRequest(TargetType.POST, "post-1", "post-owner-1", "Nice post!", null);
         when(commentRepository.save(any(Comment.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        Comment saved = commentService.createComment(request);
+        CommentView saved = commentService.createComment(request);
 
-        assertThat(saved.getAuthorId()).isEqualTo("author-1");
-        assertThat(saved.getTargetOwnerId()).isEqualTo("post-owner-1");
-        assertThat(saved.getTargetType()).isEqualTo(TargetType.POST);
-        assertThat(saved.getTargetId()).isEqualTo("post-1");
-        assertThat(saved.getParentCommentId()).isNull();
+        assertThat(saved.authorId()).isEqualTo("author-1");
+        assertThat(saved.targetOwnerId()).isEqualTo("post-owner-1");
+        assertThat(saved.targetType()).isEqualTo(TargetType.POST);
+        assertThat(saved.targetId()).isEqualTo("post-1");
+        assertThat(saved.parentCommentId()).isNull();
 
         ArgumentCaptor<CommentCreatedEvent> captor = ArgumentCaptor.forClass(CommentCreatedEvent.class);
-        verify(kafkaTemplate).send(eq(KafkaTopics.COMMENT_CREATED), eq(saved.getId()), captor.capture());
+        verify(kafkaTemplate).send(eq(KafkaTopics.COMMENT_CREATED), eq(saved.id()), captor.capture());
         CommentCreatedEvent event = captor.getValue();
-        assertThat(event.commentId()).isEqualTo(saved.getId());
+        assertThat(event.commentId()).isEqualTo(saved.id());
         assertThat(event.targetType()).isEqualTo("POST");
         assertThat(event.targetId()).isEqualTo("post-1");
         assertThat(event.authorId()).isEqualTo("author-1");
@@ -125,12 +232,12 @@ class CommentServiceTest {
                 .thenReturn(Optional.of(existingComment("parent-comment-1", "parent-author", "post-1")));
         when(commentRepository.save(any(Comment.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        Comment saved = commentService.createComment(request);
+        CommentView saved = commentService.createComment(request);
 
-        assertThat(saved.getParentCommentId()).isEqualTo("parent-comment-1");
+        assertThat(saved.parentCommentId()).isEqualTo("parent-comment-1");
 
         ArgumentCaptor<CommentCreatedEvent> captor = ArgumentCaptor.forClass(CommentCreatedEvent.class);
-        verify(kafkaTemplate).send(eq(KafkaTopics.COMMENT_CREATED), eq(saved.getId()), captor.capture());
+        verify(kafkaTemplate).send(eq(KafkaTopics.COMMENT_CREATED), eq(saved.id()), captor.capture());
         assertThat(captor.getValue().parentCommentId()).isEqualTo("parent-comment-1");
     }
 
@@ -165,13 +272,17 @@ class CommentServiceTest {
     }
 
     @Test
-    void createComment_blankTargetOwnerId_throwsBadRequest() {
-        CreateCommentRequest request = new CreateCommentRequest(TargetType.POST, "post-1", "  ", "content", null);
+    void createComment_missingOrWrongTargetOwnerId_usesOwnerResolvedByPostService() {
+        CurrentUserContext.setForTests("author-1", List.of("USER"));
+        when(commentRepository.save(any(Comment.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        assertThatThrownBy(() -> commentService.createComment(request))
-                .isInstanceOf(BadRequestException.class);
+        CommentView withoutOwner = commentService.createComment(
+                new CreateCommentRequest(TargetType.POST, "post-1", "  ", "content", null));
+        CommentView wrongOwner = commentService.createComment(
+                new CreateCommentRequest(TargetType.POST, "post-1", "someone-else", "content", null));
 
-        verify(commentRepository, never()).save(any());
+        assertThat(withoutOwner.targetOwnerId()).isEqualTo("post-owner-1");
+        assertThat(wrongOwner.targetOwnerId()).isEqualTo("post-owner-1");
     }
 
     @Test
@@ -202,7 +313,7 @@ class CommentServiceTest {
     void createComment_privateTargetAfterPermissionRevoked_rejectedWithoutSaveOrEvent() {
         CurrentUserContext.setForTests("former-friend", List.of("USER"));
         Mockito.doThrow(new ForbiddenException("no longer visible"))
-                .when(targetAccessService).requireReadable(TargetType.POST, "post-1", "former-friend");
+                .when(targetAccessService).requireWritable(TargetType.POST, "post-1", "former-friend");
 
         assertThatThrownBy(() -> commentService.createComment(new CreateCommentRequest(
                 TargetType.POST, "post-1", "post-owner-1", "late comment", null)))
@@ -253,7 +364,7 @@ class CommentServiceTest {
 
         var page = commentService.getReplies("parent-1", org.springframework.data.domain.PageRequest.of(0, 20));
 
-        assertThat(page.getContent()).containsExactly(reply);
+        assertThat(page.getContent()).extracting(CommentView::id).containsExactly("reply-1");
         verify(targetAccessService).requireReadable(TargetType.POST, "post-1", "friend-1");
     }
 
@@ -295,10 +406,10 @@ class CommentServiceTest {
         when(commentRepository.findById("comment-1")).thenReturn(Optional.of(comment));
         when(commentRepository.save(any(Comment.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        Comment updated = commentService.updateComment("comment-1", new UpdateCommentRequest("edited content"));
+        CommentView updated = commentService.updateComment("comment-1", new UpdateCommentRequest("edited content"));
 
-        assertThat(updated.getContent()).isEqualTo("edited content");
-        assertThat(updated.getUpdatedAt()).isNotNull();
+        assertThat(updated.content()).isEqualTo("edited content");
+        assertThat(updated.updatedAt()).isNotNull();
     }
 
     @Test
@@ -319,7 +430,9 @@ class CommentServiceTest {
         when(commentRepository.findById("comment-1")).thenReturn(Optional.of(comment));
 
         assertThatThrownBy(() -> commentService.updateComment("comment-1", new UpdateCommentRequest("hacked")))
-                .isInstanceOf(ForbiddenException.class);
+                .isInstanceOfSatisfying(CodedApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("PERMISSION_DENIED"));
+        assertThat(comment.getContent()).isEqualTo("original content");
 
         verify(commentRepository, never()).save(any());
     }
@@ -367,7 +480,9 @@ class CommentServiceTest {
         when(commentRepository.findById("comment-1")).thenReturn(Optional.of(comment));
 
         assertThatThrownBy(() -> commentService.deleteComment("comment-1"))
-                .isInstanceOf(ForbiddenException.class);
+                .isInstanceOfSatisfying(CodedApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("PERMISSION_DENIED"));
+        assertThat(comment.isDeleted()).isFalse();
 
         verify(commentRepository, never()).save(any());
     }

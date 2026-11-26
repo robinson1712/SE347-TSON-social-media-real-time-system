@@ -2,7 +2,9 @@ package com.socialapp.post.service;
 
 import com.socialapp.common.enums.Privacy;
 import com.socialapp.common.security.CurrentUserContext;
+import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.post.client.FanpageAuthorizationClient;
+import com.socialapp.post.client.FanpagePlaceAccessClient;
 import com.socialapp.post.client.PostRelationshipClient;
 import com.socialapp.post.client.UserServiceClient;
 import com.socialapp.post.entity.Post;
@@ -21,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -34,7 +37,7 @@ class FriendsReviewAnonymityTest {
 
     private final PostRepository repository = mock(PostRepository.class);
     private final PostRelationshipClient relationships = mock(PostRelationshipClient.class);
-    private final FanpageAuthorizationClient fanpages = mock(FanpageAuthorizationClient.class);
+    private final FanpagePlaceAccessClient fanpages = mock(FanpagePlaceAccessClient.class);
     private PostService service;
     private Post friendsReview;
     private Post friendsShare;
@@ -44,8 +47,9 @@ class FriendsReviewAnonymityTest {
     void setUp() {
         @SuppressWarnings("unchecked")
         KafkaTemplate<String, Object> kafka = mock(KafkaTemplate.class);
-        service = new PostService(repository, kafka, mock(UserServiceClient.class), fanpages);
+        service = new PostService(repository, kafka, mock(UserServiceClient.class), mock(FanpageAuthorizationClient.class));
         ReflectionTestUtils.setField(service, "typedRelationships", relationships);
+        ReflectionTestUtils.setField(service, "fanpagePlaceAccess", fanpages);
 
         friendsReview = post("friends-review", Privacy.FRIENDS, "REVIEW", "Yên tĩnh, hợp học bài");
         friendsReview.setMediaUrls(List.of("/api/media/m1/content/media.jpg"));
@@ -56,10 +60,12 @@ class FriendsReviewAnonymityTest {
 
         when(relationships.get(anyString(), anyString())).thenReturn(new PostRelationshipClient.Relationship(false, false));
         when(relationships.get("author", "friend")).thenReturn(new PostRelationshipClient.Relationship(false, true));
-        when(fanpages.getPlaceAccess(anyString(), anyString(), anyString()))
-                .thenReturn(new FanpageAuthorizationClient.FanpagePlaceAccess(false, true));
-        when(fanpages.getPlaceAccess("fanpage-a", "place-x", "manager-a"))
-                .thenReturn(new FanpageAuthorizationClient.FanpagePlaceAccess(true, true));
+        when(fanpages.get(anyString(), anyString(), anyString()))
+                .thenReturn(new FanpagePlaceAccessClient.PlaceAccess(false, false));
+        when(fanpages.get("fanpage-b", "place-x", "manager-b"))
+                .thenReturn(new FanpagePlaceAccessClient.PlaceAccess(false, true));
+        when(fanpages.get("fanpage-a", "place-x", "manager-a"))
+                .thenReturn(new FanpagePlaceAccessClient.PlaceAccess(true, true));
     }
 
     @AfterEach
@@ -134,18 +140,16 @@ class FriendsReviewAnonymityTest {
         assertThat(byId(asB, "friends-review")).containsEntry("accessMode", "ANONYMOUS_READ_ONLY")
                 .containsEntry("author", null).doesNotContainKeys("authorId", "mediaUrls");
 
-        // A non-manager borrowing fanpage-a's id gets nothing more than a Stranger.
-        var impostor = service.getPublishedPlacePostProjections("place-x", "impostor", null, true, PAGE, "fanpage-a")
-                .getContent();
-        assertThat(byId(impostor, "friends-review")).containsEntry("accessMode", "ANONYMOUS_READ_ONLY");
+        // A non-manager borrowing fanpage-a's id is refused and learns nothing.
+        assertThatThrownBy(() -> service.getPublishedPlacePostProjections(
+                "place-x", "impostor", null, true, PAGE, "fanpage-a")).isInstanceOf(ForbiddenException.class);
     }
 
     @Test
     void ac3FanpageServiceFailureFailsClosed() {
-        when(fanpages.getPlaceAccess("fanpage-a", "place-x", "manager-a")).thenThrow(new RuntimeException("down"));
-        var items = service.getPublishedPlacePostProjections("place-x", "manager-a", null, true, PAGE, "fanpage-a")
-                .getContent();
-        assertThat(byId(items, "friends-review")).containsEntry("accessMode", "ANONYMOUS_READ_ONLY");
+        when(fanpages.get("fanpage-a", "place-x", "manager-a")).thenThrow(new RuntimeException("down"));
+        assertThatThrownBy(() -> service.getPublishedPlacePostProjections(
+                "place-x", "manager-a", null, true, PAGE, "fanpage-a")).isInstanceOf(ForbiddenException.class);
     }
 
     private static Map<String, Object> byId(List<Map<String, Object>> items, String id) {

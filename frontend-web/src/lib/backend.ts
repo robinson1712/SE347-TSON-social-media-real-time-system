@@ -23,7 +23,8 @@ export type CategoryDto = { id: string; name: string };
 export type PlaceDto = { id: string; name: string; primaryCategoryId?: string; secondaryCategoryIds?: string[]; businessStatus?: "ACTIVE" | "TEMPORARILY_CLOSED" | "PERMANENTLY_CLOSED" | "RELOCATED" | string; recordStatus?: "ACTIVE" | "MERGED" | "ARCHIVED" | string; location?: { address?: string | null; latitude?: number | null; longitude?: number | null } };
 export type ProposalDto = { id: string; name: string; status: "PENDING" | "APPROVED" | "REJECTED" | string; primaryCategoryId?: string; secondaryCategoryIds?: string[]; imageIds?: string[]; address?: string | null; latitude?: number | null; longitude?: number | null; createdAt?: string; placeId?: string; rejectionReason?: string };
 export type AttributeDto = { id: string; name: string };
-export type CommentDto = { id: string; authorId: string; content: string; parentCommentId?: string; createdAt: string };
+/** authorId is absent (authorDisplay instead) when a FRIENDS REVIEW is read anonymously at its Place. */
+export type CommentDto = { id: string; authorId?: string; authorDisplay?: string; content: string; parentCommentId?: string; createdAt: string };
 export type MessageDto = { id: string; conversationId: string; senderId: string; content?: string; mediaUrl?: string; sentAt: string; readBy?: string[]; deleted?: boolean };
 export type ConversationDto = { id: string; type: string; participantIds: string[]; name?: string; lastMessagePreview?: string; lastMessageAt?: string; unreadCount?: number };
 export type NotificationDto = { id: string; recipientId: string; actorId?: string; type: string; targetId?: string; targetType?: string; message?: string; read?: boolean; createdAt: string };

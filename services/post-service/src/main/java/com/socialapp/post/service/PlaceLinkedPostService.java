@@ -95,11 +95,7 @@ public class PlaceLinkedPostService {
         } else {
             var target = posts.place(place)
                     .orElseThrow(() -> new PostPayloadFailure(404, "PLACE_NOT_FOUND", "Place not found"));
-            if (!"ACTIVE".equals(target.get("record_status"))) fail(404, "PLACE_NOT_FOUND", "Place not found");
-            String status = (String) target.get("business_status");
-            if (!"ACTIVE".equals(status) && !("TEMPORARILY_CLOSED".equals(status) && !review)) {
-                throw new PostPayloadFailure(409, "PLACE_CLOSED", "Place does not allow this Post type", Map.of("businessStatus", status));
-            }
+            PlaceWriteGuard.require(target, review ? PlaceWriteGuard.Write.CREATE_REVIEW : PlaceWriteGuard.Write.CREATE_SHARE);
             category = (String) target.get("primary_category_id");
             if (review) {
                 posts.lock("review:" + actor + ":" + place);
@@ -150,6 +146,7 @@ public class PlaceLinkedPostService {
         result.put("visibility", body.get("visibility").textValue());
         result.put("publishStatus", pending ? "PENDING_PLACE" : "PUBLISHED");
         result.put("editCount", 0);
+        result.put("remainingEdits", TypedEditSupport.MAX_EDITS);
         result.put("version", 1);
         JsonNode json = mapper.valueToTree(result);
         posts.remember(actor, key, hash, json.toString());
@@ -185,13 +182,7 @@ public class PlaceLinkedPostService {
         }
         if (!owner) fail(403, "PERMISSION_DENIED", "Only the author can change post visibility");
         String placeId = (String) row.get("place_id");
-        var target = posts.place(placeId)
-                .orElseThrow(() -> new PostPayloadFailure(404, "PLACE_NOT_FOUND", "Place not found"));
-        if (!"ACTIVE".equals(target.get("record_status"))) fail(404, "PLACE_NOT_FOUND", "Place not found");
-        String businessStatus = (String) target.get("business_status");
-        if (!"ACTIVE".equals(businessStatus) && !"TEMPORARILY_CLOSED".equals(businessStatus)) {
-            throw new PostPayloadFailure(409, "PLACE_CLOSED", "Place does not allow updates to this Post", Map.of("businessStatus", businessStatus));
-        }
+        PlaceWriteGuard.require(posts.place(placeId).orElse(null), PlaceWriteGuard.Write.EDIT);
         long currentVersion = ((Number) row.get("version")).longValue();
         long expectedVersion = body.get("expectedVersion").longValue();
         if (expectedVersion != currentVersion) {

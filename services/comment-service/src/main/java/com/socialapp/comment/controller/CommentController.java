@@ -1,8 +1,8 @@
 package com.socialapp.comment.controller;
 
+import com.socialapp.comment.dto.CommentView;
 import com.socialapp.comment.dto.CreateCommentRequest;
 import com.socialapp.comment.dto.UpdateCommentRequest;
-import com.socialapp.comment.entity.Comment;
 import com.socialapp.comment.service.CommentService;
 import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.dto.PageResponse;
@@ -31,15 +31,15 @@ public class CommentController {
     private final CommentService commentService;
 
     @PostMapping
-    public ResponseEntity<ApiResponse<Comment>> createComment(@RequestBody CreateCommentRequest request) {
-        Comment comment = commentService.createComment(request);
+    public ResponseEntity<ApiResponse<CommentView>> createComment(@RequestBody CreateCommentRequest request) {
+        CommentView comment = commentService.createComment(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success("Comment created", comment));
     }
 
     // Was /post/{postId}; the target is a
     // (targetType, targetId) pair instead of an implicit "always a post" path.
     @GetMapping
-    public ResponseEntity<ApiResponse<PageResponse<Comment>>> getTopLevelComments(
+    public ResponseEntity<ApiResponse<PageResponse<CommentView>>> getTopLevelComments(
             @RequestParam TargetType targetType,
             @RequestParam String targetId,
             @RequestParam(defaultValue = "0") int page,
@@ -50,7 +50,7 @@ public class CommentController {
     }
 
     @GetMapping("/{id}/replies")
-    public ResponseEntity<ApiResponse<PageResponse<Comment>>> getReplies(
+    public ResponseEntity<ApiResponse<PageResponse<CommentView>>> getReplies(
             @PathVariable String id,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
@@ -59,7 +59,7 @@ public class CommentController {
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<ApiResponse<Comment>> updateComment(@PathVariable String id, @RequestBody UpdateCommentRequest request) {
+    public ResponseEntity<ApiResponse<CommentView>> updateComment(@PathVariable String id, @RequestBody UpdateCommentRequest request) {
         return ResponseEntity.ok(ApiResponse.success("Comment updated", commentService.updateComment(id, request)));
     }
 
