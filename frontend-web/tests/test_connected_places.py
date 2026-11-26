@@ -172,7 +172,13 @@ async def run(browser):
     await navigate(browser, "/places/place-test", "#place-name")
     await check_place_ready_pin(browser, expected_loads=1)
     reads = [r for r in control("/__test/state")["requests"] if r["path"].startswith("/api/places/")]
-    assert len(reads) == 3 and all(r["viewer"] == "guest" for r in reads)
+    read_paths = {r["path"] for r in reads}
+    assert len(reads) == 4 and read_paths == {
+        "/api/places/place-test",
+        "/api/places/place-test/rating",
+        "/api/places/place-test/attributes",
+        "/api/places/place-test/posts",
+    } and all(r["viewer"] == "guest" for r in reads), reads
     await click(browser, "#place-load-more-reviews")
     await poll(browser, "document.querySelector('#place-reviews')?.textContent.includes('Đánh giá cũ 20')",
                "load the next page of reviews")
