@@ -11,6 +11,7 @@ import com.socialapp.post.client.PostMediaClient;
 import com.socialapp.post.client.PostRelationshipClient;
 import com.socialapp.post.dto.PlaceLinkedPostPayload;
 import com.socialapp.post.repository.PlaceLinkedPostRepository;
+import com.socialapp.post.repository.PlaceSummaryRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,15 +37,24 @@ public class PlaceLinkedPostService {
     private final PostRelationshipClient relationships;
     private final ObjectMapper mapper;
     private final Clock clock;
+    private final PlaceSummaryRepository summaries;
 
     @org.springframework.beans.factory.annotation.Autowired
     public PlaceLinkedPostService(PlaceLinkedPostRepository posts, PostMediaClient media, PostAccountClient accounts,
-                                  PostRelationshipClient relationships, ObjectMapper mapper) {
-        this(posts, media, accounts, relationships, mapper, Clock.systemUTC());
+                                  PostRelationshipClient relationships, ObjectMapper mapper,
+                                  PlaceSummaryRepository summaries) {
+        this(posts, media, accounts, relationships, mapper, Clock.systemUTC(), summaries);
     }
 
     PlaceLinkedPostService(PlaceLinkedPostRepository posts, PostMediaClient media, PostAccountClient accounts,
                            PostRelationshipClient relationships, ObjectMapper mapper, Clock clock) {
+        this(posts, media, accounts, relationships, mapper, clock, null);
+    }
+
+    PlaceLinkedPostService(PlaceLinkedPostRepository posts, PostMediaClient media, PostAccountClient accounts,
+                           PostRelationshipClient relationships, ObjectMapper mapper, Clock clock,
+                           PlaceSummaryRepository summaries) {
+        this.summaries = summaries;
         this.posts = posts;
         this.media = media;
         this.accounts = accounts;
@@ -199,9 +209,47 @@ public class PlaceLinkedPostService {
             updated.put("privacy", "PUBLIC");
             updated.put("version", nextVersion);
         }
-        JsonNode json = fullView(updated, id, actor);
+        JsonNode json = fullView(updated, id, actor, false);
         posts.remember(actor, "UPDATE_POST_VISIBILITY", key, hash, 200, json.toString());
         return json;
+    }
+
+    /**
+     * Removes a SHARE/REVIEW without erasing it (publish_status = DELETED): the author removes their own
+     * Post, an Admin removes a confirmed violation. A removed REVIEW stops counting at once and the Place
+     * rating R falls back to the author's previous published REVIEW (PB-21 AC5). The creation ledger is
+     * kept. Returns false for a legacy Post so the caller can handle it.
+     */
+    @Transactional
+    public boolean removeIfTyped(String id) {
+        var found = posts.findForUpdate(id);
+        if (found.isEmpty()) return false;
+        String actor = CurrentUserContext.getUserId();
+        if (actor == null || actor.isBlank()) fail(401, "UNAUTHENTICATED", "Authentication required");
+        var row = found.get();
+        if ("DELETED".equals(row.get("publish_status"))) fail(404, "RESOURCE_NOT_FOUND", "Post not found");
+        var roles = CurrentUserContext.getRoles();
+        boolean admin = roles != null && roles.contains("ADMIN");
+        if (!actor.equals(row.get("author_id")) && !admin) {
+            fail(403, "PERMISSION_DENIED", "Only the author or an Admin can remove this Post");
+        }
+        remove(row);
+        return true;
+    }
+
+    /** Moderation removal of a typed Post; idempotent. Returns false for a legacy Post. */
+    @Transactional
+    public boolean removeForModerationIfTyped(String id) {
+        var found = posts.findForUpdate(id);
+        if (found.isEmpty()) return false;
+        if (!"DELETED".equals(found.get().get("publish_status"))) remove(found.get());
+        return true;
+    }
+
+    private void remove(Map<String, Object> row) {
+        boolean countedReview = "REVIEW".equals(row.get("post_type")) && "PUBLISHED".equals(row.get("publish_status"));
+        posts.markDeleted((String) row.get("id"), clock.instant());
+        if (countedReview && summaries != null) summaries.recalculateRatingSummary((String) row.get("place_id"));
     }
 
     public Optional<JsonNode> read(String id, String viewer) {
@@ -212,6 +260,7 @@ public class PlaceLinkedPostService {
                 if (!owner || "DELETED".equals(status)) fail(404, "RESOURCE_NOT_FOUND", "Post not found");
                 return mapper.valueToTree(ownerState(row));
             }
+            boolean mayRate = false;
             if (!owner) {
                 if (viewer == null || viewer.isBlank()) {
                     if (!"PUBLIC".equals(row.get("privacy"))) fail(404, "RESOURCE_NOT_FOUND", "Post not found");
@@ -221,13 +270,15 @@ public class PlaceLinkedPostService {
                             || (!"PUBLIC".equals(row.get("privacy")) && !relationship.friends())) {
                         fail(404, "RESOURCE_NOT_FOUND", "Post not found");
                     }
+                    // Reaching here means the viewer reads the REVIEW in full: PUBLIC or a Friend.
+                    mayRate = "REVIEW".equals(row.get("post_type"));
                 }
             }
-            return fullView(row, id, viewer);
+            return fullView(row, id, viewer, mayRate);
         });
     }
 
-    private JsonNode fullView(Map<String, Object> row, String id, String viewer) {
+    private JsonNode fullView(Map<String, Object> row, String id, String viewer, boolean mayRate) {
         var result = new LinkedHashMap<String, Object>();
         result.put("postId", id);
         result.put("postType", row.get("post_type"));
@@ -243,7 +294,7 @@ public class PlaceLinkedPostService {
         boolean authenticated = viewer != null && !viewer.isBlank();
         boolean interactive = authenticated && posts.interactive((String) row.get("place_id"));
         result.put("permissions", Map.of("canViewAuthor", true, "canReact", interactive,
-                "canComment", interactive, "canRate", false));
+                "canComment", interactive, "canRate", interactive && mayRate));
         if ("REVIEW".equals(row.get("post_type"))) {
             result.put("review", Map.of("authorScore", row.get("author_score"), "attributes", posts.attributes(id)));
         }

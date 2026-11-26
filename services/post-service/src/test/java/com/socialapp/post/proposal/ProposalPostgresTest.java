@@ -312,7 +312,8 @@ class ProposalPostgresTest extends ProposalApiTest {
                 mock(com.socialapp.post.client.PostMediaClient.class),
                 mock(com.socialapp.post.client.PostAccountClient.class),
                 mock(com.socialapp.post.client.PostRelationshipClient.class),
-                jsonMapper);
+                jsonMapper,
+                new com.socialapp.post.repository.PlaceSummaryRepository(jdbc, schema));
         var ownerView = linkedPosts.read("owner-discarded", "alice").orElseThrow();
         assertThat(ownerView.path("publishStatus").asText()).isEqualTo("DISCARDED");
         assertThat(ownerView.path("discardReason").asText()).isEqualTo("PROPOSAL_REJECTED");
