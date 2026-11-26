@@ -14,6 +14,8 @@ public interface ReactionRepository extends JpaRepository<Reaction, String> {
 
     Optional<Reaction> findByTargetTypeAndTargetIdAndUserId(TargetType targetType, String targetId, String userId);
 
+    long countByTargetTypeAndTargetId(TargetType targetType, String targetId);
+
     void deleteByTargetTypeAndTargetIdAndUserId(TargetType targetType, String targetId, String userId);
 
     @Query("select r.type as type, count(r) as count from Reaction r " +

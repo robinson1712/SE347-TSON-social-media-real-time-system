@@ -1,6 +1,9 @@
 package com.socialapp.feed.service;
 
 import com.socialapp.feed.client.PostClient;
+import com.socialapp.feed.client.UserClient;
+import com.socialapp.feed.dto.FeedPage;
+import com.socialapp.feed.dto.FeedSourcesDto;
 import com.socialapp.feed.dto.PostDto;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -9,11 +12,11 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -41,8 +44,12 @@ public class FeedQueryService {
     /** Seen-post markers don't need to live forever — this is long enough to cover the 7-day flop window below with room to spare. */
     private static final Duration SEEN_TTL = Duration.ofDays(14);
 
-    /** How far back into each user's feed a read is willing to re-rank. */
+    /** How many readable posts a read collects before re-ranking. */
     private static final int CANDIDATE_POOL_SIZE = 200;
+    /** Ids hydrated per post-service batch call while scanning the ZSET. */
+    private static final int SCAN_CHUNK_SIZE = 100;
+    /** Fanout trims each feed to 500 ids; never scan past that. */
+    private static final int MAX_SCAN = 500;
 
     private static final double REACTION_WEIGHT = 1.0;
     private static final double COMMENT_WEIGHT = 2.0;
@@ -56,29 +63,76 @@ public class FeedQueryService {
 
     private final StringRedisTemplate redisTemplate;
     private final PostClient postClient;
+    private final UserClient userClient;
 
     public List<PostDto> getFeed(String userId, int page, int size) {
+        return getFeedPage(userId, page, size).items();
+    }
+
+    /**
+     * Reads the feed with permissions evaluated now, not at fanout time:
+     * post-service drops what the viewer may not read (privacy, block,
+     * pending), then the current Friend/Follow relations drop entries that
+     * only arrived through a relation that no longer exists. The ZSET is
+     * scanned chunk by chunk so a run of unreadable ids never ends the feed
+     * early while readable posts remain further back.
+     */
+    public FeedPage getFeedPage(String userId, int page, int size) {
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.max(1, Math.min(size, 100));
         String key = FEED_KEY_PREFIX + userId;
 
-        Set<String> pool = redisTemplate.opsForZSet().reverseRange(key, 0, CANDIDATE_POOL_SIZE - 1);
-        if (pool == null || pool.isEmpty()) {
-            return Collections.emptyList();
-        }
-        List<String> postIds = new ArrayList<>(new LinkedHashSet<>(pool));
         Set<String> seenIds = redisTemplate.opsForSet().members(SEEN_KEY_PREFIX + userId);
-        if (seenIds == null) {
-            seenIds = Collections.emptySet();
+        final Set<String> seen = seenIds == null ? Collections.emptySet() : seenIds;
+        FeedSourcesDto sources = userClient.getFeedSources(userId);
+
+        Map<String, PostDto> readable = new LinkedHashMap<>();
+        for (int start = 0; start < MAX_SCAN && readable.size() < CANDIDATE_POOL_SIZE; start += SCAN_CHUNK_SIZE) {
+            Set<String> chunk = redisTemplate.opsForZSet().reverseRange(key, start, start + SCAN_CHUNK_SIZE - 1);
+            if (chunk == null || chunk.isEmpty()) {
+                break;
+            }
+            List<String> ids = chunk.stream().filter(id -> !readable.containsKey(id)).toList();
+            if (!ids.isEmpty()) {
+                for (PostDto post : fetchPosts(ids, userId)) {
+                    if (post != null && post.id() != null && ids.contains(post.id())
+                            && allowedByCurrentRelation(post, userId, sources)) {
+                        readable.putIfAbsent(post.id(), post);
+                    }
+                }
+            }
+            if (chunk.size() < SCAN_CHUNK_SIZE) {
+                break;
+            }
         }
-        final Set<String> seen = seenIds;
 
-        List<PostDto> ranked = fetchPosts(postIds, userId).stream()
+        List<PostDto> ranked = readable.values().stream()
                 .filter(post -> !isFlopped(post, seen))
-                .sorted(Comparator.comparingDouble((PostDto post) -> rankScore(post, seen)).reversed())
+                .sorted(Comparator.comparingDouble((PostDto post) -> rankScore(post, seen)).reversed()
+                        .thenComparing(PostDto::id))
                 .toList();
+        return FeedPage.of(ranked, safePage, safeSize);
+    }
 
-        int from = Math.min(page * size, ranked.size());
-        int to = Math.min(from + size, ranked.size());
-        return ranked.subList(from, to);
+    /**
+     * A feed entry stays only while one of its sources still holds: own post,
+     * Fanpage/legacy rows (their own read rules apply in post-service), a
+     * current Friend, or a current Follow — and Follow only ever carries PUBLIC.
+     * {@code sources == null} means user-service is unavailable; post-service's
+     * read check is then the only filter rather than emptying the feed.
+     */
+    static boolean allowedByCurrentRelation(PostDto post, String viewerId, FeedSourcesDto sources) {
+        if (sources == null || viewerId.equals(post.authorId())) {
+            return true;
+        }
+        if (post.pageId() != null || post.groupId() != null) {
+            return true;
+        }
+        if (sources.friendIds() != null && sources.friendIds().contains(post.authorId())) {
+            return true;
+        }
+        return "PUBLIC".equals(post.privacy())
+                && sources.followingIds() != null && sources.followingIds().contains(post.authorId());
     }
 
     /** Records that [userId] has had these posts rendered in their feed — see rankScore/isFlopped for how this is used on the next read. */

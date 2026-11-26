@@ -123,7 +123,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
     if ((match = path.match(/^\/api\/users\/([^/]+)$/)) && method === 'GET') return find('profiles', match[1]);
     // PB-16 AC3: Posts waiting on a Proposal never reach feed, search, batch or author lists.
     const listed = p => !p.publishStatus || p.publishStatus === 'PUBLISHED';
-    if (path === '/api/feed/me' && method === 'GET') return page(state.posts.filter(p => !p.groupId && !p.pageId && listed(p)), query).content;
+    if (path === '/api/feed/me' && method === 'GET') { const result = page(state.posts.filter(p => !p.groupId && !p.pageId && listed(p)), query); return { items: result.content, page: result.page, size: result.size, hasNext: !result.last, nextPage: result.last ? null : result.page + 1 }; }
     if (path === '/api/feed/seen' && method === 'POST') return null;
     if (path === '/api/posts/batch' && method === 'GET') return state.posts.filter(p => listed(p) && (query.get('ids') || '').split(',').includes(p.id));
     if (path === '/api/posts/search' && method === 'GET') return page(state.posts.filter(p => listed(p) && p.privacy === 'PUBLIC' && p.content.toLowerCase().includes((query.get('q') || '').toLowerCase())), query);
