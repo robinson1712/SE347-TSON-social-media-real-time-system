@@ -78,7 +78,7 @@ class RelationshipPrivacyMatrixTest {
         mvc = MockMvcBuilders.standaloneSetup(
                         new FollowController(followService),
                         new FriendshipController(friendshipService),
-                        new InternalRelationshipController(friendshipService))
+                        new InternalRelationshipController(friendshipService, followService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setCustomArgumentResolvers(new PageableHandlerMethodArgumentResolver())
                 .build();

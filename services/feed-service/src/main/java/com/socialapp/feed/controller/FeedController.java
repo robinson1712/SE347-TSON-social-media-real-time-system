@@ -3,8 +3,8 @@ package com.socialapp.feed.controller;
 import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.exception.UnauthorizedException;
 import com.socialapp.common.security.CurrentUserContext;
+import com.socialapp.feed.dto.FeedPage;
 import com.socialapp.feed.dto.MarkSeenRequest;
-import com.socialapp.feed.dto.PostDto;
 import com.socialapp.feed.service.FeedQueryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -15,7 +15,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/feed")
@@ -25,13 +24,12 @@ public class FeedController {
     private final FeedQueryService feedQueryService;
 
     @GetMapping("/me")
-    public ResponseEntity<ApiResponse<List<PostDto>>> getMyFeed(
+    public ResponseEntity<ApiResponse<FeedPage>> getMyFeed(
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
 
         String userId = requireUserId();
-        List<PostDto> feed = feedQueryService.getFeed(userId, page, size);
-        return ResponseEntity.ok(ApiResponse.success(feed));
+        return ResponseEntity.ok(ApiResponse.success(feedQueryService.getFeedPage(userId, page, size)));
     }
 
     /** Called by the client once a post has actually rendered in the feed — see FeedQueryService for how this affects ranking. */

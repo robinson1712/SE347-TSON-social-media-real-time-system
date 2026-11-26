@@ -4,6 +4,7 @@ import com.socialapp.common.enums.Privacy;
 import com.socialapp.common.dto.ContentAccessResponse;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.event.PostCreatedEvent;
+import com.socialapp.common.event.ReactionEvent;
 import com.socialapp.common.event.PostTaggedEvent;
 import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.ForbiddenException;
@@ -304,6 +305,27 @@ public class PostService {
         });
     }
 
+    /**
+     * Keeps {@code posts.reaction_count} equal to the reactions stored in
+     * reaction-service. Events carrying {@code targetReactionCount} are applied as
+     * an absolute value, so a redelivered event, a retried remove or a LIKE to
+     * LOVE switch can never add or subtract twice.
+     */
+    public void applyReactionEvent(ReactionEvent event) {
+        if (event == null || event.targetId() == null) {
+            return;
+        }
+        if (event.targetReactionCount() != null) {
+            postRepository.setReactionCount(event.targetId(), (int) Math.max(0L, Math.min(Integer.MAX_VALUE, event.targetReactionCount())));
+            return;
+        }
+        if (ReactionEvent.TYPE_CHANGED.equals(event.change())) {
+            return;
+        }
+        applyReactionDelta(event.targetId(), event.removed());
+    }
+
+    /** Fallback for legacy events that only say added/removed. */
     public void applyReactionDelta(String postId, boolean removed) {
         postRepository.findById(postId).ifPresent(post -> {
             int newCount = removed ? post.getReactionCount() - 1 : post.getReactionCount() + 1;

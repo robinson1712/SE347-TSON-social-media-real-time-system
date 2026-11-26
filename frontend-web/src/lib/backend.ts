@@ -2,6 +2,8 @@ export type PageDto<T> = { content: T[]; page?: number; size?: number; totalElem
 export type ProfileDto = { id: string; fullName?: string; avatarUrl?: string; coverUrl?: string; bio?: string; location?: string; readReceiptsEnabled?: boolean };
 export type PostDto = { id: string; authorId: string; content?: string; mediaUrls?: string[]; privacy?: string; customAudienceUserIds?: string[]; pageId?: string; sharedPostId?: string; createdAt?: string; updatedAt?: string | null; reactionCount?: number; commentCount?: number; shareCount?: number; pinned?: boolean;
   postType?: "SHARE" | "REVIEW"; placeId?: string; publishStatus?: string; publishedAt?: string; version?: number };
+/** GET /api/feed/me: hasNext is computed after permission filtering, so a short page does not mean the end. */
+export type FeedPageDto = { items: PostDto[]; page: number; size: number; hasNext: boolean; nextPage?: number | null };
 /** GET /api/posts/{id} for a place-linked Post (PB-02 contract): different field names than the legacy entity. */
 export type PlaceLinkedPostDto = { postId: string; postType: "SHARE" | "REVIEW"; author?: { id: string; displayName?: string } | null; authorDisplay?: string; visibility: string; placeId?: string; placeProposalId?: string; publishStatus: string; publishedAt?: string; version?: number; editCount?: number; accessMode?: "FULL" | "OWNER_STATE" | "ANONYMOUS_READ_ONLY"; discardReason?: string; retryAt?: string;
   content?: string; mediaUrls?: string[]; permissions?: { canViewAuthor: boolean; canReact: boolean; canComment: boolean; canRate: boolean }; review?: { authorScore: number; attributes?: { attributeId: string; score: number }[] } };

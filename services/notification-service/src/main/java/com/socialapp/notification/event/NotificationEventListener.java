@@ -47,7 +47,8 @@ public class NotificationEventListener {
 
     @KafkaListener(topics = KafkaTopics.REACTION, groupId = "${spring.kafka.consumer.group-id}")
     public void onReaction(ReactionEvent event) {
-        if (event.removed() || event.userId().equals(event.targetOwnerId())) {
+        // Only a brand-new reaction notifies; switching LIKE -> LOVE or removing does not.
+        if (!event.addsReaction() || event.userId().equals(event.targetOwnerId())) {
             return;
         }
         notificationService.createAndPush(event.targetOwnerId(), event.userId(), NotificationType.REACTION,

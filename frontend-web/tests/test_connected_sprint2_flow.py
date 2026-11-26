@@ -133,7 +133,7 @@ async def run(browser):
         assert pending_share["publishStatus"] == "PENDING_PLACE" and pending_review["publishStatus"] == "PENDING_PLACE"
 
         _, feed_resp = api_call("/api/feed/me", token=proposer_token)
-        assert not any(p["id"] in (pending_share["id"], pending_review["id"]) for p in feed_resp["data"])
+        assert not any(p["id"] in (pending_share["id"], pending_review["id"]) for p in feed_resp["data"]["items"])
         _, author_resp = api_call("/api/posts/author/user-1", token=proposer_token)
         assert not any(p["id"] in (pending_share["id"], pending_review["id"]) for p in author_resp["data"]["content"])
         _, places_resp = api_call("/api/places?q=PB-19")

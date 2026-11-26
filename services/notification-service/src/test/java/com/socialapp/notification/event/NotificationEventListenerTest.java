@@ -152,6 +152,16 @@ class NotificationEventListenerTest {
     }
 
     @Test
+    void onReaction_typeChangedLikeToLove_doesNotNotifyAgain() {
+        ReactionEvent event = new ReactionEvent("r1", "POST", "post-1", "bob", "alice", "LOVE", false, Instant.now(),
+                ReactionEvent.TYPE_CHANGED, 1L);
+
+        listener.onReaction(event);
+
+        verify(notificationRepository, never()).save(any());
+    }
+
+    @Test
     void onReaction_selfReaction_skipped() {
         ReactionEvent event = new ReactionEvent("r1", "POST", "post-1", "alice", "alice", "LIKE", false, Instant.now());
 
