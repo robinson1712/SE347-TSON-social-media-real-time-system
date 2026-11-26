@@ -9,9 +9,10 @@ import { StompConnection } from "@/lib/realtime";
 import type { CommentDto, ConversationDto, FeedPageDto, FollowStatusDto, FriendshipDto, FriendshipStatusDto, MessageDto, NotificationDto, PageDto, PlaceDto, PlaceLinkedPostDto, PostDto, ProfileDto, SavedItemDto } from "@/lib/backend";
 import type { Attachment, ComposerDraft, Conversation, Message, Person, Post, Preview } from "@/lib/types";
 import { canViewPostByRelationship, isBlockedRelation, type RelationshipMap } from "@/lib/relationships";
-import { applyConfirmedSavedState, extractSavedPostIds, isSavedAccessRevoked, isSavedOutcomeUnknown, reconcileSavedIds, savedActionErrorMessage } from "@/lib/saved-posts";
+import { applyConfirmedSavedState, extractSavedPostIds, hasNextSavedPage, isSavedAccessRevoked, isSavedOutcomeUnknown, reconcileSavedIds, savedActionErrorMessage } from "@/lib/saved-posts";
 
 const FEED_PAGE_SIZE = 20;
+const SAVED_PAGE_SIZE = 20;
 /** A page can be empty after permission filtering while later pages still hold readable posts. */
 const FEED_EMPTY_PAGE_SKIP_LIMIT = 5;
 
@@ -43,7 +44,10 @@ function useSocialState(session: Session | null) {
   const [friends, setFriends] = useState<string[]>([]), [requests, setRequests] = useState<string[]>([]), [following, setFollowing] = useState<string[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]), [relationships, setRelationships] = useState<RelationshipMap>({});
   const [saved, setSavedState] = useState<string[]>([]);
+  const [hasMoreSaved, setHasMoreSaved] = useState(false);
   const savedRef = useRef<string[]>([]);
+  const savedPage = useRef(0);
+  const savedPending = useRef(false);
   const setSaved = useCallback((next: string[] | ((current: string[]) => string[])) => {
     setSavedState(current => {
       const resolved = typeof next === "function" ? next(current) : next;
@@ -172,14 +176,14 @@ function useSocialState(session: Session | null) {
       throw failure;
     }
   }), [perform, hydratePosts, setSaved]);
-  const loadSavedPosts = useCallback(async () => {
+  const fetchSavedPage = useCallback(async (page: number) => {
     const version = api.getVersion();
-    const savedRows = await pages<SavedItemDto>("/api/saved/mine");
+    const response = await api.request<PageDto<SavedItemDto>>(`/api/saved/mine?${query({ page, size: SAVED_PAGE_SIZE })}`);
     if (version !== api.getVersion()) throw new SessionChangedError();
-    const orderedIds = extractSavedPostIds(savedRows);
+    const hasNext = hasNextSavedPage(response, page);
+    const orderedIds = extractSavedPostIds(response.content || []);
     if (!orderedIds.length) {
-      setSaved([]);
-      return [] as Post[];
+      return { ids: [] as string[], revokedIds: [] as string[], hydrated: [] as Post[], hasNext };
     }
     const fetched: PostDto[] = [];
     for (let index = 0; index < orderedIds.length; index += 50) {
@@ -190,13 +194,38 @@ function useSocialState(session: Session | null) {
     const hydrated = await hydratePosts(fetched);
     const readableIds = reconcileSavedIds(orderedIds, hydrated);
     const readableSet = new Set(readableIds);
-    const revokedIds = new Set(orderedIds.filter(id => !readableSet.has(id)));
-    if (revokedIds.size) {
-      setPosts(current => current.filter(post => !revokedIds.has(post.id)));
+    const revokedIds = orderedIds.filter(id => !readableSet.has(id));
+    return { ids: readableIds, revokedIds, hydrated, hasNext };
+  }, [hydratePosts]);
+  const loadSavedPosts = useCallback(async () => {
+    const { ids, revokedIds, hydrated, hasNext } = await fetchSavedPage(0);
+    if (revokedIds.length) {
+      const revokedSet = new Set(revokedIds);
+      setPosts(current => current.filter(post => !revokedSet.has(post.id)));
     }
-    setSaved(readableIds);
+    savedPage.current = 0;
+    setHasMoreSaved(hasNext);
+    setSaved(ids);
     return hydrated;
-  }, [hydratePosts, setSaved]);
+  }, [fetchSavedPage, setSaved]);
+  const loadMoreSavedPosts = useCallback(async () => {
+    if (savedPending.current || !hasMoreSaved) return [] as Post[];
+    savedPending.current = true;
+    try {
+      const nextPage = savedPage.current + 1;
+      const { ids, revokedIds, hydrated, hasNext } = await fetchSavedPage(nextPage);
+      if (revokedIds.length) {
+        const revokedSet = new Set(revokedIds);
+        setPosts(current => current.filter(post => !revokedSet.has(post.id)));
+      }
+      savedPage.current = nextPage;
+      setHasMoreSaved(hasNext);
+      setSaved(current => [...new Set([...current, ...ids])]);
+      return hydrated;
+    } finally {
+      savedPending.current = false;
+    }
+  }, [fetchSavedPage, hasMoreSaved, setSaved]);
   const loadProfile = useCallback((id: string) => perform(async () => {
     const version = api.getVersion(), selfId = api.getSession()?.accountId;
     const isOwn = !!selfId && id === selfId;
@@ -273,7 +302,7 @@ function useSocialState(session: Session | null) {
       try {
         const result = await Promise.allSettled([
           api.request<ProfileDto>("/api/users/me", { retryRateLimit: true }), api.request<FeedPageDto | PostDto[]>(`/api/feed/me?page=0&size=${FEED_PAGE_SIZE}`), pages<ProfileDto>("/api/users/me/friends"), pages<FriendshipDto>("/api/users/me/friend-requests"),
-          api.request<{ profile: ProfileDto }[]>("/api/users/me/suggestions?limit=20"), pages<SavedItemDto>("/api/saved/mine"), pages<ProfileDto>("/api/users/me/blocked"),
+          api.request<{ profile: ProfileDto }[]>("/api/users/me/suggestions?limit=20"), api.request<PageDto<SavedItemDto>>(`/api/saved/mine?page=0&size=${SAVED_PAGE_SIZE}`), pages<ProfileDto>("/api/users/me/blocked"),
         ] as const);
         if (version !== api.getVersion()) throw new SessionChangedError();
         if (result[0].status === "rejected") throw result[0].reason;
@@ -296,7 +325,10 @@ function useSocialState(session: Session | null) {
         await ensureProfiles(incoming.map(item => item.requesterId));
         const feed = toFeedPage(value(result[1], []), FEED_PAGE_SIZE); await hydratePosts(feed.items); setFeedIds(feed.items.map(post => post.id)); feedPage.current = 0; setHasMoreFeed(feed.hasNext);
         if (result[5].status === "fulfilled") {
-          const orderedSavedIds = extractSavedPostIds(result[5].value);
+          const savedResponse = result[5].value;
+          const orderedSavedIds = extractSavedPostIds(savedResponse.content || []);
+          savedPage.current = 0;
+          setHasMoreSaved(hasNextSavedPage(savedResponse, 0));
           if (!orderedSavedIds.length) {
             setSaved([]);
           } else {
@@ -756,13 +788,13 @@ function useSocialState(session: Session | null) {
   return {
     session, ready, loading: loading || !!session && people[0].id !== session.accountId, error, refreshData, login, register, logout,
     people, self: people.find(person => person.id === session?.accountId) || emptySelf,
-    posts, feedPosts, hasMoreFeed, loadMoreFeed, conversations, friends, requests, following, saved,
+    posts, feedPosts, hasMoreFeed, loadMoreFeed, conversations, friends, requests, following, saved, hasMoreSaved,
     notifications, preferences, setPreferences, theme, setTheme,
     preview, setPreview, previewFocus, composerDraft, setComposerDraft, messageDrafts, setMessageDrafts,
     storageStatus: "Bản nháp/tùy chọn lưu theo tài khoản trên trình duyệt; dữ liệu nghiệp vụ lưu ở backend.", storageError,
     toast, setToast, shareFlight, clearShareFlight, chatConnected,
     createPost, updatePostVisibility, editPost, deletePost, addComment, loadComments, editComment, deleteComment, reactToPost, toggleSave, reportPost,
-    loadPost, loadSavedPosts, loadProfile, searchPeople, updateProfile, updateAvatar, updateCover, toggleFollow, acceptFriend, declineFriend, requestFriend, removeFriend,
+    loadPost, loadSavedPosts, loadMoreSavedPosts, loadProfile, searchPeople, updateProfile, updateAvatar, updateCover, toggleFollow, acceptFriend, declineFriend, requestFriend, removeFriend,
     openConversation, sendMessage, sharePost, readNotifications,
     uploadMedia, trackObjectURL, releaseObjectURL,
     blocked, relationships, syncRelationship, cancelFriendRequest, blockUser, unblockUser,

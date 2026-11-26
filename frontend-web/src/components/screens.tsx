@@ -12,7 +12,7 @@ import {
 } from "react";
 import { useSocial } from "@/components/social-provider";
 import { canViewPostByRelationship, isAcceptedFriend, isBlockedRelation } from "@/lib/relationships";
-import { selectVisibleSavedPosts } from "@/lib/saved-posts";
+import { savedListErrorMessage, selectVisibleSavedPosts } from "@/lib/saved-posts";
 import { motion, useAnimationControls } from "motion/react";
 import { PostCard } from "@/components/post-card";
 import { ChangePasswordForm } from "@/components/change-password-form";
@@ -739,7 +739,9 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
     friends,
     following,
     saved,
+    hasMoreSaved,
     loadSavedPosts,
+    loadMoreSavedPosts,
     loadProfile,
     toggleFollow,
   } = useSocial();
@@ -1087,11 +1089,40 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
                 </Empty>
               )
             ) : list.length ? (
-              list.map((post) => <PostCard key={post.id} post={post} />)
+              <>
+                {list.map((post) => <PostCard key={post.id} post={post} />)}
+                {tab === "saved" && isSelf && hasMoreSaved && (
+                  <div className="mt-4 flex justify-center">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      data-testid="profile-saved-load-more"
+                      disabled={!!action.pending}
+                      onClick={() => void run("saved-more", loadMoreSavedPosts)}
+                    >
+                      {action.pending === "saved-more" ? "Đang tải thêm…" : "Xem thêm"}
+                    </Button>
+                  </div>
+                )}
+              </>
             ) : tab === "saved" ? (
-              <Empty title="Keep something for later">
-                Choose Save Post from a post’s menu to find it here.
-              </Empty>
+              action.error ? (
+                <div className="empty-state" role="alert" data-testid="profile-saved-error">
+                  <p>{action.error}</p>
+                  <Button
+                    type="button"
+                    data-testid="profile-saved-retry"
+                    disabled={!!action.pending}
+                    onClick={() => void run("saved", loadSavedPosts)}
+                  >
+                    Thử lại
+                  </Button>
+                </div>
+              ) : (
+                <Empty title="Keep something for later">
+                  Choose Save Post from a post’s menu to find it here.
+                </Empty>
+              )
             ) : isSelf ? (
               <Empty title="A fresh page">
                 Share your first thought using the New Post box below.
@@ -1334,10 +1365,12 @@ export function SavedScreen() {
     self,
     posts,
     saved,
+    hasMoreSaved,
     friends,
     blocked,
     relationships,
     loadSavedPosts,
+    loadMoreSavedPosts,
   } = useSocial();
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<{
@@ -1345,6 +1378,8 @@ export function SavedScreen() {
     status: "loading" | "ready" | "error";
     error: string;
   }>({ attempt: -1, status: "loading", error: "" });
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -1357,7 +1392,7 @@ export function SavedScreen() {
           setState({
             attempt,
             status: "error",
-            error: cause instanceof Error ? cause.message : "Không tải được danh sách bài viết đã lưu.",
+            error: savedListErrorMessage(cause),
           });
         }
       });
@@ -1366,25 +1401,50 @@ export function SavedScreen() {
     };
   }, [attempt, loadSavedPosts]);
 
+  function reloadSaved() {
+    setLoadMoreError("");
+    setAttempt((value) => value + 1);
+  }
+
+  async function handleLoadMore() {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    setLoadMoreError("");
+    try {
+      await loadMoreSavedPosts();
+    } catch (cause) {
+      setLoadMoreError(savedListErrorMessage(cause));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
   const loading = state.attempt !== attempt || state.status === "loading";
   const visibleSaved = selectVisibleSavedPosts(
     saved,
     posts,
     (post) => canViewPostByRelationship(post, self.id, friends, blocked, relationships),
   );
+  const countLabel = loading
+    ? "Đang đồng bộ danh sách đã lưu…"
+    : state.status === "error"
+      ? "Chưa tải được danh sách đã lưu"
+      : hasMoreSaved
+        ? `Đang hiển thị ${visibleSaved.length} bài viết đã lưu`
+        : `${visibleSaved.length} bài viết đã lưu`;
 
   return (
     <Screen>
       <div className="mb-4 flex items-center justify-between gap-2">
         <p className="muted" data-testid="saved-count">
-          {loading ? "Đang đồng bộ danh sách đã lưu…" : `${visibleSaved.length} bài viết đã lưu`}
+          {countLabel}
         </p>
         <Button
           type="button"
           variant="outline"
           data-testid="saved-refresh"
-          disabled={loading}
-          onClick={() => setAttempt((value) => value + 1)}
+          disabled={loading || loadingMore}
+          onClick={reloadSaved}
         >
           Làm mới
         </Button>
@@ -1399,17 +1459,37 @@ export function SavedScreen() {
           <Button
             type="button"
             data-testid="saved-retry"
-            onClick={() => setAttempt((value) => value + 1)}
+            onClick={reloadSaved}
           >
             Thử lại
           </Button>
         </div>
-      ) : visibleSaved.length ? (
-        <div id="savedPosts" data-testid="saved-list">
-          {visibleSaved.map((post) => (
-            <PostCard key={post.id} post={post} />
-          ))}
-        </div>
+      ) : visibleSaved.length || hasMoreSaved ? (
+        <>
+          <div id="savedPosts" data-testid="saved-list">
+            {visibleSaved.map((post) => (
+              <PostCard key={post.id} post={post} />
+            ))}
+          </div>
+          {loadMoreError && (
+            <p role="alert" className="mt-3 text-sm text-destructive" data-testid="saved-load-more-error">
+              {loadMoreError}
+            </p>
+          )}
+          {hasMoreSaved && (
+            <div className="mt-4 flex justify-center">
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="saved-load-more"
+                disabled={loadingMore}
+                onClick={() => void handleLoadMore()}
+              >
+                {loadingMore ? "Đang tải thêm…" : loadMoreError ? "Thử lại" : "Xem thêm"}
+              </Button>
+            </div>
+          )}
+        </>
       ) : (
         <Empty title="Chưa có bài viết nào được lưu">
           Nhấn Lưu trên bài viết bạn có quyền xem để mở lại tại đây.

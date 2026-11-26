@@ -1,6 +1,5 @@
 package com.socialapp.reaction.service;
 
-import com.socialapp.common.dto.ContentAccessResponse;
 import com.socialapp.common.enums.TargetType;
 import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.UnauthorizedException;
@@ -12,16 +11,30 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Slice;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
 public class SavedItemService {
+
+    /**
+     * Read at least {@code pageSize + 1} rows per DB chunk (minimum 21, capped at 101 so a single
+     * {@code /internal/posts/batch} call can validate the entire chunk and determine {@code hasNext}
+     * in one round-trip for common page sizes like 20 or 100).
+     */
+    static final int MIN_CHUNK_SIZE = 21;
+    static final int MAX_CHUNK_SIZE = ReactionTargetAccessService.POST_BATCH_SIZE;
 
     private final SavedItemRepository savedItemRepository;
     private final ReactionTargetAccessService targetAccessService;
@@ -90,43 +103,98 @@ public class SavedItemService {
     }
 
     /**
-     * PB-66 AC4: re-verify current read permission for every saved row before returning it.
-     * Revoked FRIENDS access, blocks, deleted/unpublished content, retired target types, or
-     * downstream access lookup failures fail closed so unauthorized metadata is never returned.
+     * PB-66 AC4: scan saved items in deterministic DB chunks ({@code createdAt DESC, id DESC}),
+     * batch-verify POST read permissions via {@code /internal/posts/batch} once per chunk, and stop
+     * as soon as the requested page plus one lookahead readable item (to compute {@code hasNext}
+     * accurately) has been collected.
+     *
+     * <p>Revoked FRIENDS access, blocks, deleted/unpublished content and retired types are omitted
+     * (fail-closed). Upstream timeouts, connectivity errors or 5xx responses propagate as HTTP 503
+     * instead of returning an empty 200 list.
      */
     public Page<SavedItem> listMine(Pageable pageable) {
         String userId = CurrentUserContext.getUserId();
         requireAuthenticated(userId);
-        List<SavedItem> stored = savedItemRepository.findByUserIdOrderByCreatedAtDesc(userId);
-        List<SavedItem> readable = stored == null
-                ? List.of()
-                : stored.stream()
-                        .filter(item -> isCurrentlyReadable(item, userId))
-                        .toList();
 
-        if (pageable == null || pageable.isUnpaged()) {
-            return new PageImpl<>(readable);
+        boolean unpaged = pageable == null || pageable.isUnpaged();
+        long offset = unpaged ? 0L : pageable.getOffset();
+        int pageSize = unpaged ? Integer.MAX_VALUE : pageable.getPageSize();
+        int chunkSize = unpaged
+                ? MAX_CHUNK_SIZE
+                : Math.min(Math.max(pageSize + 1, MIN_CHUNK_SIZE), MAX_CHUNK_SIZE);
+
+        List<SavedItem> pageContent = new ArrayList<>(unpaged ? 20 : pageSize);
+        Map<String, Boolean> commentReadableCache = new HashMap<>();
+        long visibleSeen = 0L;
+        boolean hasMoreVisible = false;
+
+        for (int chunkPage = 0; ; chunkPage++) {
+            Slice<SavedItem> dbSlice = savedItemRepository.findByUserIdOrderByCreatedAtDescIdDesc(
+                    userId, PageRequest.of(chunkPage, chunkSize));
+            if (dbSlice == null || !dbSlice.hasContent()) {
+                break;
+            }
+            List<SavedItem> chunk = dbSlice.getContent();
+            List<String> postIds = chunk.stream()
+                    .filter(item -> item != null
+                            && item.getTargetType() == TargetType.POST
+                            && item.getTargetId() != null
+                            && !item.getTargetId().isBlank())
+                    .map(item -> item.getTargetId().trim())
+                    .distinct()
+                    .toList();
+            Set<String> readablePostIds = postIds.isEmpty()
+                    ? Set.of()
+                    : targetAccessService.findReadablePostIds(postIds, userId);
+
+            for (SavedItem item : chunk) {
+                if (!isItemReadableInChunk(item, readablePostIds, commentReadableCache, userId)) {
+                    continue;
+                }
+                visibleSeen++;
+                if (visibleSeen <= offset) {
+                    continue;
+                }
+                if (pageContent.size() < pageSize) {
+                    pageContent.add(item);
+                } else {
+                    hasMoreVisible = true;
+                    break;
+                }
+            }
+
+            if (hasMoreVisible || !dbSlice.hasNext()) {
+                break;
+            }
         }
-        int total = readable.size();
-        long offset = pageable.getOffset();
-        List<SavedItem> slice = offset >= total
-                ? List.of()
-                : readable.subList((int) offset, (int) Math.min(offset + pageable.getPageSize(), total));
-        return new PageImpl<>(slice, pageable, total);
+
+        if (unpaged) {
+            return new PageImpl<>(pageContent);
+        }
+        // When we stop early on the (offset + pageSize + 1)-th readable item, report that lower bound
+        // so Page#hasNext / Page#isLast is exact without scanning the rest of the table.
+        // Once all DB chunks are exhausted, visibleSeen is the exact total of readable items.
+        long total = hasMoreVisible ? offset + pageSize + 1 : visibleSeen;
+        return new PageImpl<>(pageContent, pageable, total);
     }
 
-    private boolean isCurrentlyReadable(SavedItem item, String userId) {
+    private boolean isItemReadableInChunk(
+            SavedItem item,
+            Set<String> readablePostIds,
+            Map<String, Boolean> commentReadableCache,
+            String userId) {
         if (item == null || item.getTargetType() == null
                 || item.getTargetId() == null || item.getTargetId().isBlank()) {
             return false;
         }
-        try {
-            ContentAccessResponse access = targetAccessService.requireReadable(
-                    item.getTargetType(), item.getTargetId(), userId);
-            return access != null && access.exists() && access.accessible();
-        } catch (RuntimeException failure) {
-            return false;
-        }
+        String trimmedId = item.getTargetId().trim();
+        return switch (item.getTargetType()) {
+            case POST -> readablePostIds.contains(trimmedId);
+            case REEL, STORY -> false;
+            case COMMENT -> commentReadableCache.computeIfAbsent(
+                    trimmedId,
+                    id -> targetAccessService.isTargetCurrentlyReadable(TargetType.COMMENT, id, userId));
+        };
     }
 
     private void requireAuthenticated(String userId) {

@@ -62,7 +62,10 @@ public class SavedItemController {
             @RequestParam(defaultValue = "20") int size) {
         int safePage = Math.max(0, page);
         int safeSize = Math.min(Math.max(1, size), 100);
-        Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "createdAt"));
+        Pageable pageable = PageRequest.of(
+                safePage,
+                safeSize,
+                Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
         return ResponseEntity.ok(ApiResponse.success(PageResponse.from(savedItemService.listMine(pageable))));
     }
 }

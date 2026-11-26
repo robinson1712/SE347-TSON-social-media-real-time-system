@@ -285,3 +285,65 @@ test('PB-66 AC4: loadSavedPosts drops revoked posts omitted by backend and loadP
   assert.equal(h.render().posts.some(p => p.id === 'fri-1'), false);
   assert.equal(h.render().saved.includes('fri-1'), false);
 });
+
+test('PB-66: saved list paginates via hasMoreSaved and preserves state when GET /api/saved/mine returns 503', async () => {
+  const h = harness();
+  let fail503 = false;
+  h.setRequest((path, options, previous) => {
+    if (path.startsWith('/api/saved/mine')) {
+      if (fail503) throw new ApiError('Unable to verify saved item visibility right now; please retry', 503);
+      const params = new URL(path, 'http://localhost').searchParams;
+      const page = Number(params.get('page') || 0);
+      if (page === 0) {
+        return {
+          content: [
+            { id: 's-3', targetType: 'POST', targetId: 'post-3', userId: 'self' },
+            { id: 's-2', targetType: 'POST', targetId: 'post-2', userId: 'self' },
+          ],
+          page: 0,
+          size: 20,
+          totalElements: 3,
+          totalPages: 2,
+          last: false,
+        };
+      }
+      return {
+        content: [{ id: 's-1', targetType: 'POST', targetId: 'post-1', userId: 'self' }],
+        page: 1,
+        size: 20,
+        totalElements: 3,
+        totalPages: 2,
+        last: true,
+      };
+    }
+    if (path.startsWith('/api/posts/batch')) {
+      const ids = (new URL(path, 'http://localhost').searchParams.get('ids') || '').split(',').filter(Boolean);
+      return ids.map(id => ({ id, authorId: 'user-b', content: `Post ${id}`, privacy: 'PUBLIC', createdAt: '2026-10-25T00:00:00Z' }));
+    }
+    if (path.startsWith('/api/reactions/me')) return null;
+    return previous(path, options);
+  });
+
+  // Page 0 loads without crawling page 1 eagerly.
+  await h.render().loadSavedPosts();
+  assert.deepEqual(Array.from(h.render().saved), ['post-3', 'post-2']);
+  assert.equal(h.render().hasMoreSaved, true);
+  assert.equal(h.calls.filter(([path]) => path.startsWith('/api/saved/mine')).length, 1);
+
+  // 503 during loadMoreSavedPosts keeps page 0 intact and allows retrying page 1.
+  fail503 = true;
+  await assert.rejects(() => h.render().loadMoreSavedPosts(), err => err instanceof ApiError && err.status === 503);
+  assert.deepEqual(Array.from(h.render().saved), ['post-3', 'post-2']);
+  assert.equal(h.render().hasMoreSaved, true);
+
+  // Retry succeeds and appends page 1, clearing hasMoreSaved when last=true.
+  fail503 = false;
+  await h.render().loadMoreSavedPosts();
+  assert.deepEqual(Array.from(h.render().saved), ['post-3', 'post-2', 'post-1']);
+  assert.equal(h.render().hasMoreSaved, false);
+
+  // 503 during full reload does not wipe already-confirmed saved IDs.
+  fail503 = true;
+  await assert.rejects(() => h.render().loadSavedPosts(), err => err instanceof ApiError && err.status === 503);
+  assert.deepEqual(Array.from(h.render().saved), ['post-3', 'post-2', 'post-1']);
+});

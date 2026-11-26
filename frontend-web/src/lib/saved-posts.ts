@@ -86,6 +86,36 @@ export function isSavedAccessRevoked(error: unknown): boolean {
   return isApiFailure(error) && (error.status === 403 || error.status === 404);
 }
 
+export function hasNextSavedPage(
+  response: { last?: boolean; totalPages?: number; content?: readonly unknown[] } | null | undefined,
+  requestedPage: number,
+): boolean {
+  if (!response) return false;
+  if (typeof response.last === "boolean") return !response.last;
+  if (typeof response.totalPages === "number") return requestedPage + 1 < response.totalPages;
+  return false;
+}
+
+export function savedListErrorMessage(error: unknown): string {
+  if (isApiFailure(error)) {
+    if (error.status === 401) {
+      return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
+    }
+    if (error.status === 0 || error.status === 503 || error.status >= 500) {
+      return "Chưa tải được danh sách đã lưu, vui lòng thử lại.";
+    }
+    if (error.message) return error.message;
+  }
+  if (
+    error instanceof Error &&
+    error.message &&
+    !/^(Failed to fetch|NetworkError|Load failed)$/i.test(error.message)
+  ) {
+    return error.message;
+  }
+  return "Chưa tải được danh sách đã lưu, vui lòng thử lại.";
+}
+
 export function savedActionErrorMessage(error: unknown, desiredSaved: boolean): string {
   if (isApiFailure(error)) {
     if (error.status === 0 || (error.status >= 500 && /không trả JSON/i.test(error.message))) {

@@ -5,10 +5,12 @@ import { canViewPostByRelationship } from '../src/lib/relationships.ts';
 import {
   applyConfirmedSavedState,
   extractSavedPostIds,
+  hasNextSavedPage,
   isSavedAccessRevoked,
   isSavedOutcomeUnknown,
   reconcileSavedIds,
   savedActionErrorMessage,
+  savedListErrorMessage,
   selectVisibleSavedPosts,
 } from '../src/lib/saved-posts.ts';
 
@@ -111,4 +113,14 @@ test('PB-66 AC3/AC5: error classification and messages never claim fake success 
   assert.equal(isSavedOutcomeUnknown(proxyDrop), true);
   assert.match(savedActionErrorMessage(proxyDrop, false), /Mất kết nối/);
   assert.doesNotMatch(savedActionErrorMessage(proxyDrop, false), /thành công/i);
+
+  const unavailable503 = new ApiError('Unable to verify saved item visibility right now; please retry', 503);
+  assert.equal(savedListErrorMessage(unavailable503), 'Chưa tải được danh sách đã lưu, vui lòng thử lại.');
+  assert.equal(savedListErrorMessage(networkDrop), 'Chưa tải được danh sách đã lưu, vui lòng thử lại.');
+  assert.match(savedListErrorMessage(new ApiError('Unauthorized', 401)), /đăng nhập lại/i);
+
+  assert.equal(hasNextSavedPage({ last: false, totalPages: 2 }, 0), true);
+  assert.equal(hasNextSavedPage({ last: true, totalPages: 2 }, 1), false);
+  assert.equal(hasNextSavedPage({ totalPages: 2 }, 0), true);
+  assert.equal(hasNextSavedPage({ totalPages: 2 }, 1), false);
 });

@@ -265,3 +265,90 @@ async def run(browser):
     alert_text = await browser.evaluate("document.querySelector('#postpost-2 [data-testid=\"post-action-error\"]').textContent")
     assert "thành công" not in alert_text.lower(), alert_text
     print("PASS PB-66 AC5: Network failures never fake success or desync from backend across retry and refresh", flush=True)
+
+    # 5d. GET /api/saved/mine returns 503 -> /saved shows retryable error (never fake empty state), retry loads saved list.
+    api_call(
+        "/__test/fail-next",
+        "POST",
+        {
+            "path": "/api/saved/mine",
+            "method": "GET",
+            "status": 503,
+            "message": "Unable to verify saved item visibility right now; please retry",
+        },
+    )
+    await click(browser, '#navMenu a[href="/saved"]')
+    await poll(
+        browser,
+        "location.pathname === '/saved' && Boolean(document.querySelector('[data-testid=\"saved-error\"]')) && Boolean(document.querySelector('[data-testid=\"saved-retry\"]'))",
+        "PB-66 503: /saved shows retryable error banner instead of empty state",
+        20,
+    )
+    error_text = await browser.evaluate("document.querySelector('[data-testid=\"saved-error\"]').textContent")
+    count_text = await browser.evaluate("document.querySelector('[data-testid=\"saved-count\"]').textContent")
+    body_text = await browser.evaluate("document.body.textContent")
+    assert "Chưa tải được danh sách đã lưu" in error_text, error_text
+    assert "0 bài viết đã lưu" not in count_text, count_text
+    assert "Chưa có bài viết nào được lưu" not in body_text, "503 must not render empty saved state"
+
+    await click(browser, '[data-testid="saved-retry"]')
+    await poll(
+        browser,
+        "!document.querySelector('[data-testid=\"saved-error\"]') && document.querySelectorAll('#savedPosts #postpost-1').length === 1 && document.querySelector('[data-testid=\"saved-count\"]')?.textContent.includes('1 bài viết đã lưu')",
+        "PB-66 503: Retry recovers and renders saved posts",
+        20,
+    )
+    print("PASS PB-66 503: /saved shows retryable error instead of empty list and recovers on retry", flush=True)
+
+    # 5e. Multi-page /saved pagination ("Xem thêm") + 503 retry on next page without dropping page 0.
+    for index in range(1, 22):
+        _, created_extra = api_call(
+            "/api/posts",
+            "POST",
+            {
+                "postType": "SHARE",
+                "placeId": "place-test",
+                "visibility": "PUBLIC",
+                "content": f"PB-66 bài lưu phân trang #{index:02d}",
+            },
+            token=user2_token,
+            headers={"Idempotency-Key": f"pb66-page-seed-{index:02d}"},
+        )
+        api_call(
+            "/api/saved",
+            "PUT",
+            {"targetType": "POST", "targetId": created_extra["data"]["postId"]},
+            token=user1_token,
+        )
+
+    await click(browser, '[data-testid="saved-refresh"]')
+    await poll(
+        browser,
+        "document.querySelectorAll('#savedPosts article').length === 20 && Boolean(document.querySelector('[data-testid=\"saved-load-more\"]'))",
+        "PB-66 pagination: page 0 renders 20 items and Xem thêm button",
+        30,
+    )
+    paged_count_text = await browser.evaluate("document.querySelector('[data-testid=\"saved-count\"]').textContent")
+    assert "Đang hiển thị 20 bài viết đã lưu" in paged_count_text, paged_count_text
+
+    api_call(
+        "/__test/fail-next",
+        "POST",
+        {"path": "/api/saved/mine", "method": "GET", "status": 503, "message": "post-service unavailable"},
+    )
+    await click(browser, '[data-testid="saved-load-more"]')
+    await poll(
+        browser,
+        "Boolean(document.querySelector('[data-testid=\"saved-load-more-error\"]')) && document.querySelectorAll('#savedPosts article').length === 20",
+        "PB-66 pagination: 503 on load more keeps page 0 items and shows inline error",
+        20,
+    )
+
+    await click(browser, '[data-testid="saved-load-more"]')
+    await poll(
+        browser,
+        "document.querySelectorAll('#savedPosts article').length === 22 && !document.querySelector('[data-testid=\"saved-load-more\"]') && !document.querySelector('[data-testid=\"saved-load-more-error\"]') && document.querySelector('[data-testid=\"saved-count\"]')?.textContent.includes('22 bài viết đã lưu')",
+        "PB-66 pagination: retry loads remaining items and finishes cleanly",
+        30,
+    )
+    print("PASS PB-66 pagination: Xem thêm loads subsequent pages and retries cleanly after 503", flush=True)

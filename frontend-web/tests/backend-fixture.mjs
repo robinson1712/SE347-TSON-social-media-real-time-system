@@ -330,7 +330,30 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         return { exists: false, accessible: false, content: null };
       };
       if ((path === '/api/saved/mine' || path === '/api/saved') && method === 'GET') {
-        return page(state.saved.filter(r => r.userId === actor && checkSavedAccess(r.targetType, r.targetId).accessible), query);
+        const p = Math.max(0, Number(query.get('page') || 0));
+        const size = Math.min(Math.max(1, Number(query.get('size') || 20)), 100);
+        const offset = p * size;
+        const userRows = state.saved
+          .filter(r => r.userId === actor)
+          .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+        const pageContent = [];
+        let visibleSeen = 0;
+        let hasMoreVisible = false;
+        for (const row of userRows) {
+          if (!checkSavedAccess(row.targetType, row.targetId).accessible) continue;
+          visibleSeen++;
+          if (visibleSeen > offset) {
+            if (pageContent.length < size) {
+              pageContent.push(row);
+            } else {
+              hasMoreVisible = true;
+              break;
+            }
+          }
+        }
+        const totalElements = hasMoreVisible ? offset + size + 1 : visibleSeen;
+        const totalPages = Math.ceil(totalElements / size);
+        return { content: pageContent, page: p, size, totalElements, totalPages, last: !hasMoreVisible };
       }
       const targetType = body.targetType || query.get('targetType');
       const targetId = typeof (body.targetId || query.get('targetId')) === 'string' ? (body.targetId || query.get('targetId')).trim() : '';

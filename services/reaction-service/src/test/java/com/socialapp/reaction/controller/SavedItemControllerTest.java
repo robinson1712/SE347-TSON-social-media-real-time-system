@@ -1,5 +1,6 @@
 package com.socialapp.reaction.controller;
 
+import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.dto.ContentAccessResponse;
 import com.socialapp.common.enums.TargetType;
 import com.socialapp.common.exception.GlobalExceptionHandler;
@@ -10,28 +11,40 @@ import com.socialapp.reaction.entity.SavedItem;
 import com.socialapp.reaction.repository.SavedItemRepository;
 import com.socialapp.reaction.service.ReactionTargetAccessService;
 import com.socialapp.reaction.service.SavedItemService;
+import feign.FeignException;
+import feign.Request;
+import feign.RetryableException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.SliceImpl;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.doAnswer;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -42,7 +55,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * HTTP-level MockMvc verification of SavedItemController + SavedItemService + ReactionTargetAccessService
- * for PB-66 AC1–AC4.
+ * for PB-66 AC1–AC5 (including batch visibility checks, chunked pagination, and 503 outage propagation).
  */
 @ExtendWith(MockitoExtension.class)
 class SavedItemControllerTest {
@@ -90,12 +103,34 @@ class SavedItemControllerTest {
                     && userId.equals(item.getUserId()));
             return null;
         }).when(savedItemRepository).deleteByTargetTypeAndTargetIdAndUserId(any(), anyString(), anyString());
-        lenient().when(savedItemRepository.findByUserIdOrderByCreatedAtDesc(anyString())).thenAnswer(inv -> {
-            String userId = inv.getArgument(0);
-            return store.stream()
-                    .filter(item -> userId.equals(item.getUserId()))
-                    .sorted(Comparator.comparing(SavedItem::getCreatedAt).reversed())
+        lenient().when(savedItemRepository.findByUserIdOrderByCreatedAtDescIdDesc(anyString(), any(Pageable.class)))
+                .thenAnswer(inv -> {
+                    String userId = inv.getArgument(0);
+                    Pageable chunkRequest = inv.getArgument(1);
+                    List<SavedItem> sorted = store.stream()
+                            .filter(item -> userId.equals(item.getUserId()))
+                            .sorted(Comparator.comparing(SavedItem::getCreatedAt)
+                                    .thenComparing(SavedItem::getId)
+                                    .reversed())
+                            .toList();
+                    int start = (int) Math.min(chunkRequest.getOffset(), sorted.size());
+                    int end = Math.min(start + chunkRequest.getPageSize(), sorted.size());
+                    return new SliceImpl<>(sorted.subList(start, end), chunkRequest, end < sorted.size());
+                });
+        // Default batch stub mirrors postAccessClient.check(id, viewerId) so per-post ACL setups stay in sync.
+        lenient().when(postAccessClient.getVisibleBatch(anyString(), anyString())).thenAnswer(inv -> {
+            String idsCsv = inv.getArgument(0);
+            String viewerId = inv.getArgument(1);
+            List<PostAccessClient.VisiblePostSummary> visible = Arrays.stream(idsCsv.split(","))
+                    .map(String::trim)
+                    .filter(id -> !id.isEmpty())
+                    .filter(id -> {
+                        ContentAccessResponse access = postAccessClient.check(id, viewerId);
+                        return access != null && access.exists() && access.accessible();
+                    })
+                    .map(PostAccessClient.VisiblePostSummary::new)
                     .toList();
+            return ApiResponse.success(visible);
         });
 
         ReactionTargetAccessService accessService = new ReactionTargetAccessService(postAccessClient, commentAccessClient);
@@ -282,6 +317,79 @@ class SavedItemControllerTest {
         mockMvc.perform(get("/api/saved/me").param("targetType", "POST").param("targetId", "share-friends-b"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("PERMISSION_DENIED"));
+    }
+
+    @Test
+    void listMine_100PlusSavedPostsPage0Size20_usesSingleBatchCallAndSingleDbChunk() throws Exception {
+        CurrentUserContext.setForTests("user-heavy", List.of("USER"));
+        Instant base = Instant.parse("2026-11-26T12:00:00Z");
+        for (int i = 1; i <= 110; i++) {
+            store.add(SavedItem.builder()
+                    .id(String.format("saved-%03d", i))
+                    .targetType(TargetType.POST)
+                    .targetId(String.format("post-%03d", i))
+                    .targetOwnerId("author-1")
+                    .userId("user-heavy")
+                    .createdAt(base.plusSeconds(i))
+                    .build());
+        }
+        when(postAccessClient.getVisibleBatch(anyString(), eq("user-heavy"))).thenAnswer(inv -> {
+            String idsCsv = inv.getArgument(0);
+            List<PostAccessClient.VisiblePostSummary> visible = Arrays.stream(idsCsv.split(","))
+                    .map(String::trim)
+                    .filter(id -> !id.isEmpty())
+                    .map(PostAccessClient.VisiblePostSummary::new)
+                    .toList();
+            return ApiResponse.success(visible);
+        });
+        clearInvocations(savedItemRepository, postAccessClient);
+
+        mockMvc.perform(get("/api/saved/mine").param("page", "0").param("size", "20"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.content", hasSize(20)))
+                .andExpect(jsonPath("$.data.content[0].targetId").value("post-110"))
+                .andExpect(jsonPath("$.data.content[19].targetId").value("post-091"))
+                .andExpect(jsonPath("$.data.last").value(false))
+                .andExpect(jsonPath("$.data.totalElements").value(21))
+                .andExpect(jsonPath("$.data.totalPages").value(2));
+
+        verify(savedItemRepository, times(1)).findByUserIdOrderByCreatedAtDescIdDesc(eq("user-heavy"), any(Pageable.class));
+        verify(postAccessClient, times(1)).getVisibleBatch(anyString(), eq("user-heavy"));
+        verify(postAccessClient, never()).check(anyString(), anyString());
+    }
+
+    @Test
+    void listMine_whenPostServiceTimesOutOrReturns5xx_returnsHttp503InsteadOfEmpty200() throws Exception {
+        CurrentUserContext.setForTests("user-a", List.of("USER"));
+        store.add(SavedItem.builder()
+                .id("saved-1")
+                .targetType(TargetType.POST)
+                .targetId("post-1")
+                .targetOwnerId("author-b")
+                .userId("user-a")
+                .createdAt(Instant.parse("2026-11-26T12:00:00Z"))
+                .build());
+        Request req = Request.create(
+                Request.HttpMethod.GET, "/internal/posts/batch", Map.of(), null, StandardCharsets.UTF_8, null);
+
+        when(postAccessClient.getVisibleBatch(anyString(), eq("user-a")))
+                .thenThrow(new RetryableException(-1, "Read timed out", Request.HttpMethod.GET, (Long) null, req));
+        mockMvc.perform(get("/api/saved/mine"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.success").value(false));
+
+        when(postAccessClient.getVisibleBatch(anyString(), eq("user-a")))
+                .thenThrow(new FeignException.InternalServerError("500", req, null, Map.of()));
+        mockMvc.perform(get("/api/saved"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.success").value(false));
+
+        when(postAccessClient.getVisibleBatch(anyString(), eq("user-a")))
+                .thenThrow(new FeignException.ServiceUnavailable("503", req, null, Map.of()));
+        mockMvc.perform(get("/api/saved/mine"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.success").value(false));
     }
 
     @Test
