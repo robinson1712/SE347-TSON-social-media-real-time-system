@@ -9,6 +9,7 @@ import com.socialapp.common.exception.ServiceUnavailableException;
 import com.socialapp.common.exception.UnauthorizedException;
 import com.socialapp.common.security.CurrentUserContext;
 import com.socialapp.fanpage.entity.AdminRole;
+import com.socialapp.fanpage.entity.PageAdmin;
 import com.socialapp.fanpage.repository.FanpageRepository;
 import com.socialapp.fanpage.repository.PageAdminRepository;
 import com.socialapp.fanpage.verification.VerificationModel.BusinessSector;
@@ -180,6 +181,18 @@ public class FanpageVerificationService {
         boolean official = fanpageId != null && !fanpageId.isBlank() && officials.existsByFanpageId(fanpageId);
         boolean manager = official && userId != null && !userId.isBlank() && hasRole(fanpageId, userId, MANAGERS);
         return new ChatAccess(official, manager);
+    }
+
+    /**
+     * PB-34: the users who currently answer chats for fanpageId (OWNER/ADMIN/EDITOR). Empty while the
+     * Fanpage is not Official, so a removed manager or an unverified page receives nothing.
+     */
+    public List<String> chatManagers(String fanpageId) {
+        if (fanpageId == null || fanpageId.isBlank() || !officials.existsByFanpageId(fanpageId)) {
+            return List.of();
+        }
+        return admins.findByPageIdAndRoleIn(fanpageId, MANAGERS).stream()
+                .map(PageAdmin::getUserId).distinct().toList();
     }
 
     private FanpageVerification decide(FanpageVerification verification, VerificationStatus status, String adminId, String reason) {

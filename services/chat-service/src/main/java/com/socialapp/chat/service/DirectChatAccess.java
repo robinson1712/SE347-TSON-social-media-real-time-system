@@ -9,18 +9,27 @@ import com.socialapp.chat.document.ConversationType;
 import com.socialapp.chat.repository.ChatRequestRepository;
 import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.exception.ServiceUnavailableException;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
 /**
- * PB-34: who may open or write in a direct conversation.
+ * PB-34: who may open, read or write in a direct conversation.
  * <ul>
  *   <li>Friends (an accepted friendship, not a Follow) may message each other directly.</li>
  *   <li>Anyone else needs an ACCEPTED chat request first.</li>
- *   <li>A Fanpage conversation stays open only while the Fanpage is Official and the sender still manages it.</li>
+ *   <li>A Fanpage conversation has the Fanpage itself as a participant ({@code [fanpageId, recipientId]}).
+ *       Whoever manages the Official Fanpage right now reads and writes as the Fanpage; a manager who lost
+ *       the role, or a Fanpage that is no longer Official, loses access on the next request.</li>
  *   <li>A Block in either direction stops everything (PB-54).</li>
  * </ul>
- * Every lookup fails closed: if user-service or fanpage-service cannot answer, nothing is written.
+ * Every lookup fails closed: if user-service or fanpage-service cannot answer, nothing is read or written.
  */
+@Slf4j
 @Component
 public class DirectChatAccess {
 
@@ -74,6 +83,97 @@ public class DirectChatAccess {
 
     /** userId may act for fanpageId only while the Fanpage is Official and userId manages it. */
     public void requireFanpageSender(String fanpageId, String userId) {
+        if (!fanpageAccess(fanpageId, userId).manager()) {
+            throw fanpageNotAllowed();
+        }
+    }
+
+    /**
+     * A Fanpage request stays acceptable while the Fanpage is Official, even if the manager who sent it
+     * has since left: the conversation belongs to the Fanpage, and its current managers take it over.
+     */
+    public void requireOfficialFanpage(String fanpageId, String requestSenderId) {
+        if (!fanpageAccess(fanpageId, requestSenderId).official()) {
+            throw fanpageNotAllowed();
+        }
+    }
+
+    /**
+     * The identity userId reads and writes as in this conversation: userId itself when it is a
+     * participant, or the Fanpage when userId currently manages the Official Fanpage taking part in it.
+     * Anyone else (including a former manager) is refused.
+     */
+    public String requireMember(Conversation conversation, String userId) {
+        if (userId != null && conversation.getParticipantIds().contains(userId)) {
+            return userId;
+        }
+        String fanpageId = conversation.getFanpageId();
+        if (userId != null && fanpageId != null && conversation.getParticipantIds().contains(fanpageId)
+                && fanpageAccess(fanpageId, userId).manager()) {
+            return fanpageId;
+        }
+        throw new ForbiddenException("Not a participant of this conversation");
+    }
+
+    /**
+     * Checked on every message, before anything is stored or broadcast. Returns the identity the
+     * message is sent as (see {@link #requireMember}).
+     */
+    public String requireCanSend(Conversation conversation, String userId) {
+        String identity = requireMember(conversation, userId);
+        if (conversation.getType() != ConversationType.PRIVATE) {
+            return identity;
+        }
+        String otherId = conversation.getParticipantIds().stream()
+                .filter(id -> !id.equals(identity)).findFirst().orElse(null);
+        if (otherId == null) {
+            return identity;
+        }
+        String fanpageId = conversation.getFanpageId();
+        if (fanpageId == null) {
+            requireCanOpenPersonal(userId, otherId);
+            return identity;
+        }
+        ChatRequest request = conversation.getChatRequestId() == null ? null
+                : requests.findById(conversation.getChatRequestId()).orElse(null);
+        if (request == null || request.getStatus() != ChatRequestStatus.ACCEPTED
+                || !fanpageId.equals(request.getFanpageId())) {
+            throw chatRequestRequired();
+        }
+        if (identity.equals(fanpageId)) {
+            // The manager writing for the Fanpage; requireMember already checked the current role.
+            requireNotBlocked(userId, otherId);
+        }
+        return identity;
+    }
+
+    /**
+     * Personal accounts that receive a new message live: the user participants, plus the current
+     * managers of a Fanpage participant. If the managers cannot be looked up the message is still
+     * stored and they read it on their next reload; nobody outside the current list is ever added.
+     */
+    public List<String> deliveryTargets(Conversation conversation) {
+        String fanpageId = conversation.getFanpageId();
+        Set<String> targets = new LinkedHashSet<>();
+        for (String participantId : conversation.getParticipantIds()) {
+            if (!participantId.equals(fanpageId)) {
+                targets.add(participantId);
+            }
+        }
+        if (fanpageId != null && conversation.getParticipantIds().contains(fanpageId)) {
+            try {
+                List<String> managers = fanpages.chatManagers(fanpageId);
+                if (managers != null) {
+                    targets.addAll(managers);
+                }
+            } catch (RuntimeException failure) {
+                log.warn("Could not look up the managers of Fanpage {}: {}", fanpageId, failure.toString());
+            }
+        }
+        return new ArrayList<>(targets);
+    }
+
+    private ChatFanpageClient.ChatAccess fanpageAccess(String fanpageId, String userId) {
         ChatFanpageClient.ChatAccess access;
         try {
             access = fanpages.chatAccess(fanpageId, userId);
@@ -83,36 +183,12 @@ public class DirectChatAccess {
         if (access == null) {
             throw new ServiceUnavailableException("Cannot verify the Fanpage right now; please retry");
         }
-        if (!access.official() || !access.manager()) {
-            throw new ForbiddenException("Only a manager of an Official Fanpage may send chat requests for it",
-                    FANPAGE_CHAT_NOT_ALLOWED);
-        }
+        return new ChatFanpageClient.ChatAccess(access.official(), access.official() && access.manager());
     }
 
-    /** Checked on every message, before anything is stored or broadcast. The caller already checked membership. */
-    public void requireCanSend(Conversation conversation, String senderId) {
-        if (conversation.getType() != ConversationType.PRIVATE) {
-            return;
-        }
-        String otherId = conversation.getParticipantIds().stream()
-                .filter(id -> !id.equals(senderId)).findFirst().orElse(null);
-        if (otherId == null) {
-            return;
-        }
-        if (conversation.getFanpageId() == null) {
-            requireCanOpenPersonal(senderId, otherId);
-            return;
-        }
-        requireNotBlocked(senderId, otherId);
-        ChatRequest request = conversation.getChatRequestId() == null ? null
-                : requests.findById(conversation.getChatRequestId()).orElse(null);
-        if (request == null || request.getStatus() != ChatRequestStatus.ACCEPTED
-                || !conversation.getFanpageId().equals(request.getFanpageId())) {
-            throw chatRequestRequired();
-        }
-        if (senderId.equals(request.getSenderId())) {
-            requireFanpageSender(conversation.getFanpageId(), senderId);
-        }
+    private static ForbiddenException fanpageNotAllowed() {
+        return new ForbiddenException("Only a manager of an Official Fanpage may send chat requests for it",
+                FANPAGE_CHAT_NOT_ALLOWED);
     }
 
     private static ForbiddenException chatRequestRequired() {

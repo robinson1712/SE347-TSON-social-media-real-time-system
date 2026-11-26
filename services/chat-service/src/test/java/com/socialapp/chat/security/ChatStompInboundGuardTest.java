@@ -40,6 +40,22 @@ class ChatStompInboundGuardTest {
     }
 
     @Test
+    void pb34_refusedSendsAndChatRequestUpdatesCanBeSubscribedOnceEach() {
+        connect("s1", "alice");
+
+        assertThat(guard.preSend(frame(StompCommand.SUBSCRIBE, "s1", "alice", "/user/queue/errors", "sub-e", new byte[0]), null))
+                .isNotNull();
+        assertThat(guard.preSend(frame(StompCommand.SUBSCRIBE, "s1", "alice", "/user/queue/chat-requests", "sub-r", new byte[0]), null))
+                .isNotNull();
+        // The same destination twice on one connection is refused.
+        assertThatThrownBy(() -> guard.preSend(frame(StompCommand.SUBSCRIBE, "s1", "alice", "/user/queue/errors", "sub-e2", new byte[0]), null))
+                .isInstanceOf(MessageDeliveryException.class);
+        // Another user's queues are never reachable by name.
+        assertThatThrownBy(() -> guard.preSend(frame(StompCommand.SUBSCRIBE, "s1", "alice", "/user/bob/queue/chat-requests", "sub-x", new byte[0]), null))
+                .isInstanceOf(MessageDeliveryException.class);
+    }
+
+    @Test
     void perUserConnectionLimitIsEnforcedAndDisconnectReleasesCapacity() {
         ReflectionTestUtils.setField(guard, "maxConnectionsPerUser", 1);
         connect("s1", "alice");

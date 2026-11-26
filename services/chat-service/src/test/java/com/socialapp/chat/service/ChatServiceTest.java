@@ -76,6 +76,18 @@ class ChatServiceTest {
     void setUp() {
         redisTemplate = mock(StringRedisTemplate.class);
         chatService = new ChatService(conversationRepository, messageRepository, redisTemplate, access);
+        org.mockito.Mockito.lenient().when(access.requireMember(any(), anyString()))
+                .thenAnswer(ChatServiceTest::participantOnly);
+    }
+
+    /** Default membership rule of the mocked access check: participants act as themselves. */
+    static Object participantOnly(org.mockito.invocation.InvocationOnMock call) {
+        Conversation conversation = call.getArgument(0);
+        String userId = call.getArgument(1);
+        if (!conversation.getParticipantIds().contains(userId)) {
+            throw new ForbiddenException("Not a participant of this conversation");
+        }
+        return userId;
     }
 
     @AfterEach

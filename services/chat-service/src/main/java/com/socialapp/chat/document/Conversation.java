@@ -32,7 +32,8 @@ public class Conversation {
 
     /**
      * PB-34: set when this PRIVATE conversation was opened by an accepted request from an Official
-     * Fanpage. It is kept apart from the managing user's personal conversation with the same person.
+     * Fanpage. The participants are then {@code [fanpageId, recipientId]}: no manager's personal id is
+     * stored, and whoever manages the Fanpage at the time reads and writes as the Fanpage.
      */
     private String fanpageId;
 

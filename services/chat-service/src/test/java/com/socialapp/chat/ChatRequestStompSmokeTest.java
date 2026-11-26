@@ -107,6 +107,7 @@ class ChatRequestStompSmokeTest {
     private final String friendA = "friend-a-" + run, friendB = "friend-b-" + run;
     private final String stranger = "stranger-" + run, follower = "follower-" + run, user = "user-" + run;
     private final String manager = "manager-" + run, page = "page-" + run, unverifiedPage = "unverified-" + run;
+    private final String colleague = "colleague-" + run;
 
     @BeforeEach
     void relationships() {
@@ -116,6 +117,9 @@ class ChatRequestStompSmokeTest {
         when(relationships.get(friendB, friendA)).thenReturn(new ChatRelationshipClient.Relationship(false, true));
         when(fanpages.chatAccess(anyString(), anyString())).thenReturn(new ChatFanpageClient.ChatAccess(false, false));
         when(fanpages.chatAccess(page, manager)).thenReturn(new ChatFanpageClient.ChatAccess(true, true));
+        when(fanpages.chatAccess(page, colleague)).thenReturn(new ChatFanpageClient.ChatAccess(true, true));
+        when(fanpages.chatManagers(anyString())).thenReturn(List.of());
+        when(fanpages.chatManagers(page)).thenReturn(List.of(manager, colleague));
     }
 
     @AfterAll
@@ -255,23 +259,58 @@ class ChatRequestStompSmokeTest {
         assertThat(refused.getBody()).containsEntry("code", "FANPAGE_CHAT_NOT_ALLOWED");
 
         String requestId = (String) data(post(manager, "/api/chat/requests", Map.of("recipientId", user, "fanpageId", page))).get("id");
-        Map<String, Object> seenByRecipient = list(get(user, "/api/chat/requests?box=incoming")).stream()
-                .filter(view -> requestId.equals(view.get("id"))).findFirst().orElseThrow();
-        assertThat(seenByRecipient).containsEntry("fanpageId", page).containsEntry("senderId", null);
+        // A second manager of the same Fanpage gets the same PENDING request, not a duplicate.
+        ResponseEntity<Map<String, Object>> again = post(colleague, "/api/chat/requests", Map.of("recipientId", user, "fanpageId", page));
+        assertThat(again.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(data(again)).containsEntry("id", requestId);
+        List<Map<String, Object>> incoming = list(get(user, "/api/chat/requests?box=incoming")).stream()
+                .filter(view -> page.equals(view.get("fanpageId"))).toList();
+        assertThat(incoming).singleElement().satisfies(view -> assertThat(view).containsEntry("senderId", null));
 
         String conversationId = (String) data(post(user, "/api/chat/requests/" + requestId + "/accept", Map.of())).get("conversationId");
+        assertThat(conversationId).isEqualTo("dm-page:" + page + ":" + user);
         Conversation conversation = mongo.findById(conversationId, Conversation.class);
         assertThat(conversation.getFanpageId()).isEqualTo(page);
-        try (Client m = connect(manager); Client u = connect(user)) {
-            m.send(conversationId, "Fanpage xin chào", "c-4");
-            assertThat(u.messages.poll(5, TimeUnit.SECONDS)).containsEntry("content", "Fanpage xin chào");
+        assertThat(conversation.getParticipantIds()).containsExactlyInAnyOrder(page, user);
+        assertThat(post(colleague, "/api/chat/requests", Map.of("recipientId", user, "fanpageId", page)).getBody())
+                .containsEntry("code", "CHAT_ALREADY_OPEN");
 
-            // The manager lost the role: the Fanpage side is refused, nothing is delivered.
+        try (Client m = connect(manager); Client c = connect(colleague); Client u = connect(user)) {
+            m.send(conversationId, "Fanpage xin chào", "c-4");
+            Map<String, Object> received = u.messages.poll(5, TimeUnit.SECONDS);
+            assertThat(received).containsEntry("content", "Fanpage xin chào").containsEntry("senderId", page)
+                    .doesNotContainKey("actingUserId");
+            assertThat(c.messages.poll(5, TimeUnit.SECONDS)).containsEntry("senderId", page);
+            assertThat(m.messages.poll(5, TimeUnit.SECONDS)).containsEntry("senderId", page);
+
+            // The other manager takes over the same conversation.
+            c.send(conversationId, "Bên mình hỗ trợ tiếp nhé", "c-5");
+            assertThat(u.messages.poll(5, TimeUnit.SECONDS)).containsEntry("senderId", page);
+
+            // Nothing the user can read names a manager.
+            String seenByUser = String.valueOf(get(user, "/api/chat/conversations").getBody())
+                    + get(user, "/api/chat/conversations/" + conversationId + "/messages").getBody();
+            assertThat(seenByUser).contains(page).doesNotContain(manager).doesNotContain(colleague);
+
+            // The manager is removed from the Fanpage: no more reading, writing or live delivery.
             when(fanpages.chatAccess(page, manager)).thenReturn(new ChatFanpageClient.ChatAccess(true, false));
-            m.send(conversationId, "vẫn còn quyền?", "c-5");
-            assertThat(m.errors.poll(5, TimeUnit.SECONDS)).containsEntry("code", "FANPAGE_CHAT_NOT_ALLOWED");
+            when(fanpages.chatManagers(page)).thenReturn(List.of(colleague));
+            m.messages.clear();
+            c.messages.clear();
+            m.send(conversationId, "vẫn còn quyền?", "c-6");
+            assertThat(m.errors.poll(5, TimeUnit.SECONDS)).containsEntry("status", 403);
             assertThat(u.messages.poll(500, TimeUnit.MILLISECONDS)).isNull();
+
+            u.send(conversationId, "Cảm ơn shop", "c-7");
+            assertThat(c.messages.poll(5, TimeUnit.SECONDS)).containsEntry("content", "Cảm ơn shop");
+            assertThat(m.messages.poll(500, TimeUnit.MILLISECONDS)).isNull();
         }
+        assertThat(get(manager, "/api/chat/conversations/" + conversationId + "/messages").getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(get(manager, "/api/chat/conversations?fanpageId=" + page).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(String.valueOf(get(manager, "/api/chat/conversations").getBody())).doesNotContain(conversationId);
+        assertThat(list(get(colleague, "/api/chat/conversations?fanpageId=" + page)))
+                .extracting(view -> view.get("id")).containsExactly(conversationId);
     }
 
     @Test

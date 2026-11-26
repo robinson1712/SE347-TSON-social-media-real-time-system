@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -91,25 +92,66 @@ class DirectChatAccessTest {
 
     @Test
     void fanpageConversationNeedsTheAcceptedRequestAndACurrentManager() {
-        Conversation conv = conversation("dm-page", "page", "req-1", "manager", "u");
+        Conversation conv = conversation("dm-page:page:u", "page", "req-1", "page", "u");
         when(relationships.get("manager", "u")).thenReturn(new Relationship(false, false));
-        when(relationships.get("u", "manager")).thenReturn(new Relationship(false, false));
         when(requests.findById("req-1")).thenReturn(Optional.of(request("req-1", "page", ChatRequestStatus.ACCEPTED)));
         when(fanpages.chatAccess("page", "manager")).thenReturn(new ChatFanpageClient.ChatAccess(true, true));
 
-        assertThatCode(() -> access.requireCanSend(conv, "manager")).doesNotThrowAnyException();
-        assertThatCode(() -> access.requireCanSend(conv, "u")).doesNotThrowAnyException();
+        // The manager writes as the Fanpage; the user writes as themselves.
+        assertThat(access.requireCanSend(conv, "manager")).isEqualTo("page");
+        assertThat(access.requireCanSend(conv, "u")).isEqualTo("u");
 
-        // The manager lost their role: the Fanpage side can no longer write, the user still can.
+        // The manager lost their role: the Fanpage side is closed to them, the user can still write.
         when(fanpages.chatAccess("page", "manager")).thenReturn(new ChatFanpageClient.ChatAccess(true, false));
-        assertCode(() -> access.requireCanSend(conv, "manager"), DirectChatAccess.FANPAGE_CHAT_NOT_ALLOWED);
-        assertThatCode(() -> access.requireCanSend(conv, "u")).doesNotThrowAnyException();
+        assertThatThrownBy(() -> access.requireCanSend(conv, "manager")).isInstanceOf(ForbiddenException.class);
+        assertThat(access.requireCanSend(conv, "u")).isEqualTo("u");
 
         // A request for another Fanpage, or one that is not ACCEPTED, does not open this conversation.
         when(requests.findById("req-1")).thenReturn(Optional.of(request("req-1", "other-page", ChatRequestStatus.ACCEPTED)));
         assertCode(() -> access.requireCanSend(conv, "u"), DirectChatAccess.CHAT_REQUEST_REQUIRED);
         when(requests.findById("req-1")).thenReturn(Optional.of(request("req-1", "page", ChatRequestStatus.PENDING)));
         assertCode(() -> access.requireCanSend(conv, "u"), DirectChatAccess.CHAT_REQUEST_REQUIRED);
+    }
+
+    @Test
+    void anyCurrentManagerTakesOverAndAFormerManagerCanNeitherReadNorWrite() {
+        Conversation conv = conversation("dm-page:page:u", "page", "req-1", "page", "u");
+        when(requests.findById("req-1")).thenReturn(Optional.of(request("req-1", "page", ChatRequestStatus.ACCEPTED)));
+        when(relationships.get(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq("u")))
+                .thenReturn(new Relationship(false, false));
+        // "manager" sent the request; "colleague" manages the same Fanpage now; "former" was removed.
+        when(fanpages.chatAccess("page", "colleague")).thenReturn(new ChatFanpageClient.ChatAccess(true, true));
+        when(fanpages.chatAccess("page", "former")).thenReturn(new ChatFanpageClient.ChatAccess(true, false));
+        when(fanpages.chatAccess("page", "stranger")).thenReturn(new ChatFanpageClient.ChatAccess(true, false));
+
+        assertThat(access.requireMember(conv, "colleague")).isEqualTo("page");
+        assertThat(access.requireCanSend(conv, "colleague")).isEqualTo("page");
+        assertThatThrownBy(() -> access.requireMember(conv, "former")).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> access.requireCanSend(conv, "former")).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> access.requireMember(conv, "stranger")).isInstanceOf(ForbiddenException.class);
+
+        // Fanpage no longer Official: even a role holder is out.
+        when(fanpages.chatAccess("page", "colleague")).thenReturn(new ChatFanpageClient.ChatAccess(false, true));
+        assertThatThrownBy(() -> access.requireMember(conv, "colleague")).isInstanceOf(ForbiddenException.class);
+
+        // fanpage-service down: fail closed.
+        when(fanpages.chatAccess("page", "colleague")).thenThrow(new RuntimeException("down"));
+        assertThatThrownBy(() -> access.requireMember(conv, "colleague"))
+                .isInstanceOf(com.socialapp.common.exception.ServiceUnavailableException.class);
+    }
+
+    @Test
+    void newMessagesReachTheUserAndTheCurrentManagersOnly() {
+        Conversation conv = conversation("dm-page:page:u", "page", "req-1", "page", "u");
+        when(fanpages.chatManagers("page")).thenReturn(List.of("colleague", "owner"));
+        assertThat(access.deliveryTargets(conv)).containsExactly("u", "colleague", "owner");
+
+        // Lookup failure: the stored message still reaches the user; nobody else is guessed.
+        when(fanpages.chatManagers("page")).thenThrow(new RuntimeException("down"));
+        assertThat(access.deliveryTargets(conv)).containsExactly("u");
+
+        Conversation personal = conversation("dm:a:b", null, null, "a", "b");
+        assertThat(access.deliveryTargets(personal)).containsExactly("a", "b");
     }
 
     @Test

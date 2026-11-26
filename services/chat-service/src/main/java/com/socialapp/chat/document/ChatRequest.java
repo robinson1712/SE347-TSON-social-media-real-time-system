@@ -39,7 +39,10 @@ public class ChatRequest {
     /** Set when the request was sent on behalf of an Official Fanpage. */
     private String fanpageId;
 
-    /** {@code user:<senderId>} or {@code page:<fanpageId>:<senderId>}; one PENDING request per key and recipient. */
+    /**
+     * {@code user:<senderId>} or {@code page:<fanpageId>}; one PENDING request per key and recipient.
+     * A Fanpage request is keyed by the Fanpage alone, so two of its managers cannot both ask the same person.
+     */
     private String senderKey;
 
     private String recipientId;
@@ -55,6 +58,6 @@ public class ChatRequest {
     private Instant respondedAt;
 
     public static String senderKey(String senderId, String fanpageId) {
-        return fanpageId == null ? "user:" + senderId : "page:" + fanpageId + ":" + senderId;
+        return fanpageId == null ? "user:" + senderId : "page:" + fanpageId;
     }
 }

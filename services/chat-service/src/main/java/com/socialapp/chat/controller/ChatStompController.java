@@ -77,15 +77,14 @@ public class ChatStompController {
         Conversation conversation = conversationRepository.findById(request.conversationId())
                 .orElseThrow(() -> new ResourceNotFoundException("Conversation not found: " + request.conversationId()));
 
-        if (!conversation.getParticipantIds().contains(senderId)) {
-            throw new ForbiddenException("Sender is not a participant of this conversation");
-        }
-        // PB-54 Block and PB-34 chat-request rules, checked before anything is stored or broadcast.
-        access.requireCanSend(conversation, senderId);
+        // Membership, PB-54 Block and PB-34 chat-request rules, checked before anything is stored or
+        // broadcast. A Fanpage manager writes as the Fanpage, so the other side never sees their own id.
+        String identity = access.requireCanSend(conversation, senderId);
 
         Message message = Message.builder()
                 .conversationId(conversation.getId())
-                .senderId(senderId)
+                .senderId(identity)
+                .actingUserId(identity.equals(senderId) ? null : senderId)
                 .content(request.content())
                 .mediaUrl(request.mediaUrl())
                 .sentAt(Instant.now())
@@ -102,16 +101,21 @@ public class ChatStompController {
         String recipientId = null;
         if (conversation.getType() == ConversationType.PRIVATE) {
             recipientId = conversation.getParticipantIds().stream()
-                    .filter(id -> !id.equals(senderId))
+                    .filter(id -> !id.equals(identity))
                     .findFirst()
                     .orElse(null);
+            if (recipientId != null && recipientId.equals(conversation.getFanpageId())) {
+                // Written to a Fanpage: there is no personal recipient to notify.
+                recipientId = null;
+            }
         }
 
-        MessageEvent event = new MessageEvent(saved.getId(), conversation.getId(), senderId, recipientId, preview, Instant.now());
+        MessageEvent event = new MessageEvent(saved.getId(), conversation.getId(), identity, recipientId, preview, Instant.now());
         kafkaTemplate.send(KafkaTopics.MESSAGE, conversation.getId(), event);
 
-        for (String participantId : conversation.getParticipantIds()) {
-            messagingTemplate.convertAndSendToUser(participantId, "/queue/messages", saved);
+        // Fanpage conversations go to the current managers only; a removed manager gets nothing new.
+        for (String targetId : access.deliveryTargets(conversation)) {
+            messagingTemplate.convertAndSendToUser(targetId, "/queue/messages", saved);
         }
     }
 

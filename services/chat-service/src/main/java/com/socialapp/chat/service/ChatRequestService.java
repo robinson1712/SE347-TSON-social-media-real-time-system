@@ -148,8 +148,9 @@ public class ChatRequestService {
 
     /**
      * Opens the conversation. Repeating an accept returns the same conversation; accepting a
-     * rejected request is refused. Block and Fanpage rights are checked again at this point, so
-     * an old request cannot open a channel the sender is no longer allowed to have.
+     * rejected request is refused. Block and the Fanpage's Official status are checked again at this
+     * point, so an old request cannot open a channel that is no longer allowed. A Fanpage request
+     * opens the Fanpage's conversation, which its current managers take over.
      */
     public View accept(String requestId, String recipientId) {
         ChatRequest request = forRecipient(requestId, recipientId);
@@ -158,7 +159,7 @@ public class ChatRequestService {
         }
         access.requireNotBlocked(request.getSenderId(), recipientId);
         if (request.getFanpageId() != null) {
-            access.requireFanpageSender(request.getFanpageId(), request.getSenderId());
+            access.requireOfficialFanpage(request.getFanpageId(), request.getSenderId());
         }
         boolean decidedNow = false;
         if (request.getStatus() == ChatRequestStatus.PENDING) {
@@ -173,8 +174,9 @@ public class ChatRequestService {
                 }
             }
         }
-        Conversation conversation = chatService.openPrivate(request.getSenderId(), recipientId,
-                request.getFanpageId(), request.getId());
+        Conversation conversation = request.getFanpageId() == null
+                ? chatService.openPrivate(request.getSenderId(), recipientId)
+                : chatService.openFanpage(request.getFanpageId(), recipientId, request.getId());
         store.attachConversation(request.getId(), conversation.getId());
         request.setConversationId(conversation.getId());
         if (decidedNow) {

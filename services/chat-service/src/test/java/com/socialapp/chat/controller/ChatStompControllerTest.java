@@ -102,6 +102,20 @@ class ChatStompControllerTest {
     void setUp() {
         kafkaTemplate = mock(KafkaTemplate.class);
         controller = new ChatStompController(conversationRepository, messageRepository, messagingTemplate, kafkaTemplate, access);
+        org.mockito.Mockito.lenient().when(access.requireCanSend(any(), anyString()))
+                .thenAnswer(ChatStompControllerTest::participantOnly);
+        org.mockito.Mockito.lenient().when(access.deliveryTargets(any()))
+                .thenAnswer(call -> ((Conversation) call.getArgument(0)).getParticipantIds());
+    }
+
+    /** Default membership rule of the mocked access check: participants act as themselves. */
+    static Object participantOnly(org.mockito.invocation.InvocationOnMock call) {
+        Conversation conversation = call.getArgument(0);
+        String userId = call.getArgument(1);
+        if (!conversation.getParticipantIds().contains(userId)) {
+            throw new ForbiddenException("Not a participant of this conversation");
+        }
+        return userId;
     }
 
     private Conversation conversation(String id, ConversationType type, List<String> participantIds) {
@@ -164,6 +178,43 @@ class ChatStompControllerTest {
 
         verify(messagingTemplate, times(1)).convertAndSendToUser(eq("alice"), eq("/queue/messages"), any(Message.class));
         verify(messagingTemplate, times(1)).convertAndSendToUser(eq("bob"), eq("/queue/messages"), any(Message.class));
+    }
+
+    @Test
+    void pb34_managerWritesAsTheFanpageAndOnlyCurrentManagersReceiveReplies() throws Exception {
+        Conversation conv = conversation("dm-page:page:u", ConversationType.PRIVATE, List.of("page", "u"));
+        conv.setFanpageId("page");
+        when(conversationRepository.findById("dm-page:page:u")).thenReturn(Optional.of(conv));
+        when(messageRepository.save(any(Message.class))).thenAnswer(inv -> inv.getArgument(0));
+        org.mockito.Mockito.doReturn("page").when(access).requireCanSend(conv, "m");
+        org.mockito.Mockito.doReturn(List.of("u", "colleague")).when(access).deliveryTargets(conv);
+
+        controller.sendMessage(new ChatSendRequest("dm-page:page:u", "xin chào", null), new StompPrincipal("m"));
+
+        ArgumentCaptor<Message> saved = ArgumentCaptor.forClass(Message.class);
+        verify(messageRepository).save(saved.capture());
+        assertThat(saved.getValue().getSenderId()).isEqualTo("page");
+        assertThat(saved.getValue().getActingUserId()).isEqualTo("m");
+        // What clients receive never carries the manager's own id.
+        String json = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
+                .writeValueAsString(saved.getValue());
+        assertThat(json).doesNotContain("\"m\"").doesNotContain("actingUserId");
+        ArgumentCaptor<MessageEvent> event = ArgumentCaptor.forClass(MessageEvent.class);
+        verify(kafkaTemplate).send(eq(KafkaTopics.MESSAGE), eq("dm-page:page:u"), event.capture());
+        assertThat(event.getValue().senderId()).isEqualTo("page");
+        assertThat(event.getValue().recipientId()).isEqualTo("u");
+        verify(messagingTemplate).convertAndSendToUser(eq("u"), eq("/queue/messages"), any(Message.class));
+        verify(messagingTemplate).convertAndSendToUser(eq("colleague"), eq("/queue/messages"), any(Message.class));
+        verify(messagingTemplate, never()).convertAndSendToUser(eq("m"), eq("/queue/messages"), any());
+        verify(messagingTemplate, never()).convertAndSendToUser(eq("page"), anyString(), any());
+
+        // The user's reply has no personal recipient to notify and goes to the current managers only.
+        org.mockito.Mockito.clearInvocations(kafkaTemplate, messagingTemplate);
+        controller.sendMessage(new ChatSendRequest("dm-page:page:u", "cảm ơn", null), new StompPrincipal("u"));
+        verify(kafkaTemplate).send(eq(KafkaTopics.MESSAGE), eq("dm-page:page:u"), event.capture());
+        assertThat(event.getValue().senderId()).isEqualTo("u");
+        assertThat(event.getValue().recipientId()).isNull();
+        verify(messagingTemplate, never()).convertAndSendToUser(eq("m"), anyString(), any());
     }
 
     @Test

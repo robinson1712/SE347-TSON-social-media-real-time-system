@@ -71,7 +71,7 @@ class ChatRequestServiceTest {
         verify(kafka).send(eq(KafkaTopics.CHAT_REQUEST), eq("u"), event.capture());
         assertThat(((ChatRequestEvent) event.getValue()).eventId()).isEqualTo(result.request().id() + ":PENDING");
         verify(messaging).convertAndSendToUser(eq("u"), eq(ChatRequestService.UPDATES_DESTINATION), any());
-        verify(chatService, never()).openPrivate(any(), any(), any(), any());
+        verify(chatService, never()).openPrivate(any(), any());
     }
 
     @Test
@@ -146,7 +146,7 @@ class ChatRequestServiceTest {
         when(requests.findById("req-1")).thenReturn(Optional.of(pending), Optional.of(accepted));
         when(store.decide("req-1", "u", ChatRequestStatus.ACCEPTED, NOW)).thenReturn(Optional.of(accepted));
         Conversation conversation = Conversation.builder().id("dm:s:u").type(ConversationType.PRIVATE).build();
-        when(chatService.openPrivate("s", "u", null, "req-1")).thenReturn(conversation);
+        when(chatService.openPrivate("s", "u")).thenReturn(conversation);
 
         var first = service.accept("req-1", "u");
         var second = service.accept("req-1", "u");
@@ -171,7 +171,7 @@ class ChatRequestServiceTest {
         assertThat(service.reject("req-1", "u").status()).isEqualTo(ChatRequestStatus.REJECTED);
         assertThat(service.reject("req-1", "u").status()).isEqualTo(ChatRequestStatus.REJECTED);
         assertCode(() -> service.accept("req-1", "u"), "CHAT_REQUEST_REJECTED");
-        verify(chatService, never()).openPrivate(any(), any(), any(), any());
+        verify(chatService, never()).openPrivate(any(), any());
         verify(kafka, never()).send(anyString(), anyString(), any());
     }
 
@@ -182,7 +182,7 @@ class ChatRequestServiceTest {
         when(store.decide("req-1", "u", ChatRequestStatus.ACCEPTED, NOW)).thenReturn(Optional.empty());
 
         assertCode(() -> service.accept("req-1", "u"), "CHAT_REQUEST_REJECTED");
-        verify(chatService, never()).openPrivate(any(), any(), any(), any());
+        verify(chatService, never()).openPrivate(any(), any());
     }
 
     @Test
@@ -206,14 +206,59 @@ class ChatRequestServiceTest {
         doThrow(new ForbiddenException("blocked", DirectChatAccess.BLOCKED)).when(access).requireNotBlocked("s", "u");
         assertThatThrownBy(() -> service.accept("req-1", "u")).isInstanceOf(ForbiddenException.class);
 
-        // A Fanpage that lost its Official status, or a sender who no longer manages it, cannot open a channel.
+        // A Fanpage that lost its Official status cannot open a channel.
         ChatRequest fanpageRequest = pending("req-2", "m", "page");
         when(requests.findById("req-2")).thenReturn(Optional.of(fanpageRequest));
-        doThrow(new ForbiddenException("no", DirectChatAccess.FANPAGE_CHAT_NOT_ALLOWED)).when(access).requireFanpageSender("page", "m");
+        doThrow(new ForbiddenException("no", DirectChatAccess.FANPAGE_CHAT_NOT_ALLOWED)).when(access).requireOfficialFanpage("page", "m");
         assertThatThrownBy(() -> service.accept("req-2", "u")).isInstanceOf(ForbiddenException.class);
 
         verify(store, never()).decide(anyString(), anyString(), any(), any());
-        verify(chatService, never()).openPrivate(any(), any(), any(), any());
+        verify(chatService, never()).openPrivate(any(), any());
+        verify(chatService, never()).openFanpage(any(), any(), any());
+    }
+
+    @Test
+    void fanpageRequestsAreKeyedByTheFanpageSoASecondManagerGetsTheSamePendingRequest() {
+        ChatRequest first = pending("req-p", "m1", "page");
+        assertThat(first.getSenderKey()).isEqualTo("page:page");
+        when(requests.findFirstBySenderKeyAndRecipientIdAndStatus("page:page", "u", ChatRequestStatus.PENDING))
+                .thenReturn(Optional.of(first));
+
+        var second = service.send("m2", "u", "page");
+
+        assertThat(second.created()).isFalse();
+        assertThat(second.request().id()).isEqualTo("req-p");
+        // m2 does not learn which colleague sent it either.
+        assertThat(second.request().senderId()).isNull();
+        verify(requests, never()).insert(any(ChatRequest.class));
+    }
+
+    @Test
+    void anotherManagerCannotOpenASecondConversationOnceTheFanpageRequestWasAccepted() {
+        when(requests.findFirstBySenderKeyAndRecipientIdAndStatus("page:page", "u", ChatRequestStatus.ACCEPTED))
+                .thenReturn(Optional.of(copy(pending("req-p", "m1", "page"), ChatRequestStatus.ACCEPTED)));
+
+        assertCode(() -> service.send("m2", "u", "page"), "CHAT_ALREADY_OPEN");
+        verify(requests, never()).insert(any(ChatRequest.class));
+    }
+
+    @Test
+    void acceptingAFanpageRequestOpensTheFanpageConversationWithoutTheManagerId() {
+        ChatRequest pending = pending("req-p", "m", "page");
+        ChatRequest accepted = copy(pending, ChatRequestStatus.ACCEPTED);
+        when(requests.findById("req-p")).thenReturn(Optional.of(pending));
+        when(store.decide("req-p", "u", ChatRequestStatus.ACCEPTED, NOW)).thenReturn(Optional.of(accepted));
+        Conversation conversation = Conversation.builder().id("dm-page:page:u").type(ConversationType.PRIVATE)
+                .participantIds(new java.util.ArrayList<>(List.of("page", "u"))).fanpageId("page").build();
+        when(chatService.openFanpage("page", "u", "req-p")).thenReturn(conversation);
+
+        var view = service.accept("req-p", "u");
+
+        assertThat(view.conversationId()).isEqualTo("dm-page:page:u");
+        assertThat(view.senderId()).isNull();
+        // The sender's manager role is not required any more: the Fanpage's current managers take over.
+        verify(access, never()).requireFanpageSender(anyString(), anyString());
+        verify(chatService, never()).openPrivate(any(), any());
     }
 
     private static ChatRequest pending(String id, String senderId, String fanpageId) {
