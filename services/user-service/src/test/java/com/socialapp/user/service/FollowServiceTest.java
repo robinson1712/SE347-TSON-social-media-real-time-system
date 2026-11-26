@@ -63,6 +63,37 @@ class FollowServiceTest {
     }
 
     @Test
+    void pb65_followEventIsSentOnlyAfterTheTransactionCommits() {
+        when(followRepository.existsByFollowerIdAndFolloweeId("user-1", "user-2")).thenReturn(false);
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            followService.follow("user-1", "user-2");
+            verify(kafkaTemplate, never()).send(any(String.class), any());
+
+            org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
+            verify(kafkaTemplate).send(eq(KafkaTopics.FOLLOW), any(FollowEvent.class));
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void pb65_rolledBackFollowSendsNoEvent() {
+        when(followRepository.existsByFollowerIdAndFolloweeId("user-1", "user-2")).thenReturn(false);
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            followService.follow("user-1", "user-2");
+            org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(sync -> sync.afterCompletion(
+                            org.springframework.transaction.support.TransactionSynchronization.STATUS_ROLLED_BACK));
+            verify(kafkaTemplate, never()).send(any(String.class), any());
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
     void follow_alreadyFollowing_isIdempotent_noSaveNoEvent() {
         when(followRepository.existsByFollowerIdAndFolloweeId("user-1", "user-2")).thenReturn(true);
 

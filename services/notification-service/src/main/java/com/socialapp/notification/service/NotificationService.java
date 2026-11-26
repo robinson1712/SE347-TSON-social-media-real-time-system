@@ -1,11 +1,12 @@
 package com.socialapp.notification.service;
 
-import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.exception.ResourceNotFoundException;
+import com.socialapp.common.exception.UnauthorizedException;
 import com.socialapp.notification.document.Notification;
 import com.socialapp.notification.document.NotificationType;
 import com.socialapp.notification.repository.NotificationRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -15,29 +16,13 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.util.List;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class NotificationService {
 
     private final NotificationRepository notificationRepository;
     private final SimpMessagingTemplate messagingTemplate;
-
-    public Notification createAndPush(String recipientId, String actorId, NotificationType type,
-                                       String targetType, String targetId, String message) {
-        Notification notification = Notification.builder()
-                .recipientId(recipientId)
-                .actorId(actorId)
-                .type(type)
-                .targetType(targetType)
-                .targetId(targetId)
-                .message(message)
-                .read(false)
-                .createdAt(Instant.now())
-                .build();
-        Notification saved = notificationRepository.save(notification);
-        messagingTemplate.convertAndSendToUser(recipientId, "/queue/notifications", saved);
-        return saved;
-    }
 
     /**
      * Idempotent notification creation keyed by {@code sourceEventId}. Replayed or
@@ -68,7 +53,13 @@ public class NotificationService {
                 .build();
         try {
             Notification saved = notificationRepository.save(notification);
-            messagingTemplate.convertAndSendToUser(recipientId, "/queue/notifications", saved);
+            try {
+                messagingTemplate.convertAndSendToUser(recipientId, "/queue/notifications", saved);
+            } catch (RuntimeException pushFailed) {
+                // Stored already; the client finds it on its next reload. A retry must not store it twice.
+                log.warn("WebSocket push failed for notification {} to {}: {}",
+                        saved.getId(), recipientId, pushFailed.toString());
+            }
             return saved;
         } catch (DuplicateKeyException ex) {
             if (sourceEventId != null && !sourceEventId.isBlank()) {
@@ -79,35 +70,66 @@ public class NotificationService {
     }
 
     public Page<Notification> getMyNotifications(String userId, Pageable pageable) {
-        return notificationRepository.findByRecipientIdOrderByCreatedAtDesc(userId, pageable);
+        return notificationRepository.findByRecipientIdOrderByCreatedAtDesc(requireUser(userId), pageable);
     }
 
+    /**
+     * PB-65 AC1/AC4: only the owner can mark a notification read; anyone else gets the same 404 as
+     * for a missing id. Marking an already-read notification again changes nothing. Other open tabs
+     * of the same account are told to reload their state.
+     */
     public Notification markRead(String id, String userId) {
-        Notification notification = notificationRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Notification not found: " + id));
-        if (!notification.getRecipientId().equals(userId)) {
-            throw new ForbiddenException("Cannot modify another user's notification");
+        Notification notification = owned(id, userId);
+        if (notification.isRead()) {
+            return notification;
         }
         notification.setRead(true);
-        return notificationRepository.save(notification);
+        Notification saved = notificationRepository.save(notification);
+        pushReadSync(userId, List.of(id));
+        return saved;
     }
 
     public void markAllRead(String userId) {
-        List<Notification> unread = notificationRepository.findByRecipientIdAndReadFalse(userId);
+        List<Notification> unread = notificationRepository.findByRecipientIdAndReadFalse(requireUser(userId));
+        if (unread.isEmpty()) {
+            return;
+        }
         unread.forEach(n -> n.setRead(true));
         notificationRepository.saveAll(unread);
+        pushReadSync(userId, unread.stream().map(Notification::getId).toList());
     }
 
     public long unreadCount(String userId) {
-        return notificationRepository.countByRecipientIdAndReadFalse(userId);
+        return notificationRepository.countByRecipientIdAndReadFalse(requireUser(userId));
     }
 
     public void delete(String id, String userId) {
-        Notification notification = notificationRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Notification not found: " + id));
-        if (!notification.getRecipientId().equals(userId)) {
-            throw new ForbiddenException("Cannot modify another user's notification");
+        notificationRepository.delete(owned(id, userId));
+    }
+
+    /** Sent on the notification queue; clients reload their list and unread count when they receive it. */
+    public record ReadSync(String type, List<String> ids) {
+        static final String TYPE = "READ_SYNC";
+    }
+
+    private void pushReadSync(String userId, List<String> ids) {
+        try {
+            messagingTemplate.convertAndSendToUser(userId, "/queue/notifications", new ReadSync(ReadSync.TYPE, ids));
+        } catch (RuntimeException pushFailed) {
+            // The read state is already stored; other tabs pick it up on their next reload.
+            log.warn("READ_SYNC push failed for {}: {}", userId, pushFailed.toString());
         }
-        notificationRepository.delete(notification);
+    }
+
+    private Notification owned(String id, String userId) {
+        return notificationRepository.findByIdAndRecipientId(id, requireUser(userId))
+                .orElseThrow(() -> new ResourceNotFoundException("Notification not found: " + id));
+    }
+
+    private static String requireUser(String userId) {
+        if (userId == null || userId.isBlank()) {
+            throw new UnauthorizedException("Authentication required");
+        }
+        return userId;
     }
 }
