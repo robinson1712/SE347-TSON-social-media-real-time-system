@@ -22,7 +22,7 @@ public class ReactionTargetAccessService {
             throw new ResourceNotFoundException("Reaction target not found");
         }
         if (!access.accessible()) {
-            throw new ForbiddenException("You do not have permission to interact with this content");
+            throw new ForbiddenException("You do not have permission to interact with this content", "PERMISSION_DENIED");
         }
         return access;
     }

@@ -21,7 +21,7 @@ public class CommentTargetAccessService {
             throw new ResourceNotFoundException("Comment target not found");
         }
         if (!result.accessible()) {
-            throw new ForbiddenException("You do not have permission to view or comment on this content");
+            throw new ForbiddenException("You do not have permission to view or comment on this content", "PERMISSION_DENIED");
         }
         return result;
     }
