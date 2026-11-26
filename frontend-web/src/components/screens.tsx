@@ -12,6 +12,7 @@ import {
 } from "react";
 import { useSocial } from "@/components/social-provider";
 import { canViewPostByRelationship, isAcceptedFriend, isBlockedRelation } from "@/lib/relationships";
+import { selectVisibleSavedPosts } from "@/lib/saved-posts";
 import { motion, useAnimationControls } from "motion/react";
 import { PostCard } from "@/components/post-card";
 import { ChangePasswordForm } from "@/components/change-password-form";
@@ -738,6 +739,7 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
     friends,
     following,
     saved,
+    loadSavedPosts,
     loadProfile,
     toggleFollow,
   } = useSocial();
@@ -800,13 +802,22 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
   }, [contentMotion, tab]);
   const person = people.find((person) => person.id === profileId);
   const isSelf = person?.id === self.id;
+  useEffect(() => {
+    if (isSelf && tab === "saved") {
+      void run("saved", loadSavedPosts);
+    }
+  }, [isSelf, tab, loadSavedPosts, run]);
   const ownPosts =
     isSelf || profileStatus === "ready"
       ? posts.filter((post) => post.authorId === person?.id)
       : [];
   const list =
     tab === "saved" && isSelf
-      ? posts.filter((post) => saved.includes(post.id))
+      ? selectVisibleSavedPosts(
+          saved,
+          posts,
+          (post) => canViewPostByRelationship(post, self.id, friends, blocked, relationships),
+        )
       : ownPosts.filter((post) => canViewPostByRelationship(post, self.id, friends, blocked, relationships));
   const iBlocked = !!person && blocked.includes(person.id);
   const relationBlocked = !!person && !isSelf && isBlockedRelation(person.id, blocked, relationships);
@@ -1314,6 +1325,96 @@ export function SettingsScreen() {
         <ActionFeedback {...mediaAction} />
       </section>
       <ChangePasswordForm />
+    </Screen>
+  );
+}
+
+export function SavedScreen() {
+  const {
+    self,
+    posts,
+    saved,
+    friends,
+    blocked,
+    relationships,
+    loadSavedPosts,
+  } = useSocial();
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<{
+    attempt: number;
+    status: "loading" | "ready" | "error";
+    error: string;
+  }>({ attempt: -1, status: "loading", error: "" });
+
+  useEffect(() => {
+    let active = true;
+    loadSavedPosts()
+      .then(() => {
+        if (active) setState({ attempt, status: "ready", error: "" });
+      })
+      .catch((cause) => {
+        if (active) {
+          setState({
+            attempt,
+            status: "error",
+            error: cause instanceof Error ? cause.message : "Không tải được danh sách bài viết đã lưu.",
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [attempt, loadSavedPosts]);
+
+  const loading = state.attempt !== attempt || state.status === "loading";
+  const visibleSaved = selectVisibleSavedPosts(
+    saved,
+    posts,
+    (post) => canViewPostByRelationship(post, self.id, friends, blocked, relationships),
+  );
+
+  return (
+    <Screen>
+      <div className="mb-4 flex items-center justify-between gap-2">
+        <p className="muted" data-testid="saved-count">
+          {loading ? "Đang đồng bộ danh sách đã lưu…" : `${visibleSaved.length} bài viết đã lưu`}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          data-testid="saved-refresh"
+          disabled={loading}
+          onClick={() => setAttempt((value) => value + 1)}
+        >
+          Làm mới
+        </Button>
+      </div>
+      {loading ? (
+        <p role="status" data-testid="saved-loading">
+          Đang tải danh sách bài viết đã lưu…
+        </p>
+      ) : state.status === "error" ? (
+        <div className="empty-state" role="alert" data-testid="saved-error">
+          <p>{state.error}</p>
+          <Button
+            type="button"
+            data-testid="saved-retry"
+            onClick={() => setAttempt((value) => value + 1)}
+          >
+            Thử lại
+          </Button>
+        </div>
+      ) : visibleSaved.length ? (
+        <div id="savedPosts" data-testid="saved-list">
+          {visibleSaved.map((post) => (
+            <PostCard key={post.id} post={post} />
+          ))}
+        </div>
+      ) : (
+        <Empty title="Chưa có bài viết nào được lưu">
+          Nhấn Lưu trên bài viết bạn có quyền xem để mở lại tại đây.
+        </Empty>
+      )}
     </Screen>
   );
 }

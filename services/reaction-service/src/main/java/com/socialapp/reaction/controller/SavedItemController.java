@@ -13,6 +13,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -31,6 +32,11 @@ public class SavedItemController {
         return ResponseEntity.ok(ApiResponse.success("Saved", savedItemService.save(request)));
     }
 
+    @PostMapping
+    public ResponseEntity<ApiResponse<SavedItem>> savePost(@RequestBody SaveItemRequest request) {
+        return save(request);
+    }
+
     @DeleteMapping
     public ResponseEntity<ApiResponse<Void>> unsave(
             @RequestParam TargetType targetType,
@@ -46,15 +52,17 @@ public class SavedItemController {
         return ResponseEntity.ok(ApiResponse.success(savedItemService.getMine(targetType, targetId).orElse(null)));
     }
 
-    /** All of the current user's saved items across every target type,
+    /** All of the current user's currently readable saved items across every target type,
      * newest first — the "Đã lưu" page renders each row by fetching the
      * underlying post by (targetType, targetId), same pattern PostCard
      * already uses to render a shared post's preview. */
-    @GetMapping("/mine")
+    @GetMapping({"", "/mine"})
     public ResponseEntity<ApiResponse<PageResponse<SavedItem>>> listMine(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(Math.max(1, size), 100);
+        Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "createdAt"));
         return ResponseEntity.ok(ApiResponse.success(PageResponse.from(savedItemService.listMine(pageable))));
     }
 }

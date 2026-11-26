@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Heart, MessageCircle, MoreHorizontal, Send, Share2 } from "lucide-react";
+import { Bookmark, Heart, MessageCircle, MoreHorizontal, Send, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -145,6 +145,27 @@ export function PostCard({
   const likeRef = useRef<HTMLButtonElement>(null),
     reactionRef = useRef<HTMLDivElement>(null);
   const selected = reactions.find((r) => r[0] === post.reaction);
+  const isSaved = saved.includes(post.id);
+  async function handleToggleSave() {
+    const desiredSaved = !isSaved;
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    setPending("save");
+    setActionError("");
+    setActionErrorCode("");
+    try {
+      const confirmed = await toggleSave(post.id, desiredSaved);
+      setToast(confirmed ? "Đã lưu bài viết." : "Đã bỏ lưu bài viết.");
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "Không thể cập nhật trạng thái lưu. Vui lòng thử lại.";
+      setActionError(message);
+      setActionErrorCode(cause instanceof ApiError && cause.code ? cause.code : "");
+      setToast(message, true);
+    } finally {
+      pendingRef.current = false;
+      setPending("");
+    }
+  }
   function withPostSource(media: Attachment, layoutId: string): Attachment & {
     layoutId: string;
   } {
@@ -322,16 +343,11 @@ export function PostCard({
             <DropdownMenuItem onSelect={copyLink}>Copy Link</DropdownMenuItem>
             <DropdownMenuItem
               disabled={!!pending}
-              onSelect={async () => {
-                if (!await runAction("save", () => toggleSave(post.id))) return;
-                setToast(
-                  saved.includes(post.id)
-                    ? "Post removed from saved"
-                    : "Post saved",
-                );
+              onSelect={() => {
+                void handleToggleSave();
               }}
             >
-              {saved.includes(post.id) ? "Unsave Post" : "Save Post"}
+              {isSaved ? "Unsave Post" : "Save Post"}
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setDialog("report")}>
               Report
@@ -629,7 +645,35 @@ export function PostCard({
             )}
           </PopoverContent>
         </Popover>
+        <Button
+          type="button"
+          variant="ghost"
+          className={`action-btn save-btn${isSaved ? " saved" : ""}`}
+          data-testid="post-save-btn"
+          data-saved={isSaved ? "true" : "false"}
+          aria-pressed={isSaved}
+          aria-label={isSaved ? "Bỏ lưu bài viết" : "Lưu bài viết"}
+          disabled={!!pending}
+          onClick={() => void handleToggleSave()}
+        >
+          <Bookmark className="action-svg" aria-hidden="true" fill={isSaved ? "currentColor" : "none"} />
+          <span className="btn-text">
+            {pending === "save"
+              ? isSaved ? "Đang bỏ lưu…" : "Đang lưu…"
+              : isSaved ? "Đã lưu" : "Lưu"}
+          </span>
+        </Button>
       </div>
+      {actionError && dialog === null && (
+        <p
+          role="alert"
+          className="post-action-error mt-2 text-sm text-destructive"
+          data-testid="post-action-error"
+          data-error-code={actionErrorCode || undefined}
+        >
+          {actionError}
+        </p>
+      )}
       <Dialog
         open={dialog !== null}
         onOpenChange={(open) => {

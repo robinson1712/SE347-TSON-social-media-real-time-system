@@ -303,17 +303,49 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       if (method === 'DELETE') { comment.deleted = true; comment.updatedAt = stamp(); return null; }
     }
     if (path === '/api/reactions/summary' && method === 'GET') { const result = {}; for (const r of state.reactions.filter(r => r.targetType === query.get('targetType') && r.targetId === query.get('targetId'))) result[r.type] = (result[r.type] || 0) + 1; return { counts: result, total: Object.values(result).reduce((a, b) => a + b, 0) }; }
-    if (['/api/reactions', '/api/reactions/me', '/api/saved', '/api/saved/me', '/api/saved/mine'].includes(path)) {
-      const collection = path.startsWith('/api/reactions') ? 'reactions' : 'saved';
-      if (path.endsWith('/mine') && method === 'GET') return page(state[collection].filter(r => r.userId === actor), query);
-      const existing = state[collection].find(pair);
+    if (['/api/reactions', '/api/reactions/me'].includes(path)) {
+      const existing = state.reactions.find(pair);
       if (path.endsWith('/me') && method === 'GET') return existing || null;
-      if (method === 'DELETE') { state[collection] = state[collection].filter(r => !pair(r)); if (collection === 'reactions') counts(query.get('targetType'), query.get('targetId')); return null; }
+      if (method === 'DELETE') { state.reactions = state.reactions.filter(r => !pair(r)); counts(query.get('targetType'), query.get('targetId')); return null; }
       if (method === 'PUT') {
-        const content = target(body.targetType, body.targetId); if (collection === 'reactions') valid(['LIKE', 'LOVE', 'HAHA', 'WOW', 'SAD', 'ANGRY'].includes(body.type), 'Invalid reaction');
-        if (existing) { if (collection === 'reactions') existing.type = body.type; return existing; }
-        const row = { id: id(collection === 'saved' ? 'saved' : 'reaction'), ...body, targetOwnerId: content.authorId, userId: actor, createdAt: stamp() };
-        state[collection].unshift(row); if (collection === 'reactions') counts(body.targetType, body.targetId); return row;
+        const content = target(body.targetType, body.targetId); valid(['LIKE', 'LOVE', 'HAHA', 'WOW', 'SAD', 'ANGRY'].includes(body.type), 'Invalid reaction');
+        if (existing) { existing.type = body.type; return existing; }
+        const row = { id: id('reaction'), ...body, targetOwnerId: content.authorId, userId: actor, createdAt: stamp() };
+        state.reactions.unshift(row); counts(body.targetType, body.targetId); return row;
+      }
+    }
+    if (['/api/saved', '/api/saved/me', '/api/saved/mine'].includes(path)) {
+      const checkSavedAccess = (targetType, targetId) => {
+        if (targetType === 'POST') {
+          const post = state.posts.find(p => p.id === targetId);
+          if (!post) return { exists: false, accessible: false, content: null };
+          return { exists: true, accessible: canReadPost(post, actor), content: post };
+        }
+        if (targetType === 'COMMENT') {
+          const comment = state.comments.find(c => c.id === targetId && !c.deleted);
+          if (!comment) return { exists: false, accessible: false, content: null };
+          const parent = comment.targetType === 'POST' ? state.posts.find(p => p.id === comment.targetId) : null;
+          return { exists: true, accessible: Boolean(parent && canReadPost(parent, actor)), content: comment };
+        }
+        return { exists: false, accessible: false, content: null };
+      };
+      if ((path === '/api/saved/mine' || path === '/api/saved') && method === 'GET') {
+        return page(state.saved.filter(r => r.userId === actor && checkSavedAccess(r.targetType, r.targetId).accessible), query);
+      }
+      const targetType = body.targetType || query.get('targetType');
+      const targetId = typeof (body.targetId || query.get('targetId')) === 'string' ? (body.targetId || query.get('targetId')).trim() : '';
+      valid(targetType && targetId, 'targetType and targetId are required', 400);
+      const savedPair = item => item.targetType === targetType && item.targetId === targetId && item.userId === actor;
+      if (method === 'DELETE') { state.saved = state.saved.filter(r => !savedPair(r)); return null; }
+      const access = checkSavedAccess(targetType, targetId);
+      if (!access.exists) throw Object.assign(new Error('Reaction target not found'), { status: 404, code: 'RESOURCE_NOT_FOUND' });
+      if (!access.accessible) throw Object.assign(new Error('You do not have permission to interact with this content'), { status: 403, code: 'PERMISSION_DENIED' });
+      const existing = state.saved.find(savedPair);
+      if (path === '/api/saved/me' && method === 'GET') return existing || null;
+      if (path === '/api/saved' && (method === 'PUT' || method === 'POST')) {
+        if (existing) return existing;
+        const row = { id: id('saved'), targetType, targetId, targetOwnerId: access.content.authorId, userId: actor, createdAt: stamp() };
+        state.saved.unshift(row); return row;
       }
     }
     if (path === '/api/moderation/reports/mine' && method === 'GET') return page(state.reports.filter(r => r.reporterId === actor), query);

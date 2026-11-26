@@ -46,3 +46,4 @@ export type FriendshipDto = { id: string; requesterId: string; addresseeId: stri
 export type RelationshipState = "NONE" | "PENDING_SENT" | "PENDING_RECEIVED" | "FRIENDS";
 export type FriendshipStatusDto = { status: RelationshipState; friendshipId: string | null; blocked?: boolean };
 export type FollowStatusDto = { following: boolean; followerCount?: number; followingCount?: number };
+export type SavedItemDto = { id: string; targetType: string; targetId: string; targetOwnerId?: string | null; userId?: string; createdAt?: string };

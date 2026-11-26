@@ -18,8 +18,11 @@ public class ReactionTargetAccessService {
     private final CommentAccessClient commentAccessClient;
 
     public ContentAccessResponse requireReadable(TargetType type, String targetId, String viewerId) {
+        if (type == null || targetId == null || targetId.isBlank()) {
+            throw new ResourceNotFoundException("Reaction target not found");
+        }
         ContentAccessResponse access = check(type, targetId, viewerId);
-        if (!access.exists()) {
+        if (access == null || !access.exists()) {
             throw new ResourceNotFoundException("Reaction target not found");
         }
         if (!access.accessible()) {
@@ -40,7 +43,7 @@ public class ReactionTargetAccessService {
     /** A user may always take back their own reaction unless the Place is closed (no new events then). */
     public void requireNotClosed(TargetType type, String targetId, String viewerId) {
         ContentAccessResponse access = check(type, targetId, viewerId);
-        if (access.exists() && access.interactionClosed()) {
+        if (access != null && access.exists() && access.interactionClosed()) {
             throw CodedApiException.placeClosed();
         }
     }
