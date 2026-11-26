@@ -76,6 +76,23 @@ class RelationshipBlockUnitTest {
         verify(kafkaTemplate, never()).send(any(String.class), any());
     }
 
+    /** PB-54 AC1/AC4: the blocked user cannot use Follow or a friend request to rebuild a relation. */
+    @Test
+    void pb54_blockedUserCannotFollowOrSendFriendRequestInEitherDirection() {
+        when(blockRepository.existsEitherDirection(any(String.class), any(String.class))).thenReturn(true);
+        when(friendshipRepository.findAnyBetween(any(String.class), any(String.class))).thenReturn(java.util.Optional.empty());
+
+        for (String[] pair : new String[][]{{"B", "A"}, {"A", "B"}}) {
+            assertThatThrownBy(() -> followService.follow(pair[0], pair[1])).isInstanceOf(ConflictException.class);
+            assertThatThrownBy(() -> friendshipService.sendFriendRequest(pair[0], pair[1])).isInstanceOf(ConflictException.class);
+        }
+        verify(followRepository, never()).save(any());
+        verify(friendshipRepository, never()).save(any());
+        verify(followRepository, never()).delete(any());
+        verify(kafkaTemplate, never()).send(any(String.class), any());
+        verify(kafkaTemplate, never()).send(any(String.class), any(), any());
+    }
+
     @Test
     void follow_blankUser_throwsUnauthorized() {
         assertThatThrownBy(() -> followService.follow("   ", "user-2"))

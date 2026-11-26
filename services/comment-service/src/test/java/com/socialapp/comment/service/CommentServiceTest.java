@@ -50,6 +50,47 @@ class CommentServiceTest {
     private CommentRepository commentRepository;
     @Mock
     private CommentTargetAccessService targetAccessService;
+    @Mock
+    private CommentBlockGuard blockGuard;
+
+    @Test
+    void pb54_replyToCommentOfUserWhoBlockedMeIsRejectedWithoutSaveOrEvent() {
+        CurrentUserContext.setForTests("user-b", List.of("USER"));
+        when(commentRepository.findByIdAndDeletedFalse("parent-1"))
+                .thenReturn(Optional.of(existingComment("parent-1", "user-a", "post-1")));
+        Mockito.doThrow(new ForbiddenException("blocked")).when(blockGuard).requireNotBlocked("user-a", "user-b");
+
+        assertThatThrownBy(() -> commentService.createComment(new CreateCommentRequest(
+                TargetType.POST, "post-1", "post-owner-1", "reply", "parent-1")))
+                .isInstanceOf(ForbiddenException.class);
+        verify(commentRepository, never()).save(any());
+        verify(kafkaTemplate, never()).send(any(), any(), any());
+    }
+
+    @Test
+    void pb54_reactionAccessToBlockedCommentAuthorIsClosedButCommentIsKept() {
+        Comment byA = existingComment("c-a", "user-a", "post-1");
+        when(commentRepository.findByIdAndDeletedFalse("c-a")).thenReturn(Optional.of(byA));
+        when(targetAccessService.check(TargetType.POST, "post-1", "user-b")).thenReturn(new ContentAccessResponse(true, true, "post-owner-1"));
+        when(blockGuard.blocked("user-a", "user-b")).thenReturn(true);
+
+        ContentAccessResponse access = commentService.reactionAccess("c-a", "user-b");
+        assertThat(access.exists()).isTrue();
+        assertThat(access.accessible()).isFalse();
+        assertThat(byA.isDeleted()).isFalse();
+        verify(commentRepository, never()).save(any());
+    }
+
+    @Test
+    void pb54_blockGuardFailsClosed() {
+        var client = mock(com.socialapp.comment.client.CommentRelationshipClient.class);
+        var guard = new CommentBlockGuard(client);
+        when(client.get("a", "b")).thenThrow(new RuntimeException("down"));
+        assertThat(guard.blocked("a", "b")).isTrue();
+        when(client.get("a", "c")).thenReturn(new com.socialapp.comment.client.CommentRelationshipClient.Relationship(false, false));
+        assertThat(guard.blocked("a", "c")).isFalse();
+        assertThat(guard.blocked("a", "")).isFalse();
+    }
 
     private KafkaTemplate<String, Object> kafkaTemplate;
     private CommentService commentService;
@@ -57,7 +98,7 @@ class CommentServiceTest {
     @BeforeEach
     void setUp() {
         kafkaTemplate = mock(KafkaTemplate.class);
-        commentService = new CommentService(commentRepository, kafkaTemplate, targetAccessService);
+        commentService = new CommentService(commentRepository, kafkaTemplate, targetAccessService, blockGuard);
         lenient().when(targetAccessService.requireReadable(any(), any(), any()))
                 .thenReturn(new ContentAccessResponse(true, true, "post-owner-1"));
         lenient().when(targetAccessService.requireWritable(any(), any(), any()))
