@@ -162,7 +162,8 @@ class PostMigrationPostgresTest {
                         mock(com.socialapp.post.client.PostMediaClient.class),
                         mock(com.socialapp.post.client.PostAccountClient.class),
                         mock(com.socialapp.post.client.PostRelationshipClient.class),
-                        new ObjectMapper().findAndRegisterModules());
+                        new ObjectMapper().findAndRegisterModules(),
+                        new com.socialapp.post.repository.PlaceSummaryRepository(jdbc, schema));
                 var mvc = MockMvcBuilders.standaloneSetup(new PostController(service, new ObjectMapper().findAndRegisterModules(), linkedPosts))
                         .setControllerAdvice(new com.socialapp.post.controller.PostPayloadExceptionHandler(), new GlobalExceptionHandler())
                         .build();

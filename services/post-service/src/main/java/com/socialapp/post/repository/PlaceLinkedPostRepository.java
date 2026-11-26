@@ -157,6 +157,12 @@ public class PlaceLinkedPostRepository {
         }
     }
 
+    /** Soft removal: the row, its votes and the creation ledger stay for audit and cooldown. */
+    public void markDeleted(String id, Instant now) {
+        jdbc.update("update " + schema + "posts set publish_status = 'DELETED', version = version + 1, updated_at = ? where id = ?",
+                java.sql.Timestamp.from(now), id);
+    }
+
     public List<String> mediaUrls(String id) {
         return jdbc.queryForList("select media_url from " + schema + "post_media_urls where post_id=?", String.class, id);
     }

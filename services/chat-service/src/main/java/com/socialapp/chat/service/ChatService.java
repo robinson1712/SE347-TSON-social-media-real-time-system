@@ -32,6 +32,7 @@ public class ChatService {
     private final ConversationRepository conversationRepository;
     private final MessageRepository messageRepository;
     private final StringRedisTemplate redisTemplate;
+    private final ChatBlockGuard blockGuard;
 
     public Conversation createConversation(List<String> participantIds) {
         String currentUserId = CurrentUserContext.getUserId();
@@ -45,6 +46,8 @@ public class ChatService {
             Iterator<String> it = distinct.iterator();
             String a = it.next();
             String b = it.next();
+            // PB-54: no new 1–1 conversation across a Block; the old one stays readable via getConversations/getMessages.
+            blockGuard.requireNotBlocked(a, b);
             Optional<Conversation> existing = conversationRepository.findPrivateConversation(a, b);
             if (existing.isPresent()) {
                 return existing.get();
