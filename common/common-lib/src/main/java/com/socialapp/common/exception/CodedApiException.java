@@ -28,6 +28,11 @@ public class CodedApiException extends ApiException {
         return details;
     }
 
+    /** 403 with a stable code, for actions the caller is not allowed to perform on this content. */
+    public static CodedApiException permissionDenied(String message) {
+        return new CodedApiException(HttpStatus.FORBIDDEN, "PERMISSION_DENIED", message);
+    }
+
     /** 409 for any new write on content whose Place no longer accepts interactions. */
     public static CodedApiException placeClosed() {
         return new CodedApiException(HttpStatus.CONFLICT, "PLACE_CLOSED",

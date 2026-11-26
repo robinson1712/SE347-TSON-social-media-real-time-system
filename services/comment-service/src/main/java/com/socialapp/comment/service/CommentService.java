@@ -1,5 +1,6 @@
 package com.socialapp.comment.service;
 
+import com.socialapp.comment.dto.CommentView;
 import com.socialapp.comment.dto.CreateCommentRequest;
 import com.socialapp.comment.dto.UpdateCommentRequest;
 import com.socialapp.comment.entity.Comment;
@@ -9,7 +10,7 @@ import com.socialapp.common.enums.TargetType;
 import com.socialapp.common.event.CommentCreatedEvent;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.exception.BadRequestException;
-import com.socialapp.common.exception.ForbiddenException;
+import com.socialapp.common.exception.CodedApiException;
 import com.socialapp.common.exception.ResourceNotFoundException;
 import com.socialapp.common.exception.UnauthorizedException;
 import com.socialapp.common.moderation.ProfanityFilter;
@@ -31,15 +32,18 @@ public class CommentService {
     private final CommentTargetAccessService targetAccessService;
     private final CommentBlockGuard blockGuard;
 
-    public Comment createComment(CreateCommentRequest request) {
-        if (request.targetType() == null) {
+    /**
+     * PB-64: {@code targetOwnerId} is still accepted for existing clients but no longer required
+     * or trusted; the owner always comes from post-service. Read-only anonymous readers, outsiders
+     * and blocked users get 403 PERMISSION_DENIED, a closed Place 409 PLACE_CLOSED, and nothing is
+     * stored or published in either case.
+     */
+    public CommentView createComment(CreateCommentRequest request) {
+        if (request == null || request.targetType() == null) {
             throw new BadRequestException("targetType is required");
         }
         if (request.targetId() == null || request.targetId().isBlank()) {
             throw new BadRequestException("targetId is required");
-        }
-        if (request.targetOwnerId() == null || request.targetOwnerId().isBlank()) {
-            throw new BadRequestException("targetOwnerId is required");
         }
         if (request.content() == null || request.content().isBlank()) {
             throw new BadRequestException("content must not be blank");
@@ -47,14 +51,15 @@ public class CommentService {
         rejectIfProfane(request.content());
 
         String authorId = CurrentUserContext.getUserId();
-        if (authorId == null) {
+        if (authorId == null || authorId.isBlank()) {
             throw new UnauthorizedException("Authentication required");
         }
         ContentAccessResponse target = targetAccessService.requireWritable(
                 request.targetType(), request.targetId(), authorId);
 
-        if (request.parentCommentId() != null && !request.parentCommentId().isBlank()) {
-            Comment parent = findActiveComment(request.parentCommentId());
+        String parentCommentId = blankToNull(request.parentCommentId());
+        if (parentCommentId != null) {
+            Comment parent = findActiveComment(parentCommentId);
             if (parent.getTargetType() != request.targetType()
                     || !parent.getTargetId().equals(request.targetId())) {
                 throw new BadRequestException("Reply parent must belong to the same content target");
@@ -67,7 +72,7 @@ public class CommentService {
                 .targetId(request.targetId())
                 .authorId(authorId)
                 .targetOwnerId(target.ownerId())
-                .parentCommentId(request.parentCommentId())
+                .parentCommentId(parentCommentId)
                 .content(request.content())
                 .build();
 
@@ -78,20 +83,25 @@ public class CommentService {
                 saved.getTargetOwnerId(), saved.getParentCommentId(), Instant.now());
         kafkaTemplate.send(KafkaTopics.COMMENT_CREATED, saved.getId(), event);
 
-        return saved;
+        return CommentView.of(saved);
     }
 
-    public Page<Comment> getTopLevelComments(TargetType targetType, String targetId, Pageable pageable) {
-        targetAccessService.requireReadable(targetType, targetId, CurrentUserContext.getUserId());
+    /** Top-level comments, newest first. Anonymous readers of a FRIENDS REVIEW get anonymised items. */
+    public Page<CommentView> getTopLevelComments(TargetType targetType, String targetId, Pageable pageable) {
+        ContentAccessResponse access = targetAccessService.requireReadable(
+                targetType, targetId, CurrentUserContext.getUserId());
         return commentRepository.findByTargetTypeAndTargetIdAndParentCommentIdIsNullAndDeletedFalseOrderByCreatedAtDesc(
-                targetType, targetId, pageable);
+                targetType, targetId, pageable).map(comment -> project(comment, access));
     }
 
-    public Page<Comment> getReplies(String parentCommentId, Pageable pageable) {
+    /** Replies of one comment, oldest first, under the same read rule as their post. */
+    public Page<CommentView> getReplies(String parentCommentId, Pageable pageable) {
         Comment parent = findActiveComment(parentCommentId);
-        targetAccessService.requireReadable(parent.getTargetType(), parent.getTargetId(), CurrentUserContext.getUserId());
+        ContentAccessResponse access = targetAccessService.requireReadable(
+                parent.getTargetType(), parent.getTargetId(), CurrentUserContext.getUserId());
         return commentRepository.findByParentCommentIdAndTargetTypeAndTargetIdAndDeletedFalseOrderByCreatedAtAsc(
-                parentCommentId, parent.getTargetType(), parent.getTargetId(), pageable);
+                parentCommentId, parent.getTargetType(), parent.getTargetId(), pageable)
+                .map(comment -> project(comment, access));
     }
 
     /** Internal viewer-aware lookup so reactions on comments inherit their parent content's privacy. */
@@ -100,10 +110,12 @@ public class CommentService {
                 .map(comment -> {
                     ContentAccessResponse target = targetAccessService.check(
                             comment.getTargetType(), comment.getTargetId(), viewerId);
-                    // PB-54: a Block with the comment author closes access; PB-50: a closed Place closes interactions.
-                    return new ContentAccessResponse(target.exists(), target.exists() && target.accessible()
-                            && !blockGuard.blocked(comment.getAuthorId(), viewerId), comment.getAuthorId(),
-                            target.interactionClosed());
+                    // PB-54: a Block with the comment author closes access; PB-50: a closed Place closes
+                    // interactions; PB-64: an anonymous reader stays read-only and never learns the commenter.
+                    boolean full = target.exists() && target.accessible()
+                            && !blockGuard.blocked(comment.getAuthorId(), viewerId);
+                    return new ContentAccessResponse(target.exists(), full, full ? comment.getAuthorId() : null,
+                            target.interactionClosed(), target.anonymousOnly());
                 })
                 .orElseGet(() -> new ContentAccessResponse(false, false, null));
     }
@@ -122,24 +134,27 @@ public class CommentService {
         return comment;
     }
 
-    public Comment updateComment(String id, UpdateCommentRequest request) {
+    public CommentView updateComment(String id, UpdateCommentRequest request) {
         Comment comment = getOwnedActiveComment(id);
         String currentUserId = CurrentUserContext.getUserId();
         if (!comment.getAuthorId().equals(currentUserId)) {
-            throw new ForbiddenException("Only the author can edit this comment");
+            throw CodedApiException.permissionDenied("Only the author can edit this comment");
+        }
+        if (request == null || request.content() == null || request.content().isBlank()) {
+            throw new BadRequestException("content must not be blank");
         }
         targetAccessService.requireWritable(comment.getTargetType(), comment.getTargetId(), currentUserId);
         rejectIfProfane(request.content());
         comment.setContent(request.content());
         comment.setUpdatedAt(Instant.now());
-        return commentRepository.save(comment);
+        return CommentView.of(commentRepository.save(comment));
     }
 
     public void deleteComment(String id) {
         Comment comment = getOwnedActiveComment(id);
         String currentUserId = CurrentUserContext.getUserId();
         if (!comment.getAuthorId().equals(currentUserId)) {
-            throw new ForbiddenException("Only the author can delete this comment");
+            throw CodedApiException.permissionDenied("Only the author can delete this comment");
         }
         comment.setDeleted(true);
         comment.setUpdatedAt(Instant.now());
@@ -153,6 +168,14 @@ public class CommentService {
             comment.setUpdatedAt(Instant.now());
             commentRepository.save(comment);
         });
+    }
+
+    private static CommentView project(Comment comment, ContentAccessResponse access) {
+        return access.anonymousOnly() ? CommentView.anonymous(comment) : CommentView.of(comment);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
     }
 
     private void rejectIfProfane(String content) {
