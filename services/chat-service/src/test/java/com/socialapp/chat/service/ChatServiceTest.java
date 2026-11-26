@@ -49,16 +49,17 @@ class ChatServiceTest {
     @Mock
     private MessageRepository messageRepository;
     @Mock
-    private ChatBlockGuard blockGuard;
+    private DirectChatAccess access;
 
     @Test
     void pb54_createPrivateConversationAcrossBlock_isRejectedButHistoryStaysReadable() {
         CurrentUserContext.setForTests("bob", List.of("USER"));
-        org.mockito.Mockito.doThrow(new ForbiddenException("blocked")).when(blockGuard).requireNotBlocked(anyString(), anyString());
+        org.mockito.Mockito.doThrow(new ForbiddenException("blocked")).when(access).requireCanOpenPersonal(anyString(), anyString());
 
         assertThatThrownBy(() -> chatService.createConversation(List.of("alice")))
                 .isInstanceOf(ForbiddenException.class);
         verify(conversationRepository, never()).save(any());
+        verify(conversationRepository, never()).insert(any(Conversation.class));
 
         Conversation old = conversation("conv-1", ConversationType.PRIVATE, List.of("alice", "bob"));
         when(conversationRepository.findById("conv-1")).thenReturn(Optional.of(old));
@@ -68,27 +69,13 @@ class ChatServiceTest {
         verify(messageRepository, never()).delete(any());
     }
 
-    @Test
-    void pb54_blockGuardFailsClosedAndPassesWhenNotBlocked() {
-        var client = mock(com.socialapp.chat.client.ChatRelationshipClient.class);
-        var guard = new ChatBlockGuard(client);
-        when(client.get("a", "b")).thenReturn(new com.socialapp.chat.client.ChatRelationshipClient.Relationship(true, false));
-        assertThatThrownBy(() -> guard.requireNotBlocked("a", "b")).isInstanceOf(ForbiddenException.class);
-        when(client.get("a", "c")).thenReturn(new com.socialapp.chat.client.ChatRelationshipClient.Relationship(false, true));
-        guard.requireNotBlocked("a", "c");
-        when(client.get("a", "d")).thenThrow(new RuntimeException("user-service down"));
-        assertThatThrownBy(() -> guard.requireNotBlocked("a", "d"))
-                .isInstanceOf(com.socialapp.common.exception.ServiceUnavailableException.class);
-        guard.requireNotBlocked("a", "a"); // self, never looked up
-    }
-
     private StringRedisTemplate redisTemplate;
     private ChatService chatService;
 
     @BeforeEach
     void setUp() {
         redisTemplate = mock(StringRedisTemplate.class);
-        chatService = new ChatService(conversationRepository, messageRepository, redisTemplate, blockGuard);
+        chatService = new ChatService(conversationRepository, messageRepository, redisTemplate, access);
     }
 
     @AfterEach
@@ -121,13 +108,15 @@ class ChatServiceTest {
     void createConversation_noExistingPrivateConversation_createsNewOne() {
         CurrentUserContext.setForTests("alice", List.of("USER"));
         when(conversationRepository.findPrivateConversation(anyString(), anyString())).thenReturn(Optional.empty());
-        when(conversationRepository.save(any(Conversation.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(conversationRepository.insert(any(Conversation.class))).thenAnswer(inv -> inv.getArgument(0));
 
         Conversation result = chatService.createConversation(List.of("bob"));
 
         assertThat(result.getType()).isEqualTo(ConversationType.PRIVATE);
         assertThat(result.getParticipantIds()).containsExactlyInAnyOrder("alice", "bob");
-        verify(conversationRepository).save(any(Conversation.class));
+        assertThat(result.getId()).isEqualTo("dm:alice:bob");
+        verify(access).requireCanOpenPersonal("alice", "bob");
+        verify(conversationRepository).insert(any(Conversation.class));
     }
 
     @Test
@@ -140,6 +129,8 @@ class ChatServiceTest {
         assertThat(result.getType()).isEqualTo(ConversationType.GROUP);
         assertThat(result.getParticipantIds()).containsExactlyInAnyOrder("alice", "bob", "carol");
         verify(conversationRepository, never()).findPrivateConversation(anyString(), anyString());
+        verify(access).requireFriends("alice", "bob");
+        verify(access).requireFriends("alice", "carol");
         verify(conversationRepository).save(any(Conversation.class));
     }
 
@@ -147,7 +138,7 @@ class ChatServiceTest {
     void createConversation_callerOmittedFromRequest_isStillIncludedAsParticipant() {
         CurrentUserContext.setForTests("alice", List.of("USER"));
         when(conversationRepository.findPrivateConversation(anyString(), anyString())).thenReturn(Optional.empty());
-        when(conversationRepository.save(any(Conversation.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(conversationRepository.insert(any(Conversation.class))).thenAnswer(inv -> inv.getArgument(0));
 
         // Request lists only "bob" — caller "alice" must still end up a participant.
         Conversation result = chatService.createConversation(List.of("bob"));

@@ -84,6 +84,9 @@ public class FanpageVerificationService {
     /** Internal answer for PB-27 / PB-21: is this Fanpage official for that Place, and does the user manage it. */
     public record PlaceAccess(boolean officialForPlace, boolean manager) {}
 
+    /** Whether userId may open chat requests on behalf of fanpageId (PB-34). */
+    public record ChatAccess(boolean official, boolean manager) {}
+
     /** AC1 / AC5: stores a PENDING request bound to one Place; grants nothing. */
     public View submit(String fanpageId, SubmitRequest request) {
         String actor = requireUser();
@@ -171,6 +174,12 @@ public class FanpageVerificationService {
                 .map(grant -> grant.getFanpageId().equals(fanpageId)).orElse(false);
         boolean manager = userId != null && !userId.isBlank() && hasRole(fanpageId, userId, MANAGERS);
         return new PlaceAccess(official, manager);
+    }
+
+    public ChatAccess chatAccess(String fanpageId, String userId) {
+        boolean official = fanpageId != null && !fanpageId.isBlank() && officials.existsByFanpageId(fanpageId);
+        boolean manager = official && userId != null && !userId.isBlank() && hasRole(fanpageId, userId, MANAGERS);
+        return new ChatAccess(official, manager);
     }
 
     private FanpageVerification decide(FanpageVerification verification, VerificationStatus status, String adminId, String reason) {

@@ -3,11 +3,14 @@ package com.socialapp.chat.controller;
 import com.socialapp.chat.document.Conversation;
 import com.socialapp.chat.document.ConversationType;
 import com.socialapp.chat.document.Message;
+import com.socialapp.chat.dto.ChatSendError;
 import com.socialapp.chat.dto.ChatSendRequest;
+import com.socialapp.chat.service.DirectChatAccess;
 import com.socialapp.chat.repository.ConversationRepository;
 import com.socialapp.chat.repository.MessageRepository;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.event.MessageEvent;
+import com.socialapp.common.exception.ApiException;
 import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.ResourceNotFoundException;
@@ -27,16 +30,33 @@ import java.time.Instant;
 public class ChatStompController {
 
     private static final int PREVIEW_MAX_LENGTH = 100;
+    public static final String ERRORS_DESTINATION = "/queue/errors";
 
     private final ConversationRepository conversationRepository;
     private final MessageRepository messageRepository;
     private final SimpMessagingTemplate messagingTemplate;
     private final KafkaTemplate<String, Object> kafkaTemplate;
-    private final com.socialapp.chat.service.ChatBlockGuard blockGuard;
+    private final DirectChatAccess access;
 
+    /**
+     * A refused message is never stored or broadcast. The sender gets the reason on
+     * /user/queue/errors so the UI can keep the draft instead of showing it as sent (PB-34/PB-35).
+     */
     @MessageMapping("/chat.send")
     public void sendMessage(ChatSendRequest request, Principal principal) {
         String senderId = principal.getName();
+        try {
+            send(request, senderId);
+        } catch (ApiException refused) {
+            messagingTemplate.convertAndSendToUser(senderId, ERRORS_DESTINATION, new ChatSendError(
+                    request == null ? null : request.conversationId(),
+                    request == null ? null : request.clientMessageId(),
+                    refused.getStatus().value(), refused.getCode(), refused.getMessage()));
+            throw refused;
+        }
+    }
+
+    private void send(ChatSendRequest request, String senderId) {
 
         if (request == null || request.conversationId() == null || request.conversationId().isBlank()
                 || request.conversationId().length() > 128) {
@@ -60,12 +80,8 @@ public class ChatStompController {
         if (!conversation.getParticipantIds().contains(senderId)) {
             throw new ForbiddenException("Sender is not a participant of this conversation");
         }
-        if (conversation.getType() == ConversationType.PRIVATE) {
-            // PB-54: checked before anything is stored or broadcast.
-            for (String participantId : conversation.getParticipantIds()) {
-                blockGuard.requireNotBlocked(senderId, participantId);
-            }
-        }
+        // PB-54 Block and PB-34 chat-request rules, checked before anything is stored or broadcast.
+        access.requireCanSend(conversation, senderId);
 
         Message message = Message.builder()
                 .conversationId(conversation.getId())

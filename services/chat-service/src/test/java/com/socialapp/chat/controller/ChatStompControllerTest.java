@@ -54,14 +54,14 @@ class ChatStompControllerTest {
     @Mock
     private SimpMessagingTemplate messagingTemplate;
     @Mock
-    private com.socialapp.chat.service.ChatBlockGuard blockGuard;
+    private com.socialapp.chat.service.DirectChatAccess access;
 
     @Test
     void pb54_sendOnExistingPrivateConversationAfterBlock_storesAndBroadcastsNothing() {
         Conversation conv = conversation("conv-1", ConversationType.PRIVATE, List.of("alice", "bob"));
         when(conversationRepository.findById("conv-1")).thenReturn(Optional.of(conv));
         org.mockito.Mockito.doThrow(new com.socialapp.common.exception.ForbiddenException("blocked"))
-                .when(blockGuard).requireNotBlocked("bob", "alice");
+                .when(access).requireCanSend(conv, "bob");
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> controller.sendMessage(
                         new ChatSendRequest("conv-1", "still there?", null), new StompPrincipal("bob")))
@@ -70,8 +70,29 @@ class ChatStompControllerTest {
         verify(messageRepository, never()).save(any());
         verify(conversationRepository, never()).save(any());
         verify(kafkaTemplate, never()).send(anyString(), anyString(), any());
-        verify(messagingTemplate, never()).convertAndSendToUser(anyString(), anyString(), any());
+        verify(messagingTemplate, never()).convertAndSendToUser(anyString(), eq("/queue/messages"), any());
         assertThat(conv.getParticipantIds()).containsExactly("alice", "bob"); // conversation itself is untouched
+    }
+
+    @Test
+    void pb34_messageBeforeTheRequestIsAccepted_isRefusedWithAReasonForTheSenderOnly() {
+        Conversation conv = conversation("conv-legacy", ConversationType.PRIVATE, List.of("stranger", "bob"));
+        when(conversationRepository.findById("conv-legacy")).thenReturn(Optional.of(conv));
+        org.mockito.Mockito.doThrow(new ForbiddenException("Send a chat request first",
+                        com.socialapp.chat.service.DirectChatAccess.CHAT_REQUEST_REQUIRED))
+                .when(access).requireCanSend(conv, "stranger");
+
+        assertThatThrownBy(() -> controller.sendMessage(
+                new ChatSendRequest("conv-legacy", "hi", null, "draft-7"), new StompPrincipal("stranger")))
+                .isInstanceOf(ForbiddenException.class);
+
+        ArgumentCaptor<Object> error = ArgumentCaptor.forClass(Object.class);
+        verify(messagingTemplate).convertAndSendToUser(eq("stranger"), eq(ChatStompController.ERRORS_DESTINATION), error.capture());
+        assertThat(error.getValue()).isEqualTo(new com.socialapp.chat.dto.ChatSendError(
+                "conv-legacy", "draft-7", 403, "CHAT_REQUEST_REQUIRED", "Send a chat request first"));
+        verify(messagingTemplate, never()).convertAndSendToUser(eq("bob"), anyString(), any());
+        verify(messageRepository, never()).save(any());
+        verify(kafkaTemplate, never()).send(anyString(), anyString(), any());
     }
 
     private KafkaTemplate<String, Object> kafkaTemplate;
@@ -80,7 +101,7 @@ class ChatStompControllerTest {
     @BeforeEach
     void setUp() {
         kafkaTemplate = mock(KafkaTemplate.class);
-        controller = new ChatStompController(conversationRepository, messageRepository, messagingTemplate, kafkaTemplate, blockGuard);
+        controller = new ChatStompController(conversationRepository, messageRepository, messagingTemplate, kafkaTemplate, access);
     }
 
     private Conversation conversation(String id, ConversationType type, List<String> participantIds) {
@@ -103,7 +124,7 @@ class ChatStompControllerTest {
 
         verify(messageRepository, never()).save(any());
         verify(kafkaTemplate, never()).send(anyString(), anyString(), any());
-        verify(messagingTemplate, never()).convertAndSendToUser(anyString(), anyString(), any());
+        verify(messagingTemplate, never()).convertAndSendToUser(anyString(), eq("/queue/messages"), any());
     }
 
     @Test

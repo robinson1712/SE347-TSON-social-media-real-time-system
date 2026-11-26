@@ -199,6 +199,22 @@ class FanpageVerificationServiceTest {
         return List.of(new EvidenceInput(EvidenceKind.SPACE, "m-" + System.nanoTime()), new EvidenceInput(EvidenceKind.MENU, "m-menu"));
     }
 
+    @Test
+    void pb34_chatAccessRequiresOfficialFanpageAndManagerRole() {
+        when(officials.existsByFanpageId("page-a")).thenReturn(true);
+        when(officials.existsByFanpageId("page-u")).thenReturn(false);
+        role("page-a", "owner-a", AdminRole.OWNER);
+        role("page-u", "owner-u", AdminRole.OWNER);
+
+        assertThat(service.chatAccess("page-a", "owner-a")).isEqualTo(new FanpageVerificationService.ChatAccess(true, true));
+        role("page-a", "editor-a", AdminRole.EDITOR);
+        assertThat(service.chatAccess("page-a", "editor-a").manager()).isTrue();
+        assertThat(service.chatAccess("page-a", "stranger").manager()).isFalse();
+        // An unverified Fanpage never gets a chat sender, whatever the caller's role.
+        assertThat(service.chatAccess("page-u", "owner-u")).isEqualTo(new FanpageVerificationService.ChatAccess(false, false));
+        assertThat(service.chatAccess("", "owner-a").official()).isFalse();
+    }
+
     private void role(String page, String user, AdminRole role) {
         when(admins.findByPageIdAndUserId(page, user)).thenReturn(Optional.of(PageAdmin.builder().pageId(page).userId(user).role(role).build()));
     }

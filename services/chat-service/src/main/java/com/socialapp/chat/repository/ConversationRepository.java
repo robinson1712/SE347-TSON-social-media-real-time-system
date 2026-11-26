@@ -11,6 +11,10 @@ public interface ConversationRepository extends MongoRepository<Conversation, St
 
     List<Conversation> findByParticipantIdsContaining(String userId);
 
-    @Query("{ 'type': 'PRIVATE', 'participantIds': { $all: [?0, ?1], $size: 2 } }")
+    /** A personal 1–1 conversation; Fanpage conversations between the same two users are excluded. */
+    @Query("{ 'type': 'PRIVATE', 'fanpageId': null, 'participantIds': { $all: [?0, ?1], $size: 2 } }")
     Optional<Conversation> findPrivateConversation(String user1Id, String user2Id);
+
+    @Query("{ 'type': 'PRIVATE', 'fanpageId': ?0, 'participantIds': { $all: [?1, ?2], $size: 2 } }")
+    Optional<Conversation> findFanpageConversation(String fanpageId, String managerId, String recipientId);
 }

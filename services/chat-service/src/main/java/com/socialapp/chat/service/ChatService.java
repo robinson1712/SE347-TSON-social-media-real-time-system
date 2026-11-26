@@ -9,6 +9,7 @@ import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.exception.ResourceNotFoundException;
 import com.socialapp.common.security.CurrentUserContext;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -17,7 +18,6 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -32,40 +32,73 @@ public class ChatService {
     private final ConversationRepository conversationRepository;
     private final MessageRepository messageRepository;
     private final StringRedisTemplate redisTemplate;
-    private final ChatBlockGuard blockGuard;
+    private final DirectChatAccess access;
 
+    /**
+     * Opens (or reuses) a conversation for the caller. A 1–1 conversation needs friendship or an
+     * accepted chat request (PB-34); a Block in either direction refuses it (PB-54), while an old
+     * conversation stays readable through getConversations/getMessages.
+     */
     public Conversation createConversation(List<String> participantIds) {
         String currentUserId = CurrentUserContext.getUserId();
         Set<String> distinct = new LinkedHashSet<>();
         if (participantIds != null) {
-            distinct.addAll(participantIds);
+            participantIds.stream().filter(id -> id != null && !id.isBlank()).forEach(distinct::add);
         }
         distinct.add(currentUserId);
 
         if (distinct.size() == 2) {
-            Iterator<String> it = distinct.iterator();
-            String a = it.next();
-            String b = it.next();
-            // PB-54: no new 1–1 conversation across a Block; the old one stays readable via getConversations/getMessages.
-            blockGuard.requireNotBlocked(a, b);
-            Optional<Conversation> existing = conversationRepository.findPrivateConversation(a, b);
-            if (existing.isPresent()) {
-                return existing.get();
-            }
-            Conversation conversation = Conversation.builder()
-                    .type(ConversationType.PRIVATE)
-                    .participantIds(new ArrayList<>(distinct))
-                    .createdAt(Instant.now())
-                    .build();
-            return conversationRepository.save(conversation);
+            String otherId = distinct.stream().filter(id -> !id.equals(currentUserId)).findFirst().orElseThrow();
+            access.requireCanOpenPersonal(currentUserId, otherId);
+            return openPrivate(currentUserId, otherId, null, null);
         }
 
+        for (String participantId : distinct) {
+            if (!participantId.equals(currentUserId)) {
+                access.requireFriends(currentUserId, participantId);
+            }
+        }
         Conversation conversation = Conversation.builder()
                 .type(ConversationType.GROUP)
                 .participantIds(new ArrayList<>(distinct))
                 .createdAt(Instant.now())
                 .build();
         return conversationRepository.save(conversation);
+    }
+
+    /**
+     * Returns the single PRIVATE conversation for this pair (or Fanpage, manager and recipient), creating
+     * it if needed. New conversations get an id derived from the pair, so two concurrent calls cannot
+     * create two conversations: the loser of the insert race reads the winner's document.
+     * Callers must check access first.
+     */
+    public Conversation openPrivate(String userA, String userB, String fanpageId, String chatRequestId) {
+        Optional<Conversation> existing = fanpageId == null
+                ? conversationRepository.findPrivateConversation(userA, userB)
+                : conversationRepository.findFanpageConversation(fanpageId, userA, userB);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        String id;
+        if (fanpageId == null) {
+            boolean ordered = userA.compareTo(userB) < 0;
+            id = "dm:" + (ordered ? userA : userB) + ":" + (ordered ? userB : userA);
+        } else {
+            id = "dm-page:" + fanpageId + ":" + userA + ":" + userB;
+        }
+        Conversation conversation = Conversation.builder()
+                .id(id)
+                .type(ConversationType.PRIVATE)
+                .participantIds(new ArrayList<>(List.of(userA, userB)))
+                .fanpageId(fanpageId)
+                .chatRequestId(chatRequestId)
+                .createdAt(Instant.now())
+                .build();
+        try {
+            return conversationRepository.insert(conversation);
+        } catch (DuplicateKeyException alreadyCreated) {
+            return conversationRepository.findById(id).orElseThrow(() -> alreadyCreated);
+        }
     }
 
     public List<Conversation> getConversations(String userId) {

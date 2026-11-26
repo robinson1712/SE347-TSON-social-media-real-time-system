@@ -30,6 +30,15 @@ public class Conversation {
     @Builder.Default
     private List<String> participantIds = new ArrayList<>();
 
+    /**
+     * PB-34: set when this PRIVATE conversation was opened by an accepted request from an Official
+     * Fanpage. It is kept apart from the managing user's personal conversation with the same person.
+     */
+    private String fanpageId;
+
+    /** PB-34: the accepted chat request that opened this conversation, if any. */
+    private String chatRequestId;
+
     private String lastMessagePreview;
 
     private Instant lastMessageAt;
