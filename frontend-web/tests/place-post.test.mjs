@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   buildPlaceLinkedPost,
+  buildSharePatch,
   buildVisibilityPatch,
   parseScoreInput,
   placeAudience,
@@ -195,4 +196,12 @@ test('PB-50 AC4: PLACE_CLOSED on a comment/reaction (no businessStatus) explains
   assert.match(message, /đóng cửa/);
   assert.match(message, /PLACE_CLOSED/);
   assert.doesNotMatch(message, /thành công/);
+});
+
+test('PB-53: SHARE edit sends only expectedVersion and trimmed content, and explains the edit limit', () => {
+  assert.deepEqual(buildSharePatch('  Sửa lại  ', 2), { expectedVersion: 2, content: 'Sửa lại' });
+  assert.throws(() => buildSharePatch('   ', 1));
+  assert.throws(() => buildSharePatch('x', 0));
+  assert.equal('placeId' in buildSharePatch('x', 1), false);
+  assert.match(placeLinkedErrorMessage('SHARE_EDIT_LIMIT_REACHED') || '', /2 lượt sửa/);
 });

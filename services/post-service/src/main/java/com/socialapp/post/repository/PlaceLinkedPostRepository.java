@@ -112,6 +112,28 @@ public class PlaceLinkedPostRepository {
                 Long.class, visibility, java.sql.Timestamp.from(now), id);
     }
 
+    public record EditState(int editCount, long version) {}
+
+    /**
+     * One SHARE save: spends exactly one edit whatever changed (PB-53). The edit_count guard
+     * in the where clause and the column check constraint back up the service-level ceiling.
+     * A null content or media list keeps that part unchanged.
+     */
+    public EditState applyShareEdit(String id, String content, List<String> mediaUrls, Instant now) {
+        var state = jdbc.queryForObject("update " + schema + "posts set content = coalesce(?, content), edit_count = edit_count + 1, "
+                        + "version = version + 1, updated_at = ? where id = ? and post_type = 'SHARE' and edit_count < 2 returning edit_count, version",
+                (rs, row) -> new EditState(rs.getInt(1), rs.getLong(2)), content, java.sql.Timestamp.from(now), id);
+        if (mediaUrls != null) replaceMedia(id, mediaUrls);
+        return state;
+    }
+
+    private void replaceMedia(String id, List<String> mediaUrls) {
+        jdbc.update("delete from " + schema + "post_media_urls where post_id = ?", id);
+        for (String url : mediaUrls) {
+            jdbc.update("insert into " + schema + "post_media_urls(post_id,media_url) values (?,?)", id, url);
+        }
+    }
+
     public List<String> mediaUrls(String id) {
         return jdbc.queryForList("select media_url from " + schema + "post_media_urls where post_id=?", String.class, id);
     }

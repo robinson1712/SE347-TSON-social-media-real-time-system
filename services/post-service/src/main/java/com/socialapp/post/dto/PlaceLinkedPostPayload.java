@@ -63,6 +63,26 @@ public final class PlaceLinkedPostPayload {
         return Optional.empty();
     }
 
+    /**
+     * SharePatch (PB-02): expectedVersion plus at least one of content/mediaIds. Any other
+     * field, notably placeId and postType which are immutable after publication, is refused.
+     */
+    public static Optional<String> sharePatchError(JsonNode body) {
+        if (body == null || !body.isObject() || !onlyFields(body, Set.of("expectedVersion", "content", "mediaIds"))
+                || !validVersion(body.path("expectedVersion"))
+                || (!body.has("content") && !body.has("mediaIds"))
+                || (body.has("content") && !nonblank(body.path("content")))
+                || (body.has("mediaIds") && !validMedia(body.path("mediaIds")))) {
+            return Optional.of("INVALID_POST_PAYLOAD");
+        }
+        return Optional.empty();
+    }
+
+    static boolean validVersion(JsonNode expectedVersion) {
+        return expectedVersion.isNumber() && expectedVersion.canConvertToExactIntegral()
+                && expectedVersion.canConvertToLong() && expectedVersion.longValue() >= 1;
+    }
+
     private static boolean validMedia(JsonNode media) {
         if (!media.isArray() || media.size() > 20) return false;
         Set<String> ids = new HashSet<>();

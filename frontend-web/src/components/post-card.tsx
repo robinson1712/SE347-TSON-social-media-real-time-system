@@ -338,8 +338,8 @@ export function PostCard({
             </DropdownMenuItem>
             {own && (
               <>
-                {/* Place-linked Posts reject legacy PUT (USE_TYPED_PATCH); their typed edit flow is a separate story. */}
-                {!post.postType && <DropdownMenuItem onSelect={() => { setEditText(post.text); setActionError(""); setActionErrorCode(""); setDialog("edit"); }}>Edit Post</DropdownMenuItem>}
+                {/* Place-linked Posts reject legacy PUT (USE_TYPED_PATCH); SHARE uses PATCH /api/shares/{id} (PB-53). */}
+                {(!post.postType || post.postType === "SHARE") && <DropdownMenuItem onSelect={() => { setEditText(post.text); setActionError(""); setActionErrorCode(""); setDialog("edit"); }}>Edit Post</DropdownMenuItem>}
                 {post.postType && (
                   <DropdownMenuItem
                     onSelect={() => {
@@ -771,7 +771,7 @@ export function PostCard({
           ) : dialog === "edit" ? (
             <form className="grid gap-4" onSubmit={async (event) => {
               event.preventDefault();
-              if (await runAction("edit", () => editPost(post.id, editText))) { setDialog(null); setToast("Post updated"); }
+              if (await runAction("edit", () => editPost(post.id, editText, { postType: post.postType, version: post.version }))) { setDialog(null); setToast("Post updated"); }
             }}>
               <Textarea disabled={!!pending} aria-label="Edit post text" value={editText} maxLength={10000}
                 onChange={(event) => setEditText(event.target.value)} autoFocus />
