@@ -8,3 +8,5 @@ message-events
 content-removed-events
 post-tagged-events
 follow-events
+place-proposal-notification-events
+chat-request-events

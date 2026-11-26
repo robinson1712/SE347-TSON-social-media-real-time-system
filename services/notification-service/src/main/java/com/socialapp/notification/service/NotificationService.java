@@ -6,6 +6,7 @@ import com.socialapp.notification.document.Notification;
 import com.socialapp.notification.document.NotificationType;
 import com.socialapp.notification.repository.NotificationRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.util.List;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class NotificationService {
@@ -55,6 +57,8 @@ public class NotificationService {
                 messagingTemplate.convertAndSendToUser(recipientId, "/queue/notifications", saved);
             } catch (RuntimeException pushFailed) {
                 // Stored already; the client finds it on its next reload. A retry must not store it twice.
+                log.warn("WebSocket push failed for notification {} to {}: {}",
+                        saved.getId(), recipientId, pushFailed.toString());
             }
             return saved;
         } catch (DuplicateKeyException ex) {
@@ -111,8 +115,9 @@ public class NotificationService {
     private void pushReadSync(String userId, List<String> ids) {
         try {
             messagingTemplate.convertAndSendToUser(userId, "/queue/notifications", new ReadSync(ReadSync.TYPE, ids));
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException pushFailed) {
             // The read state is already stored; other tabs pick it up on their next reload.
+            log.warn("READ_SYNC push failed for {}: {}", userId, pushFailed.toString());
         }
     }
 
