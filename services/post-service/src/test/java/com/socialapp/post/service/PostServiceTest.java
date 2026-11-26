@@ -1,5 +1,6 @@
 package com.socialapp.post.service;
 
+import com.socialapp.common.event.ReactionEvent;
 import com.socialapp.common.enums.Privacy;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.event.PostCreatedEvent;
@@ -29,6 +30,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.kafka.core.KafkaTemplate;
 
 import java.util.List;
+import java.time.Instant;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -489,6 +491,55 @@ class PostServiceTest {
         postService.applyReactionDelta("post-1", true);
 
         assertThat(post.getReactionCount()).isZero();
+    }
+
+    @Test
+    void applyReactionEvent_usesAbsoluteStoredCountSoRedeliveryNeverDoubleCounts() {
+        ReactionEvent added = new ReactionEvent("r1", "POST", "post-1", "author-1", "user-a", "LIKE", false,
+                Instant.now(), ReactionEvent.ADDED, 1L);
+        ReactionEvent switched = new ReactionEvent("r1", "POST", "post-1", "author-1", "user-a", "LOVE", false,
+                Instant.now(), ReactionEvent.TYPE_CHANGED, 1L);
+        ReactionEvent removed = new ReactionEvent("r1", "POST", "post-1", "author-1", "user-a", "LOVE", true,
+                Instant.now(), ReactionEvent.REMOVED, 0L);
+
+        postService.applyReactionEvent(added);
+        postService.applyReactionEvent(switched);
+        postService.applyReactionEvent(switched);
+        postService.applyReactionEvent(removed);
+        postService.applyReactionEvent(removed);
+
+        var order = org.mockito.Mockito.inOrder(postRepository);
+        order.verify(postRepository, org.mockito.Mockito.times(3)).setReactionCount("post-1", 1);
+        order.verify(postRepository, org.mockito.Mockito.times(2)).setReactionCount("post-1", 0);
+        verify(postRepository, never()).save(any());
+    }
+
+    @Test
+    void applyReactionEvent_negativeCountIsClampedToZero() {
+        postService.applyReactionEvent(new ReactionEvent("r1", "POST", "post-1", "author-1", "user-a", "LIKE", true,
+                Instant.now(), ReactionEvent.REMOVED, -3L));
+
+        verify(postRepository).setReactionCount("post-1", 0);
+    }
+
+    @Test
+    void applyReactionEvent_legacyTypeChangeWithoutCountDoesNotIncrement() {
+        postService.applyReactionEvent(new ReactionEvent("r1", "POST", "post-1", "author-1", "user-a", "LOVE", false,
+                Instant.now(), ReactionEvent.TYPE_CHANGED, null));
+
+        verify(postRepository, never()).findById(any());
+        verify(postRepository, never()).save(any());
+    }
+
+    @Test
+    void applyReactionEvent_legacyAddWithoutCountFallsBackToDelta() {
+        Post post = existingPost("post-1", "author-1");
+        post.setReactionCount(2);
+        when(postRepository.findById("post-1")).thenReturn(Optional.of(post));
+
+        postService.applyReactionEvent(new ReactionEvent("r1", "POST", "post-1", "author-1", "user-a", "LIKE", false, Instant.now()));
+
+        assertThat(post.getReactionCount()).isEqualTo(3);
     }
 
     @Test

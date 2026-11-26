@@ -48,6 +48,8 @@ class FeedQueryServiceTest {
     private SetOperations<String, String> setOperations;
     @Mock
     private PostClient postClient;
+    @Mock
+    private com.socialapp.feed.client.UserClient userClient;
 
     private FeedQueryService feedQueryService;
 
@@ -56,7 +58,7 @@ class FeedQueryServiceTest {
         lenient().when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
         lenient().when(redisTemplate.opsForSet()).thenReturn(setOperations);
         lenient().when(setOperations.members(anyString())).thenReturn(Set.of());
-        feedQueryService = new FeedQueryService(redisTemplate, postClient);
+        feedQueryService = new FeedQueryService(redisTemplate, postClient, userClient);
     }
 
     private void mockPool(List<String> postIds) {

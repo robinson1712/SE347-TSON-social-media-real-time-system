@@ -33,7 +33,7 @@ public class PostEventListener {
         if (!TargetType.POST.name().equals(event.targetType())) {
             return;
         }
-        postService.applyReactionDelta(event.targetId(), event.removed());
+        postService.applyReactionEvent(event);
     }
 
     @KafkaListener(topics = KafkaTopics.CONTENT_REMOVED, groupId = "${spring.kafka.consumer.group-id}")
