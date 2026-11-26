@@ -56,9 +56,17 @@ public class PostController {
 
     @PostMapping
     public ResponseEntity<?> createPost(@RequestBody JsonNode body,
-                                       @RequestHeader(name = "Idempotency-Key", required = false) String key) {
+                                       @RequestHeader(name = "Idempotency-Key", required = false) String key,
+                                       @RequestHeader(name = "X-Fanpage-Id", required = false) String fanpageHeader,
+                                       @RequestParam(required = false) String actingFanpageId) {
         if (PlaceLinkedPostPayload.isTyped(body)) {
             if (!CurrentUserContext.isAuthenticated()) throw new UnauthorizedException("Authentication required");
+            if ("REVIEW".equals(body.path("postType").textValue())
+                    && (hasText(fanpageHeader) || hasText(actingFanpageId))) {
+                // PB-21 AC6: a Fanpage never writes a REVIEW; its managers use their personal account.
+                throw new PostPayloadFailure(403, "PERMISSION_DENIED",
+                        "Fanpage không được tạo REVIEW; hãy dùng tài khoản cá nhân.");
+            }
             var error = PlaceLinkedPostPayload.validationError(body);
             if (error.isPresent()) {
                 return ResponseEntity.unprocessableEntity()
@@ -119,6 +127,10 @@ public class PostController {
                 .body(ApiResponse.success(placeLinkedPosts.updateVisibility(id, body, key)));
     }
 
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
     private void rejectUnlinkedCreate() {
         if (!CurrentUserContext.isAuthenticated()) throw new UnauthorizedException("Authentication required");
         if (!legacyCreateEnabled) {
@@ -144,7 +156,7 @@ public class PostController {
 
     @DeleteMapping("/{id}")
     public ResponseEntity<ApiResponse<Void>> deletePost(@PathVariable String id) {
-        postService.deletePost(id);
+        if (!placeLinkedPosts.removeIfTyped(id)) postService.deletePost(id);
         return ResponseEntity.ok(ApiResponse.success("Post deleted", null));
     }
 

@@ -192,7 +192,10 @@ public class PostService {
                 case CUSTOM -> viewer != null && post.getCustomAudienceUserIds().contains(viewer);
             };
             if (fullVisible) {
-                projected.add(toFullPlaceProjection(post, viewer != null && placeInteractive));
+                boolean interactive = viewer != null && placeInteractive;
+                // PB-21: a personal account that reads a REVIEW in full may rate it, except its author.
+                boolean canRate = interactive && !owner && "REVIEW".equals(post.getPostType());
+                projected.add(toFullPlaceProjection(post, interactive, canRate));
             } else if (post.getPrivacy() == Privacy.FRIENDS && "REVIEW".equals(post.getPostType())) {
                 projected.add(toAnonymousReviewProjection(post));
             }
@@ -200,7 +203,7 @@ public class PostService {
         return new PageImpl<>(projected, page.getPageable(), page.getTotalElements());
     }
 
-    private Map<String, Object> toFullPlaceProjection(Post post, boolean interactive) {
+    private Map<String, Object> toFullPlaceProjection(Post post, boolean interactive, boolean canRate) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("id", post.getId());
         item.put("postId", post.getId());
@@ -226,7 +229,7 @@ public class PostService {
                 "canViewAuthor", true,
                 "canReact", interactive,
                 "canComment", interactive,
-                "canRate", false));
+                "canRate", canRate));
         return item;
     }
 
