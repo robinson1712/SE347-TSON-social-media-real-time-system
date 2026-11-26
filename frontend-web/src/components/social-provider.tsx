@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { MotionConfig } from "motion/react";
 import { api, ApiError, SessionChangedError, type Session } from "@/lib/api-client";
 import { normalizePostDto, toComment, toFeedPage, toMessage, toPerson, toPost } from "@/lib/adapters";
-import { buildPlaceLinkedPost, buildVisibilityPatch, placeLinkedErrorMessage, type PlaceLinkedCreated, type PlaceTarget, type PostKind, type PostVisibility, type ReviewAttributeDraft } from "@/lib/place-post";
+import { buildPlaceLinkedPost, buildSharePatch, buildVisibilityPatch, placeLinkedErrorMessage, type PlaceLinkedCreated, type PlaceTarget, type PostKind, type PostVisibility, type ReviewAttributeDraft } from "@/lib/place-post";
 import { StompConnection } from "@/lib/realtime";
 import type { CommentDto, ConversationDto, FeedPageDto, FollowStatusDto, FriendshipDto, FriendshipStatusDto, MessageDto, NotificationDto, PageDto, PlaceDto, PlaceLinkedPostDto, PostDto, ProfileDto } from "@/lib/backend";
 import type { Attachment, ComposerDraft, Conversation, Message, Person, Post, Preview } from "@/lib/types";
@@ -65,6 +65,7 @@ function useSocialState(session: Session | null) {
   const placeNames = useRef(new Map<string, Promise<string | undefined>>());
   const createAttempt = useRef<{ signature: string; key: string } | null>(null);
   const visibilityAttempts = useRef(new Map<string, { signature: string; key: string }>());
+  const editAttempts = useRef(new Map<string, { signature: string; key: string }>());
   const refreshPending = useRef<{ version: number; promise: Promise<void> } | null>(null);
   const setToast = useCallback((message: string, always = false) => { if (always || preferences.notifications) writeToast(message); }, [preferences.notifications]);
   const perform = useCallback(async <T,>(operation: () => Promise<T>) => {
@@ -350,7 +351,27 @@ function useSocialState(session: Session | null) {
     const [post] = await hydratePosts([updated]);
     return post;
   }), [perform, hydratePosts]);
-  const editPost = useCallback((id: string, text: string) => perform(async () => {
+  const editPost = useCallback((id: string, text: string, target?: { postType?: "SHARE" | "REVIEW"; version?: number }) => perform(async () => {
+    if (target?.postType === "SHARE" || target?.postType === "REVIEW") {
+      // PB-53 / PB-22: typed PATCH with the version this card loaded; a retry of the same save reuses its key.
+      const body = buildSharePatch(text, target.version ?? 1);
+      const path = target.postType === "SHARE" ? "shares" : "reviews", signature = `${path}:${id}:${JSON.stringify(body)}`;
+      let attempt = editAttempts.current.get(id);
+      if (attempt?.signature !== signature) { attempt = { signature, key: crypto.randomUUID() }; editAttempts.current.set(id, attempt); }
+      try {
+        await api.request(`/api/${path}/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "Idempotency-Key": attempt.key }, body });
+      } catch (failure) {
+        if (failure instanceof ApiError) {
+          if (failure.code !== undefined) editAttempts.current.delete(id);
+          const message = placeLinkedErrorMessage(failure.code, failure.details);
+          if (message) throw new ApiError(message, failure.status, failure.code, failure.fieldErrors, failure.details);
+        }
+        throw failure;
+      }
+      editAttempts.current.delete(id);
+      await hydratePosts([await api.request<PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(id)}`)]);
+      return true;
+    }
     const dto = await api.request<PostDto>(`/api/posts/${encodeURIComponent(id)}`, { method: "PUT", body: { content: text.trim() } }); await hydratePosts([dto]); return true;
   }), [perform, hydratePosts]);
   const deletePost = useCallback((id: string) => perform(async () => {

@@ -184,6 +184,16 @@ export function buildVisibilityPatch(visibility: PostVisibility, expectedVersion
   return { visibility, expectedVersion };
 }
 
+/** PB-53: SharePatch body. expectedVersion is the version this tab loaded, never a fresh re-read. */
+export function buildSharePatch(content: string, expectedVersion: number) {
+  if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
+    throw new Error("Phiên bản bài viết không hợp lệ.");
+  }
+  const trimmed = content.trim();
+  if (!trimmed) throw new Error("Nội dung bài Chia sẻ không được để trống.");
+  return { expectedVersion, content: trimmed };
+}
+
 function formatRetryAt(retryAt?: unknown): string | undefined {
   if (typeof retryAt !== "string" || !retryAt.trim()) return undefined;
   const date = new Date(retryAt);
@@ -203,6 +213,9 @@ const errorMessages: Record<string, string> = {
   RESOURCE_NOT_FOUND: "Không tìm thấy tài nguyên hoặc đề xuất. Hãy chọn lại địa điểm (RESOURCE_NOT_FOUND).",
   VISIBILITY_DOWNGRADE_NOT_ALLOWED: "Không thể chuyển bài Công khai về Bạn bè sau khi xuất bản (VISIBILITY_DOWNGRADE_NOT_ALLOWED).",
   CONCURRENT_MODIFICATION: "Bài viết vừa được cập nhật ở nơi khác. Hãy tải lại rồi thử lại (CONCURRENT_MODIFICATION).",
+  REVIEW_EDIT_LIMIT_REACHED: "Bài Đánh giá đã dùng hết 2 lượt sửa chung cho nội dung, điểm và thuộc tính (REVIEW_EDIT_LIMIT_REACHED).",
+  SHARE_EDIT_LIMIT_REACHED: "Bài Chia sẻ đã dùng hết 2 lượt sửa nội dung và ảnh (SHARE_EDIT_LIMIT_REACHED).",
+  USE_TYPED_PATCH: "Bài gắn địa điểm phải được sửa qua chức năng sửa riêng của loại bài (USE_TYPED_PATCH).",
   IDEMPOTENCY_KEY_REUSED: "Khóa chống gửi trùng đã được dùng cho nội dung khác. Hãy thử gửi lại (IDEMPOTENCY_KEY_REUSED).",
 };
 
