@@ -6,7 +6,8 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.socialapp.gateway.dto.GatewayErrorResponse;
 import com.socialapp.gateway.observability.RequestObservabilityWebFilter;
 import org.springframework.core.io.buffer.DataBuffer;
-import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.web.server.ServerWebExchange;
@@ -15,10 +16,10 @@ import reactor.core.publisher.Mono;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Writes structured JSON error responses from gateway filters while keeping
- * {@code X-Request-Id} and ISO-8601 timestamps consistent.
+ * Writes structured JSON error responses from gateway filters and exception handlers
+ * while keeping {@code X-Request-Id} and ISO-8601 timestamps consistent.
  */
-final class GatewayErrorWriter {
+public final class GatewayErrorWriter {
 
     private static final ObjectMapper OBJECT_MAPPER = JsonMapper.builder()
             .findAndAddModules()
@@ -28,9 +29,10 @@ final class GatewayErrorWriter {
     private GatewayErrorWriter() {
     }
 
-    static Mono<Void> writeError(ServerWebExchange exchange, HttpStatus status, String code, String message) {
+    public static Mono<Void> writeError(ServerWebExchange exchange, HttpStatusCode status, String code, String message) {
         ServerHttpResponse response = exchange.getResponse();
         response.setStatusCode(status);
+        response.getHeaders().remove(HttpHeaders.CONTENT_LENGTH);
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
 
         String requestId = resolveRequestId(exchange);
@@ -50,7 +52,7 @@ final class GatewayErrorWriter {
         }
     }
 
-    static String resolveRequestId(ServerWebExchange exchange) {
+    public static String resolveRequestId(ServerWebExchange exchange) {
         Object attr = exchange.getAttribute(RequestObservabilityWebFilter.REQUEST_ID_ATTR);
         if (attr instanceof String id && !id.isBlank()) {
             return id;

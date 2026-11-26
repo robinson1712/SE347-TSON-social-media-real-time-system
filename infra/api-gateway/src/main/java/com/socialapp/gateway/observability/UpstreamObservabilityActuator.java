@@ -12,10 +12,14 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Surfaces sanitized upstream service health observations (UP/DOWN/recovery transitions,
- * latency and correlation IDs) on {@code /actuator/info} and {@code /actuator/health}
- * without exposing sensitive data or failing gateway liveness probes when an optional
+ * Surfaces minimal public upstream service status ({@code UP}/{@code DOWN} only) on
+ * {@code /actuator/info} and {@code /actuator/health} without exposing internal error
+ * diagnostics, correlation IDs or failing gateway liveness probes when an optional
  * downstream service is restarting.
+ * <p>
+ * Detailed upstream diagnostics ({@code lastError}, {@code lastRequestId}, latency,
+ * recovery timestamps) are served solely on the {@code ADMIN}-only
+ * {@code /actuator/upstreams} endpoint ({@link UpstreamDiagnosticsEndpoint}).
  */
 @Component("upstreamServices")
 public class UpstreamObservabilityActuator implements InfoContributor, ReactiveHealthIndicator {
@@ -37,14 +41,14 @@ public class UpstreamObservabilityActuator implements InfoContributor, ReactiveH
 
         Map<String, Object> observability = new LinkedHashMap<>();
         observability.put("authRateLimit", authPolicy);
-        observability.put("upstreamServices", summarizeServices());
+        observability.put("upstreamServices", summarizePublicStatuses());
         builder.withDetail("gateway", observability);
     }
 
     @Override
     public Mono<Health> health() {
         return Mono.fromSupplier(() -> {
-            Map<String, Object> services = summarizeServices();
+            Map<String, Object> services = summarizePublicStatuses();
             long downCount = tracker.snapshot().values().stream()
                     .filter(s -> s.state() == UpstreamHealthTracker.State.DOWN)
                     .count();
@@ -56,31 +60,11 @@ public class UpstreamObservabilityActuator implements InfoContributor, ReactiveH
         });
     }
 
-    private Map<String, Object> summarizeServices() {
+    private Map<String, Object> summarizePublicStatuses() {
         Map<String, Object> result = new LinkedHashMap<>();
         for (var entry : tracker.snapshot().entrySet()) {
-            UpstreamHealthTracker.ServiceHealthSnapshot s = entry.getValue();
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("status", s.state().name());
-            item.put("consecutiveFailures", s.consecutiveFailures());
-            item.put("lastStatusCode", s.lastStatusCode());
-            item.put("lastDurationMs", s.lastDurationMs());
-            if (s.lastRequestId() != null) {
-                item.put("lastRequestId", s.lastRequestId());
-            }
-            if (s.lastUpdatedAt() != null) {
-                item.put("lastUpdatedAt", s.lastUpdatedAt().toString());
-            }
-            if (s.lastFailedAt() != null) {
-                item.put("lastFailedAt", s.lastFailedAt().toString());
-            }
-            if (s.lastRecoveredAt() != null) {
-                item.put("lastRecoveredAt", s.lastRecoveredAt().toString());
-            }
-            if (s.lastError() != null) {
-                item.put("lastError", s.lastError());
-            }
-            result.put(entry.getKey(), item);
+            UpstreamHealthTracker.ServiceHealthSnapshot snapshot = entry.getValue();
+            result.put(entry.getKey(), Map.of("status", snapshot.state().name()));
         }
         return result;
     }

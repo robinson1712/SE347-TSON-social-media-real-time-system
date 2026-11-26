@@ -304,7 +304,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,gateway,prometheus
+        include: health,info,gateway,prometheus,upstreams
   metrics:
     distribution:
       percentiles-histogram:

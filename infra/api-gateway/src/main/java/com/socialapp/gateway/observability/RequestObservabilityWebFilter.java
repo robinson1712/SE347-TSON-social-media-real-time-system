@@ -1,5 +1,6 @@
 package com.socialapp.gateway.observability;
 
+import io.netty.channel.ChannelException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cloud.gateway.route.Route;
@@ -11,7 +12,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.stereotype.Component;
-import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
@@ -19,6 +20,7 @@ import reactor.core.publisher.Mono;
 
 import java.io.IOException;
 import java.net.ConnectException;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.time.Clock;
 import java.util.Locale;
@@ -96,7 +98,7 @@ public class RequestObservabilityWebFilter implements WebFilter, Ordered {
         return Ordered.HIGHEST_PRECEDENCE + 10;
     }
 
-    static String resolveRequestId(String incoming) {
+    public static String resolveRequestId(String incoming) {
         if (incoming != null) {
             String trimmed = incoming.trim();
             if (SAFE_REQUEST_ID_PATTERN.matcher(trimmed).matches()) {
@@ -175,8 +177,13 @@ public class RequestObservabilityWebFilter implements WebFilter, Ordered {
         }
 
         String targetService = serviceName != null ? serviceName : "gateway";
-        log.error("gateway_request requestId={} method={} path={} query={} route={} service={} status={} durationMs={} error={}",
-                requestId, method, maskedPath, maskedQuery, routeId, targetService, status, durationMs, errorSummary);
+        if (status >= 500) {
+            log.error("gateway_request requestId={} method={} path={} query={} route={} service={} status={} durationMs={} error={}",
+                    requestId, method, maskedPath, maskedQuery, routeId, targetService, status, durationMs, errorSummary);
+        } else {
+            log.warn("gateway_request requestId={} method={} path={} query={} route={} service={} status={} durationMs={} error={}",
+                    requestId, method, maskedPath, maskedQuery, routeId, targetService, status, durationMs, errorSummary);
+        }
     }
 
     private void recordCancelledOutcome(ServerWebExchange exchange, String requestId, long durationMs) {
@@ -231,45 +238,39 @@ public class RequestObservabilityWebFilter implements WebFilter, Ordered {
             return true;
         }
         Throwable cursor = ex;
-        while (cursor != null) {
+        int depth = 0;
+        while (cursor != null && depth < 32) {
             if (cursor instanceof ConnectException
                     || cursor instanceof TimeoutException
+                    || cursor instanceof io.netty.handler.timeout.TimeoutException
+                    || cursor instanceof SocketTimeoutException
                     || cursor instanceof NotFoundException
-                    || cursor instanceof IOException) {
+                    || cursor instanceof IOException
+                    || cursor instanceof ChannelException) {
                 return true;
             }
             cursor = cursor.getCause();
+            depth++;
         }
         return false;
     }
 
     private static int resolveExceptionStatus(Throwable ex, ServerWebExchange exchange) {
-        if (ex instanceof ResponseStatusException rse) {
-            return rse.getStatusCode().value();
+        if (ex instanceof ErrorResponse errorResponse) {
+            return errorResponse.getStatusCode().value();
         }
-        Throwable cursor = ex;
-        while (cursor != null) {
-            if (cursor instanceof TimeoutException) {
-                return HttpStatus.GATEWAY_TIMEOUT.value();
-            }
-            if (cursor instanceof ConnectException || cursor instanceof NotFoundException) {
-                return HttpStatus.SERVICE_UNAVAILABLE.value();
-            }
-            cursor = cursor.getCause();
+        int resolved = GatewayErrorWebExceptionHandler.resolveError(ex).status().value();
+        if (resolved != HttpStatus.INTERNAL_SERVER_ERROR.value()) {
+            return resolved;
         }
         HttpStatusCode existing = exchange.getResponse().getStatusCode();
         if (existing != null && existing.value() >= 400) {
             return existing.value();
         }
-        return HttpStatus.INTERNAL_SERVER_ERROR.value();
+        return resolved;
     }
 
     private static String formatMaskedError(Throwable ex) {
-        if (ex == null) {
-            return "UnknownError";
-        }
-        String name = ex.getClass().getSimpleName();
-        String maskedMessage = SensitiveDataMasker.mask(ex.getMessage());
-        return maskedMessage.isEmpty() ? name : name + ": " + maskedMessage;
+        return GatewayErrorWebExceptionHandler.formatMaskedError(ex);
     }
 }

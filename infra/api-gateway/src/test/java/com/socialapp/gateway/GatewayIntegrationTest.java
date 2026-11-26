@@ -2,6 +2,7 @@ package com.socialapp.gateway;
 
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -114,7 +115,7 @@ class GatewayIntegrationTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private ListAppender<ILoggingEvent> logAppender;
-    private Logger observabilityLogger;
+    private Logger rootLogger;
 
     @TestConfiguration
     static class TestClockConfig {
@@ -166,21 +167,33 @@ class GatewayIntegrationTest {
         lastMediaRequest.set(null);
         lastWsHandshake.set(null);
 
-        observabilityLogger = (Logger) LoggerFactory.getLogger(RequestObservabilityWebFilter.class);
+        rootLogger = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
         logAppender = new ListAppender<>();
         logAppender.start();
-        observabilityLogger.addAppender(logAppender);
+        rootLogger.addAppender(logAppender);
     }
 
     @AfterEach
     void tearDown() throws Exception {
-        if (observabilityLogger != null && logAppender != null) {
-            observabilityLogger.detachAppender(logAppender);
+        if (rootLogger != null && logAppender != null) {
+            rootLogger.detachAppender(logAppender);
         }
         // Ensure postServer is always back up after shutdown/recovery test.
         if (postServer == null) {
             postServer = createEchoServer(postPort, "post-service", lastPostRequest);
         }
+    }
+
+    private List<String> allCapturedRootLogs() {
+        return List.copyOf(logAppender.list).stream()
+                .map(event -> {
+                    String msg = event.getFormattedMessage() == null ? "" : event.getFormattedMessage();
+                    if (event.getThrowableProxy() != null) {
+                        return msg + "\n" + ThrowableProxyUtil.asString(event.getThrowableProxy());
+                    }
+                    return msg;
+                })
+                .toList();
     }
 
     @Test
@@ -256,7 +269,7 @@ class GatewayIntegrationTest {
         String userToken = jwtTokenProvider.generateAccessToken("regular-user", List.of("USER"));
         String adminToken = jwtTokenProvider.generateAccessToken("admin-user", List.of("USER", "ADMIN"));
 
-        for (String sensitivePath : List.of("/actuator/gateway/routes", "/actuator/prometheus")) {
+        for (String sensitivePath : List.of("/actuator/gateway/routes", "/actuator/prometheus", "/actuator/upstreams")) {
             webTestClient.get().uri(sensitivePath)
                     .exchange()
                     .expectStatus().isUnauthorized()
@@ -270,6 +283,11 @@ class GatewayIntegrationTest {
         }
 
         webTestClient.get().uri("/actuator/prometheus")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                .exchange()
+                .expectStatus().isOk();
+
+        webTestClient.get().uri("/actuator/upstreams")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
                 .exchange()
                 .expectStatus().isOk();
@@ -367,6 +385,7 @@ class GatewayIntegrationTest {
     @Test
     void ac3ObservesUpstreamShutdownAndRecoveryWithCorrelationIdAndMaskedLogs() throws Exception {
         String userToken = jwtTokenProvider.generateAccessToken("observer-user", List.of("USER"));
+        String adminToken = jwtTokenProvider.generateAccessToken("observer-admin", List.of("USER", "ADMIN"));
 
         // 1. Upstream healthy
         webTestClient.get().uri("/api/reviews/rev-1/rating-summary?phone=0901234567&password=PlainPassword123")
@@ -378,22 +397,58 @@ class GatewayIntegrationTest {
         assertThat(lastPostRequest.get().requestId()).isEqualTo("corr-up-1");
 
         JsonNode infoUp = fetchActuatorInfo();
-        assertThat(infoUp.at("/gateway/upstreamServices/post-service/status").asText()).isEqualTo("UP");
+        JsonNode publicUpPost = infoUp.at("/gateway/upstreamServices/post-service");
+        assertThat(publicUpPost.path("status").asText()).isEqualTo("UP");
+        assertThat(publicUpPost.size()).isEqualTo(1);
+        assertThat(publicUpPost.path("lastRequestId").isMissingNode()).isTrue();
+        assertThat(publicUpPost.path("lastError").isMissingNode()).isTrue();
 
-        // 2. Shut down post-service to simulate service failure
+        // 2. Shut down post-service to simulate service failure -> custom ErrorWebExceptionHandler returns 503 JSON with traceId
         postServer.stop(0);
         postServer = null;
 
-        webTestClient.get().uri("/api/reviews/rev-1/rating-summary?phone=+84901234567&token=" + userToken)
+        webTestClient.get().uri("/api/reviews/rev-1/rating-summary?phone=+84901234567&token=" + userToken + "&password=secret")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
                 .header(RequestObservabilityWebFilter.REQUEST_ID_HEADER, "corr-down-2")
                 .exchange()
-                .expectStatus().is5xxServerError()
-                .expectHeader().valueEquals(RequestObservabilityWebFilter.REQUEST_ID_HEADER, "corr-down-2");
+                .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
+                .expectHeader().valueEquals(RequestObservabilityWebFilter.REQUEST_ID_HEADER, "corr-down-2")
+                .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
+                .expectBody()
+                .jsonPath("$.success").isEqualTo(false)
+                .jsonPath("$.code").isEqualTo("SERVICE_UNAVAILABLE")
+                .jsonPath("$.traceId").isEqualTo("corr-down-2")
+                .jsonPath("$.timestamp").isNotEmpty();
 
+        // Public /actuator/info exposes ONLY UP/DOWN status, never lastError or lastRequestId
         JsonNode infoDown = fetchActuatorInfo();
-        assertThat(infoDown.at("/gateway/upstreamServices/post-service/status").asText()).isEqualTo("DOWN");
-        assertThat(infoDown.at("/gateway/upstreamServices/post-service/lastRequestId").asText()).isEqualTo("corr-down-2");
+        JsonNode publicDownPost = infoDown.at("/gateway/upstreamServices/post-service");
+        assertThat(publicDownPost.path("status").asText()).isEqualTo("DOWN");
+        assertThat(publicDownPost.size()).isEqualTo(1);
+        assertThat(publicDownPost.path("lastRequestId").isMissingNode()).isTrue();
+        assertThat(publicDownPost.path("lastError").isMissingNode()).isTrue();
+
+        // Detailed diagnostics are available only to ADMIN on /actuator/upstreams
+        JsonNode adminDown = fetchAdminUpstreams(adminToken);
+        assertThat(adminDown.at("/upstreamServices/post-service/status").asText()).isEqualTo("DOWN");
+        assertThat(adminDown.at("/upstreamServices/post-service/lastRequestId").asText()).isEqualTo("corr-down-2");
+        assertThat(adminDown.at("/upstreamServices/post-service/lastError").asText())
+                .isNotBlank()
+                .doesNotContain(userToken)
+                .doesNotContain("+84901234567")
+                .doesNotContain("secret");
+
+        // Unmatched route error also uses custom ErrorWebExceptionHandler (404 JSON + traceId + masked logs)
+        webTestClient.get().uri("/api/nonexistent-endpoint?phone=+84901234567&token=" + userToken + "&password=secret")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                .header(RequestObservabilityWebFilter.REQUEST_ID_HEADER, "corr-404-check")
+                .exchange()
+                .expectStatus().isNotFound()
+                .expectHeader().valueEquals(RequestObservabilityWebFilter.REQUEST_ID_HEADER, "corr-404-check")
+                .expectBody()
+                .jsonPath("$.success").isEqualTo(false)
+                .jsonPath("$.code").isEqualTo("NOT_FOUND")
+                .jsonPath("$.traceId").isEqualTo("corr-404-check");
 
         // 3. Restart post-service on the same port to simulate recovery
         postServer = createEchoServer(postPort, "post-service", lastPostRequest);
@@ -405,18 +460,33 @@ class GatewayIntegrationTest {
                 .expectHeader().valueEquals(RequestObservabilityWebFilter.REQUEST_ID_HEADER, "corr-recovered-3");
 
         JsonNode infoRecovered = fetchActuatorInfo();
-        assertThat(infoRecovered.at("/gateway/upstreamServices/post-service/status").asText()).isEqualTo("UP");
-        assertThat(infoRecovered.at("/gateway/upstreamServices/post-service/lastRequestId").asText()).isEqualTo("corr-recovered-3");
-        assertThat(infoRecovered.at("/gateway/upstreamServices/post-service/lastRecoveredAt").asText()).isNotBlank();
+        JsonNode publicRecoveredPost = infoRecovered.at("/gateway/upstreamServices/post-service");
+        assertThat(publicRecoveredPost.path("status").asText()).isEqualTo("UP");
+        assertThat(publicRecoveredPost.size()).isEqualTo(1);
+        assertThat(publicRecoveredPost.path("lastRequestId").isMissingNode()).isTrue();
+        assertThat(publicRecoveredPost.path("lastError").isMissingNode()).isTrue();
 
-        List<String> logs = logAppender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+        JsonNode adminRecovered = fetchAdminUpstreams(adminToken);
+        assertThat(adminRecovered.at("/upstreamServices/post-service/status").asText()).isEqualTo("UP");
+        assertThat(adminRecovered.at("/upstreamServices/post-service/lastRequestId").asText()).isEqualTo("corr-recovered-3");
+        assertThat(adminRecovered.at("/upstreamServices/post-service/lastRecoveredAt").asText()).isNotBlank();
+
+        // Assert against EVERY logger attached to the ROOT logger (including Spring WebFlux / Netty / Gateway)
+        List<ILoggingEvent> allEvents = List.copyOf(logAppender.list);
+        assertThat(allEvents).noneMatch(event -> event.getLoggerName() != null
+                && event.getLoggerName().contains("AbstractErrorWebExceptionHandler"));
+
+        List<String> logs = allCapturedRootLogs();
         assertThat(logs).anyMatch(msg -> msg.contains("Upstream service DOWN") && msg.contains("service=post-service") && msg.contains("requestId=corr-down-2"));
         assertThat(logs).anyMatch(msg -> msg.contains("Upstream service RECOVERED") && msg.contains("service=post-service") && msg.contains("requestId=corr-recovered-3"));
+        assertThat(logs).anyMatch(msg -> msg.contains("gateway_error") && msg.contains("requestId=corr-down-2") && msg.contains("status=503"));
         assertThat(logs).anyMatch(msg -> msg.contains("durationMs="));
         assertThat(logs).noneMatch(msg -> msg.contains(userToken)
                 || msg.contains("PlainPassword123")
+                || msg.contains("secret")
                 || msg.contains("0901234567")
-                || msg.contains("+84901234567"));
+                || msg.contains("+84901234567")
+                || msg.contains("84901234567"));
     }
 
     @Test
@@ -502,12 +572,23 @@ class GatewayIntegrationTest {
         assertThat(lastWsHandshake.get().requestId()).isEqualTo("req-ws-stomp-1");
         assertThat(lastWsHandshake.get().protocols()).isEqualTo("v12.stomp");
 
-        List<String> logs = logAppender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+        List<String> logs = allCapturedRootLogs();
         assertThat(logs).noneMatch(msg -> msg.contains(userToken));
     }
 
     private JsonNode fetchActuatorInfo() throws Exception {
         byte[] body = webTestClient.get().uri("/actuator/info")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .returnResult()
+                .getResponseBody();
+        return objectMapper.readTree(body);
+    }
+
+    private JsonNode fetchAdminUpstreams(String adminToken) throws Exception {
+        byte[] body = webTestClient.get().uri("/actuator/upstreams")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
