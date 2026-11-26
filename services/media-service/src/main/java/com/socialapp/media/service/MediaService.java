@@ -165,6 +165,16 @@ public class MediaService {
         return viewer.equals(file.getOwnerId()) ? MediaFileResponse.from(file) : MediaFileResponse.anonymous(file);
     }
 
+    /** Internal service-to-service metadata lookup by canonical URL (never exposed on the public gateway). */
+    public MediaFileResponse findInternalByUrl(String url) {
+        if (url == null || url.isBlank()) {
+            throw new BadRequestException("Media URL is required");
+        }
+        MediaFile file = mediaFileRepository.findByUrl(url.trim())
+                .orElseThrow(() -> new ResourceNotFoundException("Media file not found"));
+        return MediaFileResponse.from(file);
+    }
+
     public record Content(InputStream stream, String contentType, long size) {}
 
     public Content content(String id, String viewerId) {

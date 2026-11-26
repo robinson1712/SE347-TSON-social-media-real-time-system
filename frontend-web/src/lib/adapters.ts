@@ -7,7 +7,18 @@ export function assetUrl(value?: string) {
   return `/assets/${value}`;
 }
 export function toPerson(profile: ProfileDto): Person {
-  return { id: profile.id, name: profile.fullName || profile.id, avatar: profile.avatarUrl || "share_avatar_circle.png", bio: profile.bio || "", location: profile.location || "", cover: profile.coverUrl };
+  return {
+    id: profile.id,
+    name: profile.fullName || profile.id,
+    avatar: profile.avatarUrl || "share_avatar_circle.png",
+    bio: profile.bio || "",
+    location: profile.location || "",
+    cover: profile.coverUrl,
+    ...(profile.workplace !== undefined && profile.workplace !== null ? { workplace: profile.workplace } : {}),
+    ...(profile.gender ? { gender: profile.gender } : {}),
+    ...(profile.dob ? { dob: profile.dob } : {}),
+    ...(typeof profile.readReceiptsEnabled === "boolean" ? { readReceiptsEnabled: profile.readReceiptsEnabled } : {}),
+  };
 }
 /**
  * Normalises a feed response. The backend returns { items, hasNext }; hasNext is
