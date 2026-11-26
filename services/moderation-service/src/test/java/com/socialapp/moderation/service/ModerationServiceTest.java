@@ -1,5 +1,6 @@
 package com.socialapp.moderation.service;
 
+import com.socialapp.common.event.AdminAuditEvent;
 import com.socialapp.common.event.ContentRemovedEvent;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.exception.BadRequestException;
@@ -51,13 +52,16 @@ class ModerationServiceTest {
     @Mock
     private ReportRepository reportRepository;
 
+    @Mock
+    private AdminAuditService auditService;
+
     private KafkaTemplate<String, Object> kafkaTemplate;
     private ModerationService moderationService;
 
     @BeforeEach
     void setUp() {
         kafkaTemplate = mock(KafkaTemplate.class);
-        moderationService = new ModerationService(reportRepository, kafkaTemplate);
+        moderationService = new ModerationService(reportRepository, kafkaTemplate, auditService);
     }
 
     @AfterEach
@@ -154,7 +158,8 @@ class ModerationServiceTest {
         CurrentUserContext.setForTests("admin-1", List.of("USER", "ADMIN"));
         Report report = pendingReport("report-1", "post-1", ReportTargetType.POST);
         when(reportRepository.findById("report-1")).thenReturn(Optional.of(report));
-        when(reportRepository.save(any(Report.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(reportRepository.resolveIfPending(eq("report-1"), eq(ReportStatus.DISMISSED), eq("admin-1"), any(), eq("not a violation")))
+                .thenReturn(1);
 
         Report resolved = moderationService.resolveReport("report-1",
                 new ResolveReportRequest(ResolveReportRequest.ModerationAction.DISMISS, "not a violation"));
@@ -163,6 +168,8 @@ class ModerationServiceTest {
         assertThat(resolved.getReviewedBy()).isEqualTo("admin-1");
         assertThat(resolved.getReviewedAt()).isNotNull();
         verify(kafkaTemplate, never()).send(any(), any(), any());
+        verify(auditService).recordLocal("admin-1", "REPORT_DISMISS", "REPORT", "report-1",
+                AdminAuditEvent.OUTCOME_SUCCESS, "not a violation", "POST:post-1");
     }
 
     @Test
@@ -170,7 +177,8 @@ class ModerationServiceTest {
         CurrentUserContext.setForTests("admin-1", List.of("USER", "ADMIN"));
         Report report = pendingReport("report-1", "post-1", ReportTargetType.POST);
         when(reportRepository.findById("report-1")).thenReturn(Optional.of(report));
-        when(reportRepository.save(any(Report.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(reportRepository.resolveIfPending(eq("report-1"), eq(ReportStatus.ACTION_TAKEN), eq("admin-1"), any(), any()))
+                .thenReturn(1);
 
         Report resolved = moderationService.resolveReport("report-1",
                 new ResolveReportRequest(ResolveReportRequest.ModerationAction.REMOVE_CONTENT, "confirmed harassment"));
@@ -182,10 +190,12 @@ class ModerationServiceTest {
         assertThat(captor.getValue().targetType()).isEqualTo("POST");
         assertThat(captor.getValue().targetId()).isEqualTo("post-1");
         assertThat(captor.getValue().reportId()).isEqualTo("report-1");
+        verify(auditService).recordLocal("admin-1", "REPORT_REMOVE_CONTENT", "REPORT", "report-1",
+                AdminAuditEvent.OUTCOME_SUCCESS, "confirmed harassment", "POST:post-1");
     }
 
     @Test
-    void resolveReport_alreadyResolved_throwsConflict() {
+    void resolveReport_alreadyResolved_throwsConflictAndAuditsFailure() {
         CurrentUserContext.setForTests("admin-1", List.of("USER", "ADMIN"));
         Report report = pendingReport("report-1", "post-1", ReportTargetType.POST);
         report.setStatus(ReportStatus.DISMISSED);
@@ -193,18 +203,79 @@ class ModerationServiceTest {
 
         assertThatThrownBy(() -> moderationService.resolveReport("report-1",
                 new ResolveReportRequest(ResolveReportRequest.ModerationAction.DISMISS, null)))
+                .isInstanceOf(ConflictException.class)
+                .extracting("code").isEqualTo(ModerationService.REPORT_ALREADY_RESOLVED);
+
+        verify(reportRepository, never()).resolveIfPending(any(), any(), any(), any(), any());
+        verify(kafkaTemplate, never()).send(any(), any(), any());
+        verify(auditService).recordLocal("admin-1", "REPORT_DISMISS", "REPORT", "report-1",
+                AdminAuditEvent.OUTCOME_FAILED, null, ModerationService.REPORT_ALREADY_RESOLVED);
+    }
+
+    /** AC5: two admins read the same PENDING report; the second conditional UPDATE matches nothing. */
+    @Test
+    void resolveReport_concurrentDecisionLost_throwsConflictAndNeverPublishesRemoval() {
+        CurrentUserContext.setForTests("admin-2", List.of("USER", "ADMIN"));
+        Report report = pendingReport("report-1", "post-1", ReportTargetType.POST);
+        when(reportRepository.findById("report-1")).thenReturn(Optional.of(report));
+        when(reportRepository.resolveIfPending(any(), any(), any(), any(), any())).thenReturn(0);
+
+        assertThatThrownBy(() -> moderationService.resolveReport("report-1",
+                new ResolveReportRequest(ResolveReportRequest.ModerationAction.REMOVE_CONTENT, "dup")))
                 .isInstanceOf(ConflictException.class);
 
-        verify(reportRepository, never()).save(any());
+        verify(kafkaTemplate, never()).send(any(), any(), any());
+        verify(auditService, never()).recordLocal(any(), any(), any(), any(),
+                eq(AdminAuditEvent.OUTCOME_SUCCESS), any(), any());
+        assertThat(report.getStatus()).isEqualTo(ReportStatus.PENDING);
     }
 
     @Test
-    void resolveReport_nonAdmin_throwsForbidden() {
+    void resolveReport_nonAdmin_throwsForbiddenAndAuditsDenial() {
         CurrentUserContext.setForTests("plain-user", List.of("USER"));
 
         assertThatThrownBy(() -> moderationService.resolveReport("report-1",
                 new ResolveReportRequest(ResolveReportRequest.ModerationAction.DISMISS, null)))
                 .isInstanceOf(ForbiddenException.class);
+
+        verify(reportRepository, never()).findById(any());
+        verify(reportRepository, never()).resolveIfPending(any(), any(), any(), any(), any());
+        verify(auditService).recordLocal("plain-user", "REPORT_DISMISS", "REPORT", "report-1",
+                AdminAuditEvent.OUTCOME_DENIED, null, "PERMISSION_DENIED");
+    }
+
+    @Test
+    void resolveReport_missingReport_auditsFailure() {
+        CurrentUserContext.setForTests("admin-1", List.of("USER", "ADMIN"));
+        when(reportRepository.findById("missing")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> moderationService.resolveReport("missing",
+                new ResolveReportRequest(ResolveReportRequest.ModerationAction.DISMISS, null)))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        verify(auditService).recordLocal("admin-1", "REPORT_DISMISS", "REPORT", "missing",
+                AdminAuditEvent.OUTCOME_FAILED, null, "REPORT_NOT_FOUND");
+    }
+
+    @Test
+    void listAuditLogs_nonAdmin_throwsForbidden() {
+        CurrentUserContext.setForTests("plain-user", List.of("USER"));
+
+        assertThatThrownBy(() -> moderationService.listAuditLogs(null, null, null, null, PageRequest.of(0, 20)))
+                .isInstanceOf(ForbiddenException.class);
+        verify(auditService, never()).search(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void listAuditLogs_admin_delegatesFilters() {
+        CurrentUserContext.setForTests("admin-1", List.of("USER", "ADMIN"));
+        Pageable pageable = PageRequest.of(0, 20);
+        when(auditService.search("admin-1", "ACCOUNT", "acc-1", "ACCOUNT_BAN", pageable))
+                .thenReturn(org.springframework.data.domain.Page.empty());
+
+        moderationService.listAuditLogs("admin-1", "ACCOUNT", "acc-1", "ACCOUNT_BAN", pageable);
+
+        verify(auditService).search("admin-1", "ACCOUNT", "acc-1", "ACCOUNT_BAN", pageable);
     }
 
     /** Reels, Stories and Groups were removed from P0; old reports stay, new ones are refused. */
@@ -226,7 +297,8 @@ class ModerationServiceTest {
         CurrentUserContext.setForTests("admin-1", List.of("USER", "ADMIN"));
         Report report = pendingReport("report-1", "legacy-1", type);
         when(reportRepository.findById("report-1")).thenReturn(Optional.of(report));
-        when(reportRepository.save(any(Report.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(reportRepository.resolveIfPending(eq("report-1"), eq(ReportStatus.DISMISSED), any(), any(), any()))
+                .thenReturn(1);
 
         assertThatThrownBy(() -> moderationService.resolveReport("report-1",
                 new ResolveReportRequest(ResolveReportRequest.ModerationAction.REMOVE_CONTENT, "remove")))

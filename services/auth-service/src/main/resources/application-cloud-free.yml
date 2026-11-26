@@ -13,6 +13,16 @@ spring:
     url: ${CLOUD_POSTGRES_JDBC_URL}
     username: ${CLOUD_POSTGRES_USERNAME}
     password: ${CLOUD_POSTGRES_PASSWORD}
+  data:
+    redis:
+      host: ${CLOUD_REDIS_HOST}
+      port: ${CLOUD_REDIS_PORT:6379}
+      username: ${CLOUD_REDIS_USERNAME:default}
+      password: ${CLOUD_REDIS_PASSWORD}
+      ssl:
+        enabled: ${CLOUD_REDIS_SSL_ENABLED:true}
+      connect-timeout: 10s
+      timeout: 10s
   flyway:
     default-schema: sma_auth
   jpa:

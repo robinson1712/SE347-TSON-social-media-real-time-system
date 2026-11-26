@@ -1,5 +1,6 @@
 package com.socialapp.auth.error;
 
+import com.socialapp.auth.controller.AdminAccountController;
 import com.socialapp.auth.controller.AuthController;
 import com.socialapp.auth.controller.InternalAuthController;
 import com.socialapp.auth.dto.RegisterRequest;
@@ -25,7 +26,7 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @Order(Ordered.HIGHEST_PRECEDENCE)
-@RestControllerAdvice(assignableTypes = {AuthController.class, InternalAuthController.class})
+@RestControllerAdvice(assignableTypes = {AuthController.class, InternalAuthController.class, AdminAccountController.class})
 public class AuthExceptionHandler {
     public static final String VALIDATION_ERROR = "VALIDATION_ERROR";
     public static final String MALFORMED_REQUEST = "MALFORMED_REQUEST";
@@ -63,8 +64,9 @@ public class AuthExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<AuthErrorResponse> api(ApiException ex) {
+        String code = ex.getCode() != null ? ex.getCode() : ex.getStatus().name();
         return ResponseEntity.status(ex.getStatus())
-                .body(AuthErrorResponse.of(ex.getStatus().name(), ex.getMessage()));
+                .body(AuthErrorResponse.of(code, ex.getMessage()));
     }
 
     @ExceptionHandler(Exception.class)

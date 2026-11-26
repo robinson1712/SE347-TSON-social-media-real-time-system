@@ -4,6 +4,7 @@ import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.dto.PageResponse;
 import com.socialapp.moderation.dto.CreateReportRequest;
 import com.socialapp.moderation.dto.ResolveReportRequest;
+import com.socialapp.moderation.entity.AdminAuditLog;
 import com.socialapp.moderation.entity.Report;
 import com.socialapp.moderation.entity.ReportStatus;
 import com.socialapp.moderation.entity.ReportTargetType;
@@ -56,9 +57,24 @@ public class ModerationController {
         return ResponseEntity.ok(ApiResponse.success(moderationService.getReport(id)));
     }
 
-    /** Admin-only — see ModerationService.requireAdmin(). DISMISS just closes the report; REMOVE_CONTENT also publishes ContentRemovedEvent. */
+    /**
+     * Admin-only. DISMISS just closes the report; REMOVE_CONTENT also publishes ContentRemovedEvent.
+     * Only one decision per report is accepted; a repeated or concurrent one gets 409 REPORT_ALREADY_RESOLVED.
+     */
     @PutMapping("/reports/{id}/resolve")
     public ResponseEntity<ApiResponse<Report>> resolveReport(@PathVariable String id, @Valid @RequestBody ResolveReportRequest request) {
         return ResponseEntity.ok(ApiResponse.success("Report resolved", moderationService.resolveReport(id, request)));
+    }
+
+    /** Admin-only audit trail of moderation and account actions, newest first. All filters are optional. */
+    @GetMapping("/audit-logs")
+    public ResponseEntity<ApiResponse<PageResponse<AdminAuditLog>>> auditLogs(
+            @RequestParam(required = false) String actorId,
+            @RequestParam(required = false) String targetType,
+            @RequestParam(required = false) String targetId,
+            @RequestParam(required = false) String action,
+            @PageableDefault(size = 20) Pageable pageable) {
+        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(
+                moderationService.listAuditLogs(actorId, targetType, targetId, action, pageable))));
     }
 }
