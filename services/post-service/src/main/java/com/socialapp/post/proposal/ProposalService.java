@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.socialapp.common.event.PlaceProposalNotificationEvent;
 import com.socialapp.common.event.PostCreatedEvent;
 import com.socialapp.common.security.CurrentUserContext;
+import com.socialapp.post.repository.PlaceSummaryRepository;
 import feign.FeignException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -35,21 +36,34 @@ public class ProposalService {
     private final ObjectMapper mapper;
     private final PlatformTransactionManager transactionManager;
     private final Clock clock;
+    private final PlaceSummaryRepository summaries;
     private volatile Boolean postgresDatabase;
 
     @Autowired
     public ProposalService(JdbcTemplate jdbc, ProposalMediaClient media, ObjectMapper mapper,
+                           PlatformTransactionManager transactionManager, PlaceSummaryRepository summaries) {
+        this(jdbc, media, mapper, transactionManager, Clock.systemUTC(), summaries);
+    }
+
+    public ProposalService(JdbcTemplate jdbc, ProposalMediaClient media, ObjectMapper mapper,
                            PlatformTransactionManager transactionManager) {
-        this(jdbc, media, mapper, transactionManager, Clock.systemUTC());
+        this(jdbc, media, mapper, transactionManager, Clock.systemUTC(), null);
     }
 
     ProposalService(JdbcTemplate jdbc, ProposalMediaClient media, ObjectMapper mapper,
                     PlatformTransactionManager transactionManager, Clock clock) {
+        this(jdbc, media, mapper, transactionManager, clock, null);
+    }
+
+    public ProposalService(JdbcTemplate jdbc, ProposalMediaClient media, ObjectMapper mapper,
+                           PlatformTransactionManager transactionManager, Clock clock,
+                           PlaceSummaryRepository summaries) {
         this.jdbc = jdbc;
         this.media = media;
         this.mapper = mapper;
         this.transactionManager = transactionManager;
         this.clock = clock;
+        this.summaries = summaries;
     }
 
     public ProposalView create(ProposalRequest request, String key) {
@@ -181,6 +195,7 @@ public class ProposalService {
             throw failure(HttpStatus.CONFLICT, "PLACE_CLOSED", "Địa điểm đích đang tạm đóng, không nhận REVIEW mới");
         }
 
+        boolean publishedReview = false;
         for (var post : pendingPosts) {
             if ("REVIEW".equals(post.postType())) {
                 lockReview(post.authorId(), placeId);
@@ -211,6 +226,7 @@ public class ProposalService {
                                 + "where id=? and place_proposal_id=? and publish_status='PENDING_PLACE'",
                         placeId, Timestamp.from(now), Timestamp.from(now), post.id(), id);
                 if (published == 1) {
+                    publishedReview = true;
                     jdbc.update("insert into review_creation_ledger(author_id,place_id,review_post_id,created_at) values (?,?,?,?)",
                             post.authorId(), placeId, post.id(), Timestamp.from(now));
                     enqueuePostCreated(post, now);
@@ -234,6 +250,17 @@ public class ProposalService {
                             "POST", post.id(), id, placeId, post.id(),
                             null, null, null, now);
                 }
+            }
+        }
+
+        if (publishedReview) {
+            if (summaries != null) {
+                summaries.recalculateRatingSummary(placeId);
+                summaries.recalculateAttributeSummary(placeId);
+            } else if (isPostgres()) {
+                var fallback = new PlaceSummaryRepository(jdbc, "");
+                fallback.recalculateRatingSummary(placeId);
+                fallback.recalculateAttributeSummary(placeId);
             }
         }
 

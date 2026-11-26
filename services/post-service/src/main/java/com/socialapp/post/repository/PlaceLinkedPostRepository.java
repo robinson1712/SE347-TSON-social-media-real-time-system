@@ -68,6 +68,42 @@ public class PlaceLinkedPostRepository {
                 + "category_attributes where category_id = ? and attribute_id = ?)", Boolean.class, category, attribute));
     }
 
+    /** True when the attribute belongs to the Place's primary category or any of its secondary categories. */
+    public boolean attributeAllowedForPlace(String placeId, String attribute) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists(
+                    select 1
+                    from %1$scategory_attributes ca
+                    where ca.attribute_id = ?
+                      and (
+                          ca.category_id = (select primary_category_id from %1$splaces where id = ?)
+                          or exists (
+                              select 1 from %1$splace_secondary_categories sc
+                              where sc.place_id = ? and sc.category_id = ca.category_id
+                          )
+                      )
+                )
+                """.formatted(schema), Boolean.class, attribute, placeId, placeId));
+    }
+
+    /** True when the attribute belongs to the Proposal's primary category or any of its secondary categories. */
+    public boolean attributeAllowedForProposal(String proposalId, String attribute) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists(
+                    select 1
+                    from %1$scategory_attributes ca
+                    where ca.attribute_id = ?
+                      and (
+                          ca.category_id = (select primary_category_id from %1$splace_proposals where id = ?)
+                          or exists (
+                              select 1 from %1$splace_proposal_secondary_categories sc
+                              where sc.proposal_id = ? and sc.category_id = ca.category_id
+                          )
+                      )
+                )
+                """.formatted(schema), Boolean.class, attribute, proposalId, proposalId));
+    }
+
     public void insert(String id, String actor, JsonNode body, List<String> mediaUrls, Instant now) {
         String place = body.has("placeId") ? body.get("placeId").textValue() : null;
         String proposal = body.has("placeProposalId") ? body.get("placeProposalId").textValue() : null;

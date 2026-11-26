@@ -84,19 +84,17 @@ public class PlaceLinkedPostService {
 
         boolean review = "REVIEW".equals(body.path("postType").textValue());
         boolean pending = body.has("placeProposalId");
-        String category;
+        String proposalId = pending ? body.get("placeProposalId").textValue() : null;
         String place = pending ? null : body.get("placeId").textValue();
         if (pending) {
-            var proposal = posts.proposal(body.get("placeProposalId").textValue())
+            var proposal = posts.proposal(proposalId)
                     .orElseThrow(() -> new PostPayloadFailure(404, "RESOURCE_NOT_FOUND", "Proposal not found"));
             if (!actor.equals(proposal.get("proposer_id"))) fail(403, "PERMISSION_DENIED", "Proposal belongs to another user");
             if (!"PENDING".equals(proposal.get("status"))) fail(409, "PROPOSAL_ALREADY_DECIDED", "Proposal is no longer pending");
-            category = (String) proposal.get("primary_category_id");
         } else {
             var target = posts.place(place)
                     .orElseThrow(() -> new PostPayloadFailure(404, "PLACE_NOT_FOUND", "Place not found"));
             PlaceWriteGuard.require(target, review ? PlaceWriteGuard.Write.CREATE_REVIEW : PlaceWriteGuard.Write.CREATE_SHARE);
-            category = (String) target.get("primary_category_id");
             if (review) {
                 posts.lock("review:" + actor + ":" + place);
                 posts.lastReview(actor, place).ifPresent(last -> {
@@ -108,8 +106,12 @@ public class PlaceLinkedPostService {
             }
         }
         for (JsonNode answer : body.path("review").path("attributes")) {
-            if (!posts.attributeAllowed(category, answer.get("attributeId").textValue())) {
-                fail(422, "INVALID_ATTRIBUTE", "Attribute does not belong to the primary category");
+            String attributeId = answer.get("attributeId").textValue();
+            boolean allowed = pending
+                    ? posts.attributeAllowedForProposal(proposalId, attributeId)
+                    : posts.attributeAllowedForPlace(place, attributeId);
+            if (!allowed) {
+                fail(422, "INVALID_ATTRIBUTE", "Attribute does not belong to the Place categories");
             }
         }
         String content = body.path("content").asText(null);
@@ -139,6 +141,10 @@ public class PlaceLinkedPostService {
         String id = UUID.randomUUID().toString();
         Instant now = clock.instant();
         posts.insert(id, actor, body, urls, now);
+        if (review && !pending && summaries != null) {
+            summaries.recalculateRatingSummary(place);
+            summaries.recalculateAttributeSummary(place);
+        }
         var result = new LinkedHashMap<String, Object>();
         result.put("postId", id);
         result.put("postType", body.get("postType").textValue());
@@ -240,7 +246,11 @@ public class PlaceLinkedPostService {
     private void remove(Map<String, Object> row) {
         boolean countedReview = "REVIEW".equals(row.get("post_type")) && "PUBLISHED".equals(row.get("publish_status"));
         posts.markDeleted((String) row.get("id"), clock.instant());
-        if (countedReview && summaries != null) summaries.recalculateRatingSummary((String) row.get("place_id"));
+        if (countedReview && summaries != null) {
+            String placeId = (String) row.get("place_id");
+            summaries.recalculateRatingSummary(placeId);
+            summaries.recalculateAttributeSummary(placeId);
+        }
     }
 
     public Optional<JsonNode> read(String id, String viewer) {
