@@ -293,12 +293,36 @@ public class PostService {
      * interacting are reported separately (PB-50): history at a closed Place stays readable
      * while callers refuse new writes with 409 PLACE_CLOSED. The Place status is read on
      * every call, i.e. at the moment the caller is about to write.
+     *
+     * <p>PB-64: a published FRIENDS REVIEW at a Place that an outsider (Guest, Stranger,
+     * Follow-only; never a blocked user) may only read anonymously there is reported as
+     * {@code anonymousReadOnly} with the owner withheld, so comment and reaction services can
+     * show its history without the author and refuse every new interaction. Whoever cannot
+     * read the post at all does not learn its owner either.
      */
     public ContentAccessResponse commentAccess(String id, String viewerId) {
-        return postRepository.findById(id)
-                .map(post -> new ContentAccessResponse(true, canView(post, blankToNull(viewerId)),
-                        post.getAuthorId(), postRepository.isInteractionClosed(id)))
-                .orElseGet(() -> new ContentAccessResponse(false, false, null));
+        String viewer = blankToNull(viewerId);
+        Post post = postRepository.findById(id).orElse(null);
+        if (post == null) {
+            return new ContentAccessResponse(false, false, null);
+        }
+        boolean closed = postRepository.isInteractionClosed(id);
+        if (canView(post, viewer)) {
+            return new ContentAccessResponse(true, true, post.getAuthorId(), closed, false);
+        }
+        return new ContentAccessResponse(true, false, null, closed, readsAnonymouslyAtPlace(post, viewer));
+    }
+
+    /** Same rule as the Place feed: an unblocked outsider sees a published FRIENDS REVIEW anonymously. */
+    private boolean readsAnonymouslyAtPlace(Post post, String viewer) {
+        if (post.getPrivacy() != Privacy.FRIENDS || !"REVIEW".equals(post.getPostType())
+                || post.getPlaceId() == null || postRepository.isUnpublished(post.getId())) {
+            return false;
+        }
+        if (viewer == null) return true;
+        if (post.getAuthorId().equals(viewer) || typedRelationships == null) return false;
+        var relationship = resolveRelationship(post.getAuthorId(), viewer);
+        return relationship != null && !relationship.blocked();
     }
 
     public boolean canReadMedia(String mediaUrl, String ownerId, String viewerId) {

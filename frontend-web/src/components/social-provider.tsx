@@ -2,6 +2,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { MotionConfig } from "motion/react";
 import { api, ApiError, SessionChangedError, type Session } from "@/lib/api-client";
+import { commentErrorMessage, commentTargetOwnerId, isOutcomeUnknown } from "@/lib/comment-submission";
 import { normalizePostDto, toComment, toFeedPage, toMessage, toPerson, toPost } from "@/lib/adapters";
 import { buildPlaceLinkedPost, buildSharePatch, buildVisibilityPatch, placeLinkedErrorMessage, type PlaceLinkedCreated, type PlaceTarget, type PostKind, type PostVisibility, type ReviewAttributeDraft } from "@/lib/place-post";
 import { StompConnection } from "@/lib/realtime";
@@ -378,14 +379,27 @@ function useSocialState(session: Session | null) {
     await api.request(`/api/posts/${encodeURIComponent(id)}`, { method: "DELETE" });
     setPosts(current => current.filter(post => post.id !== id)); setFeedIds(current => current.filter(post => post !== id)); setSaved(current => current.filter(post => post !== id));
   }), [perform]);
-  const addComment = useCallback((postId: string, text: string, parentId?: string) => perform(async () => {
-    const post = normalizePostDto(await api.request<PostDto | PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(postId)}`));
-    const dto = await api.request<CommentDto>("/api/comments", { method: "POST", body: { targetType: "POST", targetId: postId, targetOwnerId: post.authorId, content: text.trim(), parentCommentId: parentId } });
+  const addComment = useCallback(async (postId: string, text: string, parentId?: string) => {
+    const content = text.trim();
+    // SHARE/REVIEW reads carry the owner as author.id, legacy posts as authorId; the backend
+    // resolves the owner itself, so the request stays valid either way.
+    const targetOwnerId = commentTargetOwnerId(await perform(() => api.request<PostDto | PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(postId)}`)));
+    let dto: CommentDto;
+    try {
+      dto = await api.request<CommentDto>("/api/comments", { method: "POST", body: { targetType: "POST", targetId: postId, targetOwnerId, content, parentCommentId: parentId } });
+    } catch (failure) {
+      if (failure instanceof SessionChangedError) throw failure;
+      // PB-64 AC6: never report success or resend the POST; when the outcome is unknown,
+      // reload the list so the user sees what the backend actually stored.
+      if (isOutcomeUnknown(failure)) await loadComments(postId).catch(() => undefined);
+      const message = commentErrorMessage(failure); writeToast(message);
+      throw new ApiError(message, failure instanceof ApiError ? failure.status : 0, failure instanceof ApiError ? failure.code : undefined);
+    }
     const comment = toComment(dto, [...profileCache.current.values()]);
     setPosts(current => current.map(item => item.id === postId ? { ...item, comments: unique([...item.comments, comment]), commentCount: (item.commentCount ?? item.comments.length) + 1 } : item));
     // The POST is confirmed. A failed synchronization must not invite a duplicate POST.
     void loadComments(postId).catch(failure => { if (!(failure instanceof SessionChangedError)) writeToast("Đã lưu bình luận. Chưa tải lại được danh sách từ backend."); });
-  }), [perform, loadComments]);
+  }, [perform, loadComments]);
   const editComment = useCallback((postId: string, commentId: string, text: string) => perform(async () => {
     const dto = await api.request<CommentDto>(`/api/comments/${encodeURIComponent(commentId)}`, { method: "PUT", body: { content: text.trim() } });
     const comment = toComment(dto, [...profileCache.current.values()]);

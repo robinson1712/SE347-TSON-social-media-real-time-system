@@ -237,6 +237,25 @@ async def run(browser):
     assert await browser.evaluate("document.querySelector('.comment-input').value === ''"), "committed comment must clear the draft even when follow-up GET fails; retaining it invites a duplicate retry"
     assert await browser.evaluate("[...document.querySelectorAll('.comment-text')].filter(el => el.textContent === 'Committed comment despite refresh failure').length === 1"), "POST response must remain visible after refresh failure"
     assert not await browser.evaluate("Boolean(document.querySelector('[role=dialog] [role=alert]'))"), "a committed comment must not be reported as a failed save"
+
+    # PB-64 AC6: the backend stores the comment but the response is lost on the way back.
+    lost = "Comment whose response was lost"
+    await input_text(browser, ".comment-input", lost)
+    control("/__test/fail-next", {"path": "/api/comments", "method": "POST", "dropAfterCommit": True})
+    await click(browser, ".comment-send-btn")
+    await poll(browser, "document.querySelector('[role=dialog] [role=alert]')", "lost comment response is reported")
+    await poll(browser, f"[...document.querySelectorAll('.comment-text')].filter(el => el.textContent === {json.dumps(lost)}).length === 1", "reloaded list shows the stored comment once")
+    alert = await browser.evaluate("document.querySelector('[role=dialog] [role=alert]').textContent")
+    assert "tải lại" in alert and "thành công" not in alert, f"lost response must ask to compare, not claim success: {alert}"
+    await asyncio.sleep(1)
+    state = control("/__test/state")
+    lost_writes = [item for item in state["requests"] if item["method"] == "POST" and item["path"] == "/api/comments" and item["body"]["content"] == lost]
+    assert len(lost_writes) == 1 and lost_writes[0].get("dropped") is True, "the UI must not resend the comment POST on its own"
+    index = state["requests"].index(lost_writes[0])
+    assert any(item["method"] == "GET" and item["path"] == "/api/comments" for item in state["requests"][index + 1:]), "the comment list must be reloaded to reconcile"
+    assert len([c for c in state["comments"] if c["content"] == lost]) == 1, "exactly one comment is stored"
+    print("PASS PB-64 AC6 lost comment response reloads the list without a fake success or a duplicate POST", flush=True)
+    await input_text(browser, ".comment-input", "")
     await escape(browser)
     print("PASS comment HTTP failure/retry, committed-write refresh failure and author-only delete control", flush=True)
 

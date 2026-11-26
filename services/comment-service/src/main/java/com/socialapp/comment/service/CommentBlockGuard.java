@@ -1,7 +1,7 @@
 package com.socialapp.comment.service;
 
 import com.socialapp.comment.client.CommentRelationshipClient;
-import com.socialapp.common.exception.ForbiddenException;
+import com.socialapp.common.exception.CodedApiException;
 import org.springframework.stereotype.Component;
 
 /**
@@ -28,6 +28,6 @@ public class CommentBlockGuard {
     }
 
     public void requireNotBlocked(String userA, String userB) {
-        if (blocked(userA, userB)) throw new ForbiddenException("A block exists between these users");
+        if (blocked(userA, userB)) throw CodedApiException.permissionDenied("A block exists between these users");
     }
 }

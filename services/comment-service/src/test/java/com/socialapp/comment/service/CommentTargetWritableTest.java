@@ -30,6 +30,41 @@ class CommentTargetWritableTest {
     }
 
     @Test
+    void pb64_anonymousReaderOfFriendsReviewMayReadButNeverWrite() {
+        when(posts.check("review-1", "stranger")).thenReturn(new ContentAccessResponse(true, false, null, false, true));
+
+        ContentAccessResponse access = service.requireReadable(TargetType.POST, "review-1", "stranger");
+        assertThat(access.anonymousOnly()).isTrue();
+        assertThat(access.ownerId()).isNull();
+        assertThatThrownBy(() -> service.requireWritable(TargetType.POST, "review-1", "stranger"))
+                .isInstanceOfSatisfying(CodedApiException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo("PERMISSION_DENIED");
+                    assertThat(ex.getStatus().value()).isEqualTo(403);
+                });
+    }
+
+    @Test
+    void pb64_anonymousReaderAtClosedPlaceGetsPermissionDeniedNotPlaceClosed() {
+        when(posts.check("review-1", "stranger")).thenReturn(new ContentAccessResponse(true, false, null, true, true));
+        assertThatThrownBy(() -> service.requireWritable(TargetType.POST, "review-1", "stranger"))
+                .isInstanceOfSatisfying(CodedApiException.class, ex -> assertThat(ex.getCode()).isEqualTo("PERMISSION_DENIED"));
+    }
+
+    @Test
+    void pb64_outsiderWithoutAnyReadAccessIsDeniedWithCode() {
+        when(posts.check("share-1", "stranger")).thenReturn(new ContentAccessResponse(true, false, null));
+        assertThatThrownBy(() -> service.requireReadable(TargetType.POST, "share-1", "stranger"))
+                .isInstanceOfSatisfying(CodedApiException.class, ex -> assertThat(ex.getCode()).isEqualTo("PERMISSION_DENIED"));
+    }
+
+    @Test
+    void missingAccessAnswerReadsAsNotFound() {
+        when(posts.check("gone", "viewer")).thenReturn(null);
+        assertThatThrownBy(() -> service.requireReadable(TargetType.POST, "gone", "viewer"))
+                .isInstanceOf(com.socialapp.common.exception.ResourceNotFoundException.class);
+    }
+
+    @Test
     void openPlaceIsWritable() {
         when(posts.check("post-1", "viewer")).thenReturn(new ContentAccessResponse(true, true, "owner"));
         assertThat(service.requireWritable(TargetType.POST, "post-1", "viewer").interactionClosed()).isFalse();
