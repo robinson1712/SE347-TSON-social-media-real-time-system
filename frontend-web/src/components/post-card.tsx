@@ -338,8 +338,8 @@ export function PostCard({
             </DropdownMenuItem>
             {own && (
               <>
-                {/* Place-linked Posts reject legacy PUT (USE_TYPED_PATCH); SHARE uses PATCH /api/shares/{id} (PB-53). */}
-                {(!post.postType || post.postType === "SHARE") && <DropdownMenuItem onSelect={() => { setEditText(post.text); setActionError(""); setActionErrorCode(""); setDialog("edit"); }}>Edit Post</DropdownMenuItem>}
+                {/* Place-linked Posts reject legacy PUT (USE_TYPED_PATCH); SHARE/REVIEW use PATCH /api/shares|reviews/{id} (PB-53, PB-22). */}
+                <DropdownMenuItem onSelect={() => { setEditText(post.text); setActionError(""); setActionErrorCode(""); setDialog("edit"); }}>Edit Post</DropdownMenuItem>
                 {post.postType && (
                   <DropdownMenuItem
                     onSelect={() => {

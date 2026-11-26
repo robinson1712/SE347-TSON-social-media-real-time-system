@@ -127,6 +127,29 @@ public class PlaceLinkedPostRepository {
         return state;
     }
 
+    /**
+     * One REVIEW save (PB-22): content, authorScore and attributes share review_data.edit_count.
+     * Null arguments keep that part; attributes replace the whole answer list. Writes the
+     * revision history row; review_creation_ledger is never touched, so the cooldown stays.
+     */
+    public EditState applyReviewEdit(String id, String actor, String content, Integer authorScore,
+                                     Map<String, Integer> attributes, List<String> changedFields, Instant now) {
+        var at = java.sql.Timestamp.from(now);
+        int editCount = jdbc.queryForObject("update " + schema + "review_data set edit_count = edit_count + 1, version = version + 1, "
+                        + "author_score = coalesce(cast(? as smallint), author_score) where post_id = ? and edit_count < 2 returning edit_count",
+                Integer.class, authorScore, id);
+        long version = jdbc.queryForObject("update " + schema + "posts set content = coalesce(cast(? as text), content), version = version + 1, "
+                + "updated_at = ? where id = ? and post_type = 'REVIEW' returning version", Long.class, content, at, id);
+        if (attributes != null) {
+            jdbc.update("delete from " + schema + "review_attribute_answers where review_post_id = ?", id);
+            attributes.forEach((attribute, score) -> jdbc.update("insert into " + schema
+                    + "review_attribute_answers(review_post_id,attribute_id,score) values (?,?,?)", id, attribute, score));
+        }
+        jdbc.update("insert into " + schema + "review_revision_history(post_id,revision_no,changed_fields,actor_id,created_at) values (?,?,?,?,?)",
+                id, editCount, String.join(",", changedFields), actor, at);
+        return new EditState(editCount, version);
+    }
+
     private void replaceMedia(String id, List<String> mediaUrls) {
         jdbc.update("delete from " + schema + "post_media_urls where post_id = ?", id);
         for (String url : mediaUrls) {

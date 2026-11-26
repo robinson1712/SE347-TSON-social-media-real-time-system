@@ -205,3 +205,7 @@ test('PB-53: SHARE edit sends only expectedVersion and trimmed content, and expl
   assert.equal('placeId' in buildSharePatch('x', 1), false);
   assert.match(placeLinkedErrorMessage('SHARE_EDIT_LIMIT_REACHED') || '', /2 lượt sửa/);
 });
+
+test('PB-22: REVIEW edit limit has its own message', () => {
+  assert.match(placeLinkedErrorMessage('REVIEW_EDIT_LIMIT_REACHED') || '', /2 lượt sửa chung/);
+});

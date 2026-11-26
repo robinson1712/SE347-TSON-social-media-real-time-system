@@ -78,6 +78,23 @@ public final class PlaceLinkedPostPayload {
         return Optional.empty();
     }
 
+    /**
+     * ReviewPatch (PB-02): expectedVersion plus at least one of content/authorScore/attributes.
+     * placeId and postType are immutable and therefore unknown fields here.
+     */
+    public static Optional<String> reviewPatchError(JsonNode body) {
+        if (body == null || !body.isObject()
+                || !onlyFields(body, Set.of("expectedVersion", "content", "authorScore", "attributes"))
+                || !validVersion(body.path("expectedVersion"))
+                || (!body.has("content") && !body.has("authorScore") && !body.has("attributes"))
+                || (body.has("content") && !nonblank(body.path("content")))) {
+            return Optional.of("INVALID_POST_PAYLOAD");
+        }
+        if (body.has("authorScore") && !validScore(body.path("authorScore"))) return Optional.of("INVALID_REVIEW_SCORE");
+        if (body.has("attributes") && !validAttributes(body.path("attributes"))) return Optional.of("INVALID_ATTRIBUTE");
+        return Optional.empty();
+    }
+
     static boolean validVersion(JsonNode expectedVersion) {
         return expectedVersion.isNumber() && expectedVersion.canConvertToExactIntegral()
                 && expectedVersion.canConvertToLong() && expectedVersion.longValue() >= 1;
