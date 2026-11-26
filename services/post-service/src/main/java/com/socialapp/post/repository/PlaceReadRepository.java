@@ -2,6 +2,7 @@ package com.socialapp.post.repository;
 
 import com.socialapp.post.dto.AttributeResponse;
 import com.socialapp.post.dto.CategoryResponse;
+import com.socialapp.post.dto.PlaceAttributesResponse;
 import com.socialapp.post.dto.PlaceResponse;
 import com.socialapp.post.dto.PlaceRatingResponse;
 import com.socialapp.post.search.PlaceSearchText;
@@ -18,6 +19,9 @@ import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.ResourceNotFoundException;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -87,6 +91,90 @@ public class PlaceReadRepository {
     public PlaceRatingResponse rating(String id) {
         var rating = summaries.compute(id);
         return new PlaceRatingResponse(id, rating.value(), rating.reviewCount(), summaries.summaryVersion(id));
+    }
+
+    private static final int DEFAULT_MAX_ADVANTAGES = 5;
+    private static final int DEFAULT_MAX_DISADVANTAGES = 2;
+
+    /**
+     * PB-23 / PB-24: returns classified advantages (>50% positive: score 4-5) and disadvantages
+     * (>50% negative: score 1-2) from persisted place_attribute_summary. Exact 50% or unclassified
+     * attributes are omitted (no neutral group). Default view truncates to 5 advantages + 2 disadvantages.
+     */
+    public PlaceAttributesResponse attributes(String id, boolean expanded) {
+        var aggregates = summaries.readAttributeSummary(id);
+        var advantageEntries = new ArrayList<PlaceSummaryRepository.AttributeAggregate>();
+        var disadvantageEntries = new ArrayList<PlaceSummaryRepository.AttributeAggregate>();
+        for (var aggregate : aggregates) {
+            if (aggregate.respondents() <= 0) {
+                continue;
+            }
+            if (aggregate.positiveCount() * 2 > aggregate.respondents()) {
+                advantageEntries.add(aggregate);
+            } else if (aggregate.negativeCount() * 2 > aggregate.respondents()) {
+                disadvantageEntries.add(aggregate);
+            }
+        }
+        advantageEntries.sort((a, b) -> {
+            int byCount = Integer.compare(b.positiveCount(), a.positiveCount());
+            if (byCount != 0) return byCount;
+            int byRatio = Long.compare((long) b.positiveCount() * a.respondents(),
+                    (long) a.positiveCount() * b.respondents());
+            if (byRatio != 0) return byRatio;
+            int byScore = Double.compare(b.averageScore(), a.averageScore());
+            if (byScore != 0) return byScore;
+            return a.attributeId().compareTo(b.attributeId());
+        });
+        disadvantageEntries.sort((a, b) -> {
+            int byCount = Integer.compare(b.negativeCount(), a.negativeCount());
+            if (byCount != 0) return byCount;
+            int byRatio = Long.compare((long) b.negativeCount() * a.respondents(),
+                    (long) a.negativeCount() * b.respondents());
+            if (byRatio != 0) return byRatio;
+            int byScore = Double.compare(a.averageScore(), b.averageScore());
+            if (byScore != 0) return byScore;
+            return a.attributeId().compareTo(b.attributeId());
+        });
+
+        List<PlaceAttributesResponse.AttributeResult> allAdvantages = advantageEntries.stream()
+                .map(entry -> PlaceAttributesResponse.AttributeResult.advantage(
+                        entry.attributeId(),
+                        entry.name(),
+                        round4(entry.averageScore()),
+                        entry.respondents(),
+                        ratio4(entry.positiveCount(), entry.respondents())))
+                .toList();
+        List<PlaceAttributesResponse.AttributeResult> allDisadvantages = disadvantageEntries.stream()
+                .map(entry -> PlaceAttributesResponse.AttributeResult.disadvantage(
+                        entry.attributeId(),
+                        entry.name(),
+                        round4(entry.averageScore()),
+                        entry.respondents(),
+                        ratio4(entry.negativeCount(), entry.respondents())))
+                .toList();
+
+        if (expanded) {
+            return new PlaceAttributesResponse(id, allAdvantages, allDisadvantages, false);
+        }
+        boolean hasMore = allAdvantages.size() > DEFAULT_MAX_ADVANTAGES
+                || allDisadvantages.size() > DEFAULT_MAX_DISADVANTAGES;
+        List<PlaceAttributesResponse.AttributeResult> shownAdvantages = allAdvantages.size() > DEFAULT_MAX_ADVANTAGES
+                ? List.copyOf(allAdvantages.subList(0, DEFAULT_MAX_ADVANTAGES))
+                : allAdvantages;
+        List<PlaceAttributesResponse.AttributeResult> shownDisadvantages = allDisadvantages.size() > DEFAULT_MAX_DISADVANTAGES
+                ? List.copyOf(allDisadvantages.subList(0, DEFAULT_MAX_DISADVANTAGES))
+                : allDisadvantages;
+        return new PlaceAttributesResponse(id, shownAdvantages, shownDisadvantages, hasMore);
+    }
+
+    private static double round4(double value) {
+        return BigDecimal.valueOf(value).setScale(4, RoundingMode.HALF_UP).doubleValue();
+    }
+
+    private static double ratio4(int count, int respondents) {
+        return BigDecimal.valueOf(count)
+                .divide(BigDecimal.valueOf(respondents), 4, RoundingMode.HALF_UP)
+                .doubleValue();
     }
 
     /**

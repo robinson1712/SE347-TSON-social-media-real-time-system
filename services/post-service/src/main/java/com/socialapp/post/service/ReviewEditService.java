@@ -73,10 +73,10 @@ public class ReviewEditService {
                 TypedEditSupport.fail(422, "INVALID_POST_PAYLOAD", "Content violates community guidelines");
             }
             if (changed.contains("attributes")) {
-                String category = (String) posts.place((String) row.get("place_id")).orElseThrow().get("primary_category_id");
+                String placeId = (String) row.get("place_id");
                 for (String attribute : attributes.keySet()) {
-                    if (!posts.attributeAllowed(category, attribute)) {
-                        TypedEditSupport.fail(422, "INVALID_ATTRIBUTE", "Attribute does not belong to the primary category");
+                    if (!posts.attributeAllowedForPlace(placeId, attribute)) {
+                        TypedEditSupport.fail(422, "INVALID_ATTRIBUTE", "Attribute does not belong to the Place categories");
                     }
                 }
             }
@@ -88,8 +88,14 @@ public class ReviewEditService {
             row = new LinkedHashMap<>(row);
             row.put("effective_edits", updated.editCount());
             row.put("version", updated.version());
-            if (changed.contains("authorScore") && summaries != null) {
-                summaries.recalculateRatingSummary((String) row.get("place_id"));
+            if (summaries != null) {
+                String placeId = (String) row.get("place_id");
+                if (changed.contains("authorScore")) {
+                    summaries.recalculateRatingSummary(placeId);
+                }
+                if (changed.contains("attributes")) {
+                    summaries.recalculateAttributeSummary(placeId);
+                }
             }
         }
         boolean recalculated = changed.contains("authorScore") || changed.contains("attributes");

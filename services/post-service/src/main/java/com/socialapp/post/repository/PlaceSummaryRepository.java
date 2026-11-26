@@ -6,6 +6,7 @@ import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -83,5 +84,104 @@ public class PlaceSummaryRepository {
                 Long.class, placeId).stream().findFirst().orElse(1L);
     }
 
+    /**
+     * PB-23: computes one effective answer per (author_id, attribute_id) at a Place,
+     * picking the latest PUBLISHED REVIEW of that author that actually answered the attribute
+     * (ordered by published_at DESC, id DESC). Missing answers are never defaulted to 3.
+     */
+    public List<AttributeAggregate> computeAttributes(String placeId) {
+        return jdbc.query("""
+                with effective as (
+                    select distinct on (p.author_id, a.attribute_id)
+                        a.attribute_id,
+                        a.score
+                    from %1$sposts p
+                    join %1$sreview_attribute_answers a on a.review_post_id = p.id
+                    where p.place_id = ?
+                      and p.post_type = 'REVIEW'
+                      and p.publish_status = 'PUBLISHED'
+                    order by p.author_id, a.attribute_id, p.published_at desc, p.id desc
+                )
+                select
+                    e.attribute_id,
+                    d.name as attribute_name,
+                    count(*)::integer as respondents,
+                    avg(e.score::double precision) as average_score,
+                    count(*) filter (where e.score >= 4)::integer as positive_count,
+                    count(*) filter (where e.score <= 2)::integer as negative_count
+                from effective e
+                join %1$sattribute_definitions d on d.id = e.attribute_id
+                group by e.attribute_id, d.name
+                order by e.attribute_id asc
+                """.formatted(prefix),
+                (rs, row) -> new AttributeAggregate(
+                        rs.getString("attribute_id"),
+                        rs.getString("attribute_name"),
+                        rs.getInt("respondents"),
+                        rs.getDouble("average_score"),
+                        rs.getInt("positive_count"),
+                        rs.getInt("negative_count")),
+                placeId);
+    }
+
+    /** Recomputes and stores place_attribute_summary for a Place; serialised per Place. */
+    public void recalculateAttributeSummary(String placeId) {
+        if (placeId == null || placeId.isBlank()) {
+            return;
+        }
+        jdbc.query("select pg_advisory_xact_lock(hashtextextended(?, 0))", rs -> {}, "place-summary:" + placeId);
+        List<AttributeAggregate> aggregates = computeAttributes(placeId);
+        jdbc.update("delete from " + prefix + "place_attribute_summary where place_id = ?", placeId);
+        for (AttributeAggregate aggregate : aggregates) {
+            BigDecimal storedAvg = BigDecimal.valueOf(aggregate.averageScore()).setScale(4, RoundingMode.HALF_UP);
+            jdbc.update("""
+                    insert into %1$splace_attribute_summary
+                        (place_id, attribute_id, respondents, average_score, positive_count, negative_count)
+                    values (?, ?, ?, ?, ?, ?)
+                    """.formatted(prefix),
+                    placeId,
+                    aggregate.attributeId(),
+                    aggregate.respondents(),
+                    storedAvg,
+                    aggregate.positiveCount(),
+                    aggregate.negativeCount());
+        }
+    }
+
+    /** Reads the persisted place_attribute_summary joined with attribute display names. */
+    public List<AttributeAggregate> readAttributeSummary(String placeId) {
+        return jdbc.query("""
+                select
+                    s.attribute_id,
+                    d.name as attribute_name,
+                    s.respondents,
+                    s.average_score,
+                    s.positive_count,
+                    s.negative_count
+                from %1$splace_attribute_summary s
+                join %1$sattribute_definitions d on d.id = s.attribute_id
+                where s.place_id = ?
+                  and s.respondents > 0
+                order by s.attribute_id asc
+                """.formatted(prefix),
+                (rs, row) -> new AttributeAggregate(
+                        rs.getString("attribute_id"),
+                        rs.getString("attribute_name"),
+                        rs.getInt("respondents"),
+                        rs.getBigDecimal("average_score").doubleValue(),
+                        rs.getInt("positive_count"),
+                        rs.getInt("negative_count")),
+                placeId);
+    }
+
     public record Rating(Double value, int reviewCount) {}
+
+    public record AttributeAggregate(
+            String attributeId,
+            String name,
+            int respondents,
+            double averageScore,
+            int positiveCount,
+            int negativeCount
+    ) {}
 }

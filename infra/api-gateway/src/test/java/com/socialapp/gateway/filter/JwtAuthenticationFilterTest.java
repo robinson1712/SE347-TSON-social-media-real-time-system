@@ -157,7 +157,7 @@ class JwtAuthenticationFilterTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
-            "/api/places/branch-a", "/api/places/branch-a/posts", "/api/places/branch-a/rating"})
+            "/api/places/branch-a", "/api/places/branch-a/posts", "/api/places/branch-a/rating", "/api/places/branch-a/attributes"})
     void permitsGuestPlaceDetailWithoutForwardingIdentityHeaders(String path) {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
                 .header("X-User-Id", "admin").header("X-User-Roles", "ADMIN").build());
@@ -180,7 +180,7 @@ class JwtAuthenticationFilterTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
-            "/api/places/branch-a", "/api/places/branch-a/posts", "/api/places/branch-a/rating"})
+            "/api/places/branch-a", "/api/places/branch-a/posts", "/api/places/branch-a/rating", "/api/places/branch-a/attributes"})
     void validatesAuthorizationWhenPresentOnPlaceDetail(String path) {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
                 .header("Authorization", "Bearer " + tokenProvider.generateRefreshToken("alice")).build());
@@ -204,13 +204,29 @@ class JwtAuthenticationFilterTest {
         var write = MockServerWebExchange.from(MockServerHttpRequest.patch("/api/places/branch-a").build());
         var remove = MockServerWebExchange.from(MockServerHttpRequest.delete("/api/places/branch-a").build());
         var child = MockServerWebExchange.from(MockServerHttpRequest.get("/api/places/branch-a/private").build());
+        var attributesWrite = MockServerWebExchange.from(MockServerHttpRequest.post("/api/places/branch-a/attributes").build());
         var categoryWrite = MockServerWebExchange.from(MockServerHttpRequest.post("/api/categories").build());
         var categoryChild = MockServerWebExchange.from(MockServerHttpRequest.get("/api/categories/cafe").build());
-        for (var exchange : List.of(write, remove, child, categoryWrite, categoryChild)) {
+        for (var exchange : List.of(write, remove, child, attributesWrite, categoryWrite, categoryChild)) {
             filter.filter(exchange, chain).block();
             assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         }
         verify(chain, never()).filter(any());
+    }
+
+    @Test
+    void placeAttributesForwardsVerifiedIdentityWhenValidAccessTokenIsPresent() {
+        String access = tokenProvider.generateAccessToken("alice", List.of("USER", "ADMIN"));
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/places/branch-a/attributes?expanded=true")
+                .header("Authorization", "Bearer " + access)
+                .header("X-User-Id", "spoofed")
+                .header("X-User-Roles", "USER")
+                .build());
+        filter.filter(exchange, chain).block();
+        var forwarded = org.mockito.ArgumentCaptor.forClass(ServerWebExchange.class);
+        verify(chain).filter(forwarded.capture());
+        assertThat(forwarded.getValue().getRequest().getHeaders().getFirst("X-User-Id")).isEqualTo("alice");
+        assertThat(forwarded.getValue().getRequest().getHeaders().getFirst("X-User-Roles")).isEqualTo("USER,ADMIN");
     }
     @Test
     void anonymousRequestsCannotUseInternalMetadataExceptionThroughGateway() {

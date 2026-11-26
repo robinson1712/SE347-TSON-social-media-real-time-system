@@ -8,6 +8,7 @@ import com.socialapp.post.dto.AttributeResponse;
 import com.socialapp.post.dto.CategoryResponse;
 import com.socialapp.common.dto.PageResponse;
 import com.socialapp.common.security.CurrentUserContext;
+import com.socialapp.post.dto.PlaceAttributesResponse;
 import com.socialapp.post.dto.PlaceResponse;
 import com.socialapp.post.dto.PlaceRatingResponse;
 import com.socialapp.post.dto.PlacePatchRequest;
@@ -49,6 +50,12 @@ public class PlaceQueryService {
     public PlaceRatingResponse rating(String id) {
         getPlace(id);
         return places.rating(id);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PlaceAttributesResponse attributes(String id, boolean expanded) {
+        getPlace(id);
+        return places.attributes(id, expanded);
     }
 
     private boolean isAdmin() {

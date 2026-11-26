@@ -80,7 +80,8 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                 && ("/api/categories".equals(path) || pathMatcher.match("/api/categories/{id}/attributes", path)
                     || "/api/places".equals(path) || pathMatcher.match("/api/places/{id}", path)
                     || pathMatcher.match("/api/places/{id}/posts", path)
-                    || pathMatcher.match("/api/places/{id}/rating", path));
+                    || pathMatcher.match("/api/places/{id}/rating", path)
+                    || pathMatcher.match("/api/places/{id}/attributes", path));
         boolean postRead = isGet && safePath
                 && pathMatcher.match("/api/posts/{id}", path)
                 && !List.of("/api/posts/search", "/api/posts/batch").contains(path);

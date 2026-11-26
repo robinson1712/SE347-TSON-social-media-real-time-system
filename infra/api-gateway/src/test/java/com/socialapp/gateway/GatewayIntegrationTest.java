@@ -320,6 +320,31 @@ class GatewayIntegrationTest {
                 .exchange()
                 .expectStatus().isUnauthorized();
 
+        // PB-23 optional-auth: GET /api/places/{id}/attributes routed to post-service
+        webTestClient.get().uri("/api/places/place-25/attributes?expanded=false")
+                .header("X-User-Id", "forged-admin")
+                .header("X-User-Roles", "ADMIN")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.service").isEqualTo("post-service");
+        assertThat(lastPostRequest.get().path()).isEqualTo("/api/places/place-25/attributes");
+        assertThat(lastPostRequest.get().userId()).isNull();
+        assertThat(lastPostRequest.get().userRoles()).isNull();
+
+        webTestClient.get().uri("/api/places/place-25/attributes?expanded=true")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                .header("X-User-Id", "forged-admin")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.service").isEqualTo("post-service");
+        assertThat(lastPostRequest.get().userId()).isEqualTo("regular-user");
+        assertThat(lastPostRequest.get().userRoles()).isEqualTo("USER");
+
+        webTestClient.get().uri("/api/places/place-25/attributes")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer invalid-token")
+                .exchange()
+                .expectStatus().isUnauthorized();
+
         // Sprint 2 mutations on /api/reviews/** and /api/shares/** require valid JWT and route to post-service
         webTestClient.patch().uri("/api/reviews/rev-42")
                 .contentType(MediaType.APPLICATION_JSON)

@@ -3,6 +3,7 @@ package com.socialapp.post.controller;
 import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.dto.PageResponse;
 import com.socialapp.common.exception.BadRequestException;
+import com.socialapp.post.dto.PlaceAttributesResponse;
 import com.socialapp.post.dto.PlaceResponse;
 import com.socialapp.post.dto.PlaceRatingResponse;
 import com.socialapp.common.security.CurrentUserContext;
@@ -104,6 +105,21 @@ public class PlaceController {
     @GetMapping("/{id}/rating")
     public ApiResponse<PlaceRatingResponse> getPlaceRating(@PathVariable String id) {
         return ApiResponse.success(places.rating(id));
+    }
+
+    @GetMapping("/{id}/attributes")
+    public ApiResponse<PlaceAttributesResponse> getPlaceAttributes(
+            @PathVariable String id,
+            @RequestParam(required = false) String expanded) {
+        boolean expandAll = false;
+        if (expanded != null) {
+            if ("true".equals(expanded)) {
+                expandAll = true;
+            } else if (!"false".equals(expanded)) {
+                throw new BadRequestException("Invalid expanded parameter");
+            }
+        }
+        return ApiResponse.success(places.attributes(id, expandAll));
     }
 
     @PatchMapping("/{id}")
