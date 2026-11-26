@@ -11,6 +11,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -29,23 +30,30 @@ public class UserProfileController {
 
     @GetMapping("/{id}")
     public ResponseEntity<ApiResponse<UserProfileResponse>> getProfile(@PathVariable String id) {
-        return ResponseEntity.ok(ApiResponse.success(userProfileService.getProfile(id)));
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(userProfileService.getProfile(id, CurrentUserContext.getUserId())));
     }
 
     @GetMapping("/search")
     public ResponseEntity<ApiResponse<PageResponse<UserProfileResponse>>> search(
             @RequestParam String q,
             @PageableDefault(size = 20) Pageable pageable) {
-        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(userProfileService.search(q, pageable))));
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(PageResponse.from(
+                        userProfileService.search(q, CurrentUserContext.getUserId(), pageable))));
     }
 
     @GetMapping("/me")
     public ResponseEntity<ApiResponse<UserProfileResponse>> getMe() {
-        return ResponseEntity.ok(ApiResponse.success(userProfileService.getMe(CurrentUserContext.getUserId())));
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(userProfileService.getMe(CurrentUserContext.getUserId())));
     }
 
     @PutMapping("/me")
-    public ResponseEntity<ApiResponse<UserProfileResponse>> updateMe(@RequestBody UpdateProfileRequest request) {
+    public ResponseEntity<ApiResponse<UserProfileResponse>> updateMe(@Valid @RequestBody UpdateProfileRequest request) {
         return ResponseEntity.ok(ApiResponse.success("Profile updated",
                 userProfileService.updateMe(CurrentUserContext.getUserId(), request)));
     }
@@ -53,12 +61,12 @@ public class UserProfileController {
     @PutMapping("/me/avatar")
     public ResponseEntity<ApiResponse<UserProfileResponse>> updateAvatar(@Valid @RequestBody MediaUrlRequest request) {
         return ResponseEntity.ok(ApiResponse.success("Avatar updated",
-                userProfileService.updateAvatar(CurrentUserContext.getUserId(), request.mediaUrl())));
+                userProfileService.updateAvatar(CurrentUserContext.getUserId(), request)));
     }
 
     @PutMapping("/me/cover")
     public ResponseEntity<ApiResponse<UserProfileResponse>> updateCover(@Valid @RequestBody MediaUrlRequest request) {
         return ResponseEntity.ok(ApiResponse.success("Cover updated",
-                userProfileService.updateCover(CurrentUserContext.getUserId(), request.mediaUrl())));
+                userProfileService.updateCover(CurrentUserContext.getUserId(), request)));
     }
 }

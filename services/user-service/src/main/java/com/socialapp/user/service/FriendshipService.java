@@ -79,6 +79,9 @@ public class FriendshipService {
         if (!friendship.getAddresseeId().equals(currentUserId)) {
             throw new ForbiddenException("Only the addressee may accept this friend request");
         }
+        if (blockRepository.existsEitherDirection(friendship.getRequesterId(), friendship.getAddresseeId())) {
+            throw new ConflictException("Cannot accept friend request; a block exists between these users");
+        }
         friendship.setStatus(FriendshipStatus.ACCEPTED);
         friendship.setRespondedAt(Instant.now());
         friendship = friendshipRepository.save(friendship);
@@ -115,17 +118,20 @@ public class FriendshipService {
     /** The caller's relationship to targetId — see {@link RelationshipStatus} for what each value means. */
     public FriendshipStatusResponse relationshipStatus(String currentUserId, String targetId) {
         requireAuth(currentUserId);
+        if (blockRepository.existsEitherDirection(currentUserId, targetId)) {
+            return new FriendshipStatusResponse(RelationshipStatus.NONE, null, true);
+        }
         return friendshipRepository.findAnyBetween(currentUserId, targetId)
                 .map(f -> {
                     if (f.getStatus() == FriendshipStatus.ACCEPTED) {
-                        return new FriendshipStatusResponse(RelationshipStatus.FRIENDS, f.getId());
+                        return new FriendshipStatusResponse(RelationshipStatus.FRIENDS, f.getId(), false);
                     }
                     RelationshipStatus status = f.getRequesterId().equals(currentUserId)
                             ? RelationshipStatus.PENDING_SENT
                             : RelationshipStatus.PENDING_RECEIVED;
-                    return new FriendshipStatusResponse(status, f.getId());
+                    return new FriendshipStatusResponse(status, f.getId(), false);
                 })
-                .orElse(new FriendshipStatusResponse(RelationshipStatus.NONE, null));
+                .orElse(new FriendshipStatusResponse(RelationshipStatus.NONE, null, false));
     }
 
     @Transactional
@@ -180,6 +186,7 @@ public class FriendshipService {
             blockRepository.save(block);
         }
         friendshipRepository.findAnyBetween(currentUserId, targetId).ifPresent(friendshipRepository::delete);
+        followService.removeFollowsBothDirections(currentUserId, targetId);
     }
 
     @Transactional
@@ -214,7 +221,7 @@ public class FriendshipService {
     }
 
     private void requireAuth(String currentUserId) {
-        if (currentUserId == null) {
+        if (currentUserId == null || currentUserId.isBlank()) {
             throw new UnauthorizedException("Not authenticated");
         }
     }
