@@ -29,6 +29,7 @@ public class CommentService {
     private final CommentRepository commentRepository;
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final CommentTargetAccessService targetAccessService;
+    private final CommentBlockGuard blockGuard;
 
     public Comment createComment(CreateCommentRequest request) {
         if (request.targetType() == null) {
@@ -58,6 +59,7 @@ public class CommentService {
                     || !parent.getTargetId().equals(request.targetId())) {
                 throw new BadRequestException("Reply parent must belong to the same content target");
             }
+            blockGuard.requireNotBlocked(parent.getAuthorId(), authorId);
         }
 
         Comment comment = Comment.builder()
@@ -98,8 +100,9 @@ public class CommentService {
                 .map(comment -> {
                     ContentAccessResponse target = targetAccessService.check(
                             comment.getTargetType(), comment.getTargetId(), viewerId);
-                    return new ContentAccessResponse(target.exists(), target.exists() && target.accessible(),
-                            comment.getAuthorId());
+                    // PB-54: a Block with the comment author also closes access to that comment.
+                    return new ContentAccessResponse(target.exists(), target.exists() && target.accessible()
+                            && !blockGuard.blocked(comment.getAuthorId(), viewerId), comment.getAuthorId());
                 })
                 .orElseGet(() -> new ContentAccessResponse(false, false, null));
     }

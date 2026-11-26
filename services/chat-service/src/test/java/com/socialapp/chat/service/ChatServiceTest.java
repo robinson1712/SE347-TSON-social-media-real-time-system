@@ -48,6 +48,39 @@ class ChatServiceTest {
     private ConversationRepository conversationRepository;
     @Mock
     private MessageRepository messageRepository;
+    @Mock
+    private ChatBlockGuard blockGuard;
+
+    @Test
+    void pb54_createPrivateConversationAcrossBlock_isRejectedButHistoryStaysReadable() {
+        CurrentUserContext.setForTests("bob", List.of("USER"));
+        org.mockito.Mockito.doThrow(new ForbiddenException("blocked")).when(blockGuard).requireNotBlocked(anyString(), anyString());
+
+        assertThatThrownBy(() -> chatService.createConversation(List.of("alice")))
+                .isInstanceOf(ForbiddenException.class);
+        verify(conversationRepository, never()).save(any());
+
+        Conversation old = conversation("conv-1", ConversationType.PRIVATE, List.of("alice", "bob"));
+        when(conversationRepository.findById("conv-1")).thenReturn(Optional.of(old));
+        when(messageRepository.findByConversationIdOrderBySentAtDesc(eq("conv-1"), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of()));
+        assertThat(chatService.getMessages("conv-1", "bob", org.springframework.data.domain.PageRequest.of(0, 20))).isNotNull();
+        verify(messageRepository, never()).delete(any());
+    }
+
+    @Test
+    void pb54_blockGuardFailsClosedAndPassesWhenNotBlocked() {
+        var client = mock(com.socialapp.chat.client.ChatRelationshipClient.class);
+        var guard = new ChatBlockGuard(client);
+        when(client.get("a", "b")).thenReturn(new com.socialapp.chat.client.ChatRelationshipClient.Relationship(true, false));
+        assertThatThrownBy(() -> guard.requireNotBlocked("a", "b")).isInstanceOf(ForbiddenException.class);
+        when(client.get("a", "c")).thenReturn(new com.socialapp.chat.client.ChatRelationshipClient.Relationship(false, true));
+        guard.requireNotBlocked("a", "c");
+        when(client.get("a", "d")).thenThrow(new RuntimeException("user-service down"));
+        assertThatThrownBy(() -> guard.requireNotBlocked("a", "d"))
+                .isInstanceOf(com.socialapp.common.exception.ServiceUnavailableException.class);
+        guard.requireNotBlocked("a", "a"); // self, never looked up
+    }
 
     private StringRedisTemplate redisTemplate;
     private ChatService chatService;
@@ -55,7 +88,7 @@ class ChatServiceTest {
     @BeforeEach
     void setUp() {
         redisTemplate = mock(StringRedisTemplate.class);
-        chatService = new ChatService(conversationRepository, messageRepository, redisTemplate);
+        chatService = new ChatService(conversationRepository, messageRepository, redisTemplate, blockGuard);
     }
 
     @AfterEach

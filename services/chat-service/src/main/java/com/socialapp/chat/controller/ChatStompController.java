@@ -32,6 +32,7 @@ public class ChatStompController {
     private final MessageRepository messageRepository;
     private final SimpMessagingTemplate messagingTemplate;
     private final KafkaTemplate<String, Object> kafkaTemplate;
+    private final com.socialapp.chat.service.ChatBlockGuard blockGuard;
 
     @MessageMapping("/chat.send")
     public void sendMessage(ChatSendRequest request, Principal principal) {
@@ -58,6 +59,12 @@ public class ChatStompController {
 
         if (!conversation.getParticipantIds().contains(senderId)) {
             throw new ForbiddenException("Sender is not a participant of this conversation");
+        }
+        if (conversation.getType() == ConversationType.PRIVATE) {
+            // PB-54: checked before anything is stored or broadcast.
+            for (String participantId : conversation.getParticipantIds()) {
+                blockGuard.requireNotBlocked(senderId, participantId);
+            }
         }
 
         Message message = Message.builder()

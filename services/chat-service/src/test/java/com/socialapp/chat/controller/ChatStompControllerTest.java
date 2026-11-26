@@ -53,6 +53,26 @@ class ChatStompControllerTest {
     private MessageRepository messageRepository;
     @Mock
     private SimpMessagingTemplate messagingTemplate;
+    @Mock
+    private com.socialapp.chat.service.ChatBlockGuard blockGuard;
+
+    @Test
+    void pb54_sendOnExistingPrivateConversationAfterBlock_storesAndBroadcastsNothing() {
+        Conversation conv = conversation("conv-1", ConversationType.PRIVATE, List.of("alice", "bob"));
+        when(conversationRepository.findById("conv-1")).thenReturn(Optional.of(conv));
+        org.mockito.Mockito.doThrow(new com.socialapp.common.exception.ForbiddenException("blocked"))
+                .when(blockGuard).requireNotBlocked("bob", "alice");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> controller.sendMessage(
+                        new ChatSendRequest("conv-1", "still there?", null), new StompPrincipal("bob")))
+                .isInstanceOf(com.socialapp.common.exception.ForbiddenException.class);
+
+        verify(messageRepository, never()).save(any());
+        verify(conversationRepository, never()).save(any());
+        verify(kafkaTemplate, never()).send(anyString(), anyString(), any());
+        verify(messagingTemplate, never()).convertAndSendToUser(anyString(), anyString(), any());
+        assertThat(conv.getParticipantIds()).containsExactly("alice", "bob"); // conversation itself is untouched
+    }
 
     private KafkaTemplate<String, Object> kafkaTemplate;
     private ChatStompController controller;
@@ -60,7 +80,7 @@ class ChatStompControllerTest {
     @BeforeEach
     void setUp() {
         kafkaTemplate = mock(KafkaTemplate.class);
-        controller = new ChatStompController(conversationRepository, messageRepository, messagingTemplate, kafkaTemplate);
+        controller = new ChatStompController(conversationRepository, messageRepository, messagingTemplate, kafkaTemplate, blockGuard);
     }
 
     private Conversation conversation(String id, ConversationType type, List<String> participantIds) {
