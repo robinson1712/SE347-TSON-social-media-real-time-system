@@ -35,7 +35,7 @@ public class PlaceReadRepository {
     private final String attributesTable;
     private final String categoryAttributesTable;
     private final String placesTable;
-    private final String rating;
+    private final PlaceSummaryRepository summaries;
     private final NamedParameterJdbcTemplate namedJdbc;
 
     public PlaceReadRepository(JdbcTemplate jdbc, @Value("${spring.flyway.default-schema}") String schema) {
@@ -55,14 +55,7 @@ public class PlaceReadRepository {
                 """.formatted(secondaryCategories);
         visiblePlaces = " from " + placesTable + " p where p.record_status = 'ACTIVE'";
         byId = projection + visiblePlaces + " and p.id = ?";
-        rating = """
-                select avg(author_score) as rating, count(*) as review_count from (
-                    select distinct on (p.author_id) r.author_score
-                    from %s.posts p join %s.review_data r on r.post_id = p.id
-                    where p.place_id = ? and p.post_type = 'REVIEW' and p.publish_status = 'PUBLISHED'
-                    order by p.author_id, p.published_at desc, p.id desc
-                ) latest
-                """.formatted(quotedSchema, quotedSchema);
+        summaries = new PlaceSummaryRepository(jdbc, schema);
     }
 
     public List<CategoryResponse> categories() {
@@ -90,12 +83,10 @@ public class PlaceReadRepository {
                 .stream().findFirst();
     }
 
+    /** PB-21: weighted R over the latest published REVIEW of each author, with its summary version. */
     public PlaceRatingResponse rating(String id) {
-        // PB-21 adds community votes and versioned summaries. Until then, P = A and w = 1.
-        return jdbc.queryForObject(rating, (rs, row) -> {
-            var score = rs.getBigDecimal("rating");
-            return new PlaceRatingResponse(id, score == null ? null : score.doubleValue(), rs.getInt("review_count"), 1);
-        }, id);
+        var rating = summaries.compute(id);
+        return new PlaceRatingResponse(id, rating.value(), rating.reviewCount(), summaries.summaryVersion(id));
     }
 
     /**

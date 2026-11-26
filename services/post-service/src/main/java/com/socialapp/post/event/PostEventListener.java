@@ -5,6 +5,7 @@ import com.socialapp.common.event.CommentCreatedEvent;
 import com.socialapp.common.event.ContentRemovedEvent;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.event.ReactionEvent;
+import com.socialapp.post.service.PlaceLinkedPostService;
 import com.socialapp.post.service.PostService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -17,6 +18,7 @@ import org.springframework.stereotype.Component;
 public class PostEventListener {
 
     private final PostService postService;
+    private final PlaceLinkedPostService placeLinkedPosts;
 
     @KafkaListener(topics = KafkaTopics.COMMENT_CREATED, groupId = "${spring.kafka.consumer.group-id}")
     public void onCommentCreated(CommentCreatedEvent event) {
@@ -42,6 +44,9 @@ public class PostEventListener {
             return;
         }
         log.info("Removing post {} — moderation report {} ({})", event.targetId(), event.reportId(), event.reason());
-        postService.removeForModeration(event.targetId());
+        // A SHARE/REVIEW is removed softly so the Place rating falls back to the previous REVIEW.
+        if (!placeLinkedPosts.removeForModerationIfTyped(event.targetId())) {
+            postService.removeForModeration(event.targetId());
+        }
     }
 }
