@@ -17,6 +17,7 @@ import com.socialapp.moderation.entity.ReportStatus;
 import com.socialapp.moderation.entity.ReportTargetType;
 import com.socialapp.moderation.repository.ReportRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -29,6 +30,7 @@ import java.time.Instant;
 import java.util.EnumSet;
 import java.util.Set;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ModerationService {
@@ -104,7 +106,7 @@ public class ModerationService {
         if (!isAdmin()) {
             auditService.recordLocal(actorId, action, AUDIT_TARGET_REPORT, id,
                     AdminAuditEvent.OUTCOME_DENIED, null, "PERMISSION_DENIED");
-            throw new ForbiddenException("Admin access required");
+            throw new ForbiddenException("Admin access required", "PERMISSION_DENIED");
         }
 
         Report report = reportRepository.findById(id).orElse(null);
@@ -142,14 +144,20 @@ public class ModerationService {
 
         String contentRef = report.getTargetType().name() + ":" + report.getTargetId();
         afterCommit(() -> {
+            // Record the committed decision first so a Kafka outage cannot lose the SUCCESS audit row.
+            auditService.recordLocal(actorId, action, AUDIT_TARGET_REPORT, id,
+                    AdminAuditEvent.OUTCOME_SUCCESS, request.note(), contentRef);
             if (remove) {
                 ContentRemovedEvent event = new ContentRemovedEvent(
                         report.getTargetType().name(), report.getTargetId(), report.getId(),
                         report.getReason().name(), Instant.now());
-                kafkaTemplate.send(KafkaTopics.CONTENT_REMOVED, report.getTargetId(), event);
+                try {
+                    kafkaTemplate.send(KafkaTopics.CONTENT_REMOVED, report.getTargetId(), event);
+                } catch (RuntimeException ex) {
+                    log.error("Could not publish content-removed event for report {} ({}): {}",
+                            id, contentRef, ex.getClass().getSimpleName());
+                }
             }
-            auditService.recordLocal(actorId, action, AUDIT_TARGET_REPORT, id,
-                    AdminAuditEvent.OUTCOME_SUCCESS, request.note(), contentRef);
         });
         return report;
     }
@@ -209,7 +217,7 @@ public class ModerationService {
         String userId = requireUserId();
         var roles = CurrentUserContext.getRoles();
         if (roles == null || !roles.contains(ADMIN_ROLE)) {
-            throw new ForbiddenException("Admin access required");
+            throw new ForbiddenException("Admin access required", "PERMISSION_DENIED");
         }
         return userId;
     }
