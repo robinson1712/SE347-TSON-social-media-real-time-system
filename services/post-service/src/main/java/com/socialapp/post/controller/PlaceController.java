@@ -72,7 +72,8 @@ public class PlaceController {
     @GetMapping("/{id}/posts")
     public ResponseEntity<ApiResponse<PageResponse<Map<String, Object>>>> getPlacePosts(@PathVariable String id,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
-            @RequestParam(required = false) String postType) {
+            @RequestParam(required = false) String postType,
+            @RequestParam(required = false) String actingFanpageId) {
         if (page < 0 || size < 1 || size > 100) throw new BadRequestException("Invalid Place pagination");
         if (postType != null && !Set.of("REVIEW", "SHARE").contains(postType)) {
             throw new BadRequestException("Invalid Place post type");
@@ -84,7 +85,7 @@ public class PlaceController {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(ApiResponse.success(PageResponse.from(posts.getPublishedPlacePostProjections(
-                        id, CurrentUserContext.getUserId(), postType, interactive, paging))));
+                        id, CurrentUserContext.getUserId(), postType, interactive, paging, actingFanpageId))));
     }
 
     @GetMapping("/{id}/rating")
