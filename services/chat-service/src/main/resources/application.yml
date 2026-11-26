@@ -8,6 +8,8 @@ spring:
   data:
     mongodb:
       uri: mongodb://${MONGO_HOST:localhost}:${MONGO_PORT:27017}/chat_db
+      # PB-34: the partial unique index on chat_requests keeps one PENDING request per pair.
+      auto-index-creation: true
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}

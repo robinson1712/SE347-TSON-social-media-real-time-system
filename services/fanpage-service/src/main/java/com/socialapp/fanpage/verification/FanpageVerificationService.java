@@ -9,6 +9,7 @@ import com.socialapp.common.exception.ServiceUnavailableException;
 import com.socialapp.common.exception.UnauthorizedException;
 import com.socialapp.common.security.CurrentUserContext;
 import com.socialapp.fanpage.entity.AdminRole;
+import com.socialapp.fanpage.entity.PageAdmin;
 import com.socialapp.fanpage.repository.FanpageRepository;
 import com.socialapp.fanpage.repository.PageAdminRepository;
 import com.socialapp.fanpage.verification.VerificationModel.BusinessSector;
@@ -83,6 +84,9 @@ public class FanpageVerificationService {
 
     /** Internal answer for PB-27 / PB-21: is this Fanpage official for that Place, and does the user manage it. */
     public record PlaceAccess(boolean officialForPlace, boolean manager) {}
+
+    /** Whether userId may open chat requests on behalf of fanpageId (PB-34). */
+    public record ChatAccess(boolean official, boolean manager) {}
 
     /** AC1 / AC5: stores a PENDING request bound to one Place; grants nothing. */
     public View submit(String fanpageId, SubmitRequest request) {
@@ -171,6 +175,24 @@ public class FanpageVerificationService {
                 .map(grant -> grant.getFanpageId().equals(fanpageId)).orElse(false);
         boolean manager = userId != null && !userId.isBlank() && hasRole(fanpageId, userId, MANAGERS);
         return new PlaceAccess(official, manager);
+    }
+
+    public ChatAccess chatAccess(String fanpageId, String userId) {
+        boolean official = fanpageId != null && !fanpageId.isBlank() && officials.existsByFanpageId(fanpageId);
+        boolean manager = official && userId != null && !userId.isBlank() && hasRole(fanpageId, userId, MANAGERS);
+        return new ChatAccess(official, manager);
+    }
+
+    /**
+     * PB-34: the users who currently answer chats for fanpageId (OWNER/ADMIN/EDITOR). Empty while the
+     * Fanpage is not Official, so a removed manager or an unverified page receives nothing.
+     */
+    public List<String> chatManagers(String fanpageId) {
+        if (fanpageId == null || fanpageId.isBlank() || !officials.existsByFanpageId(fanpageId)) {
+            return List.of();
+        }
+        return admins.findByPageIdAndRoleIn(fanpageId, MANAGERS).stream()
+                .map(PageAdmin::getUserId).distinct().toList();
     }
 
     private FanpageVerification decide(FanpageVerification verification, VerificationStatus status, String adminId, String reason) {

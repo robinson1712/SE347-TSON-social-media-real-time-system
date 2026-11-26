@@ -1,5 +1,6 @@
 package com.socialapp.chat.document;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -27,7 +28,15 @@ public class Message {
 
     private String conversationId;
 
+    /** The user who sent it, or the Fanpage id when a manager wrote on behalf of the Fanpage (PB-34). */
     private String senderId;
+
+    /**
+     * PB-34: the manager who actually wrote a Fanpage message. Kept for moderation only and never
+     * serialised, so the other side never learns which personal account manages the Fanpage.
+     */
+    @JsonIgnore
+    private String actingUserId;
 
     private String content;
 
