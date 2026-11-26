@@ -36,6 +36,9 @@ const fixtureCategoryAttributes = {
     { id: 'value-for-money', name: 'Tương xứng giá – chất lượng' },
   ],
 };
+const fixtureAttributeNames = Object.fromEntries(
+  Object.values(fixtureCategoryAttributes).flat().map(attr => [attr.id, attr.name]),
+);
 const validTokens = ['access-user-1', 'access-user-2', 'access-user-3', 'access-admin-1'];
 const valid = (condition, message, status = 400) => { if (!condition) throw Object.assign(new Error(message), { status }); };
 export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399), host = '127.0.0.1' } = {}) {
@@ -61,6 +64,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       requests: [], wsEvents: [], profiles: [profile(own, 'Thiên Sơn'), profile('user-2', 'Bạn Kiểm Thử'), profile('user-3', 'Người gửi lời mời')],
       posts: [post('post-1', 'user-2', 'Bài viết từ backend'), post('post-2', own, 'Bài viết của Thiên Sơn')],
       comments: [], reactions: [], saved: [], reports: [], uploads: [], proposals: [], postKeys: [], visibilityKeys: [], decisionKeys: [], reviewLedger: [],
+      attributeNames: { ...fixtureAttributeNames },
       places: [{ id: 'place-test', name: 'Café từ SE347', primaryCategoryId: 'cafe', secondaryCategoryIds: [], businessStatus: 'ACTIVE', recordStatus: 'ACTIVE', location: { address: '268 Lý Thường Kiệt', latitude: 10.7735, longitude: 106.659 } }],
       friendships: [{ id: 'friendship-1', requesterId: 'user-3', addresseeId: own, status: 'PENDING', createdAt: now, respondedAt: null }, { id: 'friendship-2', requesterId: 'user-2', addresseeId: own, status: 'ACCEPTED', createdAt: now, respondedAt: now }],
       follows: [{ followerId: own, followeeId: 'user-2' }, { followerId: 'user-2', followeeId: own }], blocks: [], dismissed: [],
@@ -93,6 +97,50 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
   function counts(type, key) {
     const item = target(type, key);
     item.reactionCount = state.reactions.filter(r => r.targetType === type && r.targetId === key).length;
+  }
+  function computePlaceAttributes(placeId, expanded) {
+    const round4 = value => Math.round(value * 10000) / 10000;
+    const eligible = state.posts
+      .filter(p => p.placeId === placeId && p.postType === 'REVIEW' && p.publishStatus === 'PUBLISHED')
+      .toSorted((a, b) => {
+        const timeA = Date.parse(a.publishedAt || a.createdAt || '') || 0;
+        const timeB = Date.parse(b.publishedAt || b.createdAt || '') || 0;
+        return (timeB - timeA) || String(b.id || '').localeCompare(String(a.id || ''));
+      });
+    const effective = new Map();
+    for (const review of eligible) {
+      for (const answer of review.reviewAttributes || []) {
+        if (!answer || typeof answer.attributeId !== 'string' || !Number.isInteger(answer.score) || answer.score < 1 || answer.score > 5) continue;
+        const key = `${review.authorId}\u0000${answer.attributeId}`;
+        if (!effective.has(key)) effective.set(key, { attributeId: answer.attributeId, score: answer.score });
+      }
+    }
+    const buckets = new Map();
+    for (const { attributeId, score } of effective.values()) {
+      const list = buckets.get(attributeId);
+      if (list) list.push(score); else buckets.set(attributeId, [score]);
+    }
+    const advantages = [];
+    const disadvantages = [];
+    for (const [attributeId, scores] of buckets.entries()) {
+      const respondents = scores.length;
+      if (respondents < 1) continue;
+      const sum = scores.reduce((acc, s) => acc + s, 0);
+      const positiveCount = scores.filter(s => s >= 4).length;
+      const negativeCount = scores.filter(s => s <= 2).length;
+      const averageScore = round4(sum / respondents);
+      const name = state.attributeNames[attributeId] || attributeId;
+      if (positiveCount * 2 > respondents) {
+        advantages.push({ attributeId, name, averageScore, respondents, positiveRatio: round4(positiveCount / respondents), _count: positiveCount, _ratio: positiveCount / respondents });
+      } else if (negativeCount * 2 > respondents) {
+        disadvantages.push({ attributeId, name, averageScore, respondents, negativeRatio: round4(negativeCount / respondents), _count: negativeCount, _ratio: negativeCount / respondents });
+      }
+    }
+    advantages.sort((a, b) => (b._count - a._count) || (b._ratio - a._ratio) || (b.averageScore - a.averageScore) || a.attributeId.localeCompare(b.attributeId));
+    disadvantages.sort((a, b) => (b._count - a._count) || (b._ratio - a._ratio) || (a.averageScore - b.averageScore) || a.attributeId.localeCompare(b.attributeId));
+    const clean = list => list.map(({ _count, _ratio, ...rest }) => { void _count; void _ratio; return rest; });
+    if (expanded) return { placeId, advantages: clean(advantages), disadvantages: clean(disadvantages), hasMore: false };
+    return { placeId, advantages: clean(advantages.slice(0, 5)), disadvantages: clean(disadvantages.slice(0, 2)), hasMore: advantages.length > 5 || disadvantages.length > 2 };
   }
   function dispatch(method, path, query, body, actor) {
     let match;
@@ -337,6 +385,35 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         const proposal = { id: id('proposal'), name: body.name || 'Đề xuất kiểm thử', primaryCategoryId: 'cafe', address: 'Chờ duyệt', status: 'PENDING', createdAt: stamp() };
         state.proposals.push({ actor: body.actor || own, key: `seed-${proposal.id}`, body: {}, proposal }); reply(200, proposal); return;
       }
+      if (path === '/__test/seed-place' && method === 'POST') {
+        const placeId = body.id || id('place');
+        const place = {
+          id: placeId,
+          name: body.name || 'Địa điểm kiểm thử',
+          primaryCategoryId: body.primaryCategoryId || 'cafe',
+          secondaryCategoryIds: Array.isArray(body.secondaryCategoryIds) ? body.secondaryCategoryIds : [],
+          businessStatus: body.businessStatus || 'ACTIVE',
+          recordStatus: body.recordStatus || 'ACTIVE',
+          location: body.location ?? { address: '268 Lý Thường Kiệt, TP.HCM', latitude: 10.7735, longitude: 106.659 },
+        };
+        state.places = state.places.filter(p => p.id !== placeId);
+        state.places.push(place);
+        if (body.attributeNames && typeof body.attributeNames === 'object') Object.assign(state.attributeNames, body.attributeNames);
+        reply(200, place); return;
+      }
+      if (path === '/__test/seed-place-review' && method === 'POST') {
+        const now = body.publishedAt || stamp();
+        const post = {
+          id: body.id || id('post'), authorId: body.authorId || own, content: body.content || 'Đánh giá thuộc tính kiểm thử',
+          mediaUrls: [], privacy: body.privacy || 'PUBLIC', customAudienceUserIds: [], taggedUserIds: [],
+          groupId: null, pageId: null, sharedPostId: null, sharedReelId: null, pinned: false, commentCount: 0, reactionCount: 0, shareCount: 0,
+          createdAt: body.createdAt || now, updatedAt: now, publishedAt: now,
+          postType: body.postType || 'REVIEW', placeId: body.placeId || 'place-test', placeProposalId: null,
+          publishStatus: body.publishStatus || 'PUBLISHED', version: 1, authorScore: body.authorScore ?? 5,
+          reviewAttributes: Array.isArray(body.attributes) ? body.attributes : [],
+        };
+        state.posts.unshift(post); reply(200, post); return;
+      }
       if (path === '/__test/fail-next' && method === 'POST') { valid(body.path && body.method, 'path and method required'); failures.push({ ...body, method: body.method.toUpperCase() }); reply(200, { armed: true }); return; }
       if (path === '/__test/replay-message' && method === 'POST') {
         const message = find('messages', body.id), conversation = find('conversations', message.conversationId);
@@ -414,7 +491,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         reply(200, page(matches, url.searchParams));
         return;
       }
-      const publicPlace = method === 'GET' && path.match(/^\/api\/places\/([^/]+)(?:\/(posts|rating))?$/);
+      const publicPlace = method === 'GET' && path.match(/^\/api\/places\/([^/]+)(?:\/(posts|rating|attributes))?$/);
       if (publicPlace) {
         valid(!token || validTokens.includes(token), 'Invalid access token', 401);
         const placeId = publicPlace[1];
@@ -449,6 +526,10 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         };
         if (placeId === 'place-test') {
           entry.status = 200;
+          if (placeRead === 'attributes') {
+            reply(200, computePlaceAttributes('place-test', url.searchParams.get('expanded') === 'true'));
+            return;
+          }
           const detail = state.places.find(p => p.id === 'place-test');
           const review = { postId: 'review-test', postType: 'REVIEW', content: 'Đánh giá từ dữ liệu ứng dụng' };
           const livePlacePosts = state.posts
@@ -469,6 +550,10 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         const detail = state.places.find(p => p.id === placeId && p.recordStatus === 'ACTIVE');
         valid(Boolean(detail), 'Place not found', 404);
         entry.status = 200;
+        if (placeRead === 'attributes') {
+          reply(200, computePlaceAttributes(placeId, url.searchParams.get('expanded') === 'true'));
+          return;
+        }
         const placePosts = state.posts
           .filter(p => p.placeId === placeId && p.publishStatus === 'PUBLISHED')
           .flatMap(projectPlacePost);
@@ -620,11 +705,11 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
           if (!upload || upload.ownerId !== actor) reject('INVALID_POST_PAYLOAD');
           return upload.url;
         });
-        let targetCategory = 'cafe';
+        let targetCategories = ['cafe'];
         if (body.placeId) {
           const targetPlace = state.places.find(p => p.id === body.placeId && p.recordStatus === 'ACTIVE');
           if (!targetPlace) reject('PLACE_NOT_FOUND', 404);
-          targetCategory = targetPlace.primaryCategoryId || 'cafe';
+          targetCategories = [targetPlace.primaryCategoryId || 'cafe', ...(targetPlace.secondaryCategoryIds || [])];
           if (body.postType === 'REVIEW') {
             const last = state.reviewLedger.filter(l => l.authorId === actor && l.placeId === body.placeId)
               .map(l => Date.parse(l.createdAt)).sort((a, b) => b - a)[0];
@@ -638,12 +723,12 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
           if (!proposal) reject('RESOURCE_NOT_FOUND', 404);
           if (proposal.actor !== actor) reject('PERMISSION_DENIED', 403);
           if (proposal.proposal.status !== 'PENDING') reject('PROPOSAL_ALREADY_DECIDED', 409);
-          targetCategory = proposal.proposal.primaryCategoryId || 'cafe';
+          targetCategories = [proposal.proposal.primaryCategoryId || 'cafe', ...(proposal.proposal.secondaryCategoryIds || [])];
         }
         const reviewAttributes = [];
         if (body.postType === 'REVIEW' && body.review?.attributes !== undefined) {
           if (!Array.isArray(body.review.attributes) || body.review.attributes.length > 12) reject('INVALID_ATTRIBUTE');
-          const allowedAttrIds = new Set((fixtureCategoryAttributes[targetCategory] || []).map(a => a.id));
+          const allowedAttrIds = new Set(targetCategories.flatMap(cat => (fixtureCategoryAttributes[cat] || []).map(a => a.id)));
           const seen = new Set();
           for (const answer of body.review.attributes) {
             if (!answer || typeof answer !== 'object' || Object.keys(answer).some(k => !['attributeId', 'score'].includes(k))
