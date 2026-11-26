@@ -157,7 +157,8 @@ class JwtAuthenticationFilterTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
-            "/api/places/branch-a", "/api/places/branch-a/posts", "/api/places/branch-a/rating", "/api/places/branch-a/attributes"})
+            "/api/places/branch-a", "/api/places/branch-a/posts", "/api/places/branch-a/rating", "/api/places/branch-a/attributes",
+            "/api/places/branch-a/self-declared", "/api/places/amenities"})
     void permitsGuestPlaceDetailWithoutForwardingIdentityHeaders(String path) {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
                 .header("X-User-Id", "admin").header("X-User-Roles", "ADMIN").build());
@@ -180,7 +181,8 @@ class JwtAuthenticationFilterTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
-            "/api/places/branch-a", "/api/places/branch-a/posts", "/api/places/branch-a/rating", "/api/places/branch-a/attributes"})
+            "/api/places/branch-a", "/api/places/branch-a/posts", "/api/places/branch-a/rating", "/api/places/branch-a/attributes",
+            "/api/places/branch-a/self-declared", "/api/places/amenities"})
     void validatesAuthorizationWhenPresentOnPlaceDetail(String path) {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
                 .header("Authorization", "Bearer " + tokenProvider.generateRefreshToken("alice")).build());
@@ -207,7 +209,8 @@ class JwtAuthenticationFilterTest {
         var attributesWrite = MockServerWebExchange.from(MockServerHttpRequest.post("/api/places/branch-a/attributes").build());
         var categoryWrite = MockServerWebExchange.from(MockServerHttpRequest.post("/api/categories").build());
         var categoryChild = MockServerWebExchange.from(MockServerHttpRequest.get("/api/categories/cafe").build());
-        for (var exchange : List.of(write, remove, child, attributesWrite, categoryWrite, categoryChild)) {
+        var selfDeclaredWrite = MockServerWebExchange.from(MockServerHttpRequest.put("/api/places/branch-a/self-declared").build());
+        for (var exchange : List.of(write, remove, child, attributesWrite, categoryWrite, categoryChild, selfDeclaredWrite)) {
             filter.filter(exchange, chain).block();
             assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         }
