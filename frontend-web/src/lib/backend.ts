@@ -1,5 +1,17 @@
 export type PageDto<T> = { content: T[]; page?: number; size?: number; totalElements?: number; totalPages?: number; last?: boolean };
-export type ProfileDto = { id: string; fullName?: string; avatarUrl?: string; coverUrl?: string; bio?: string; location?: string; readReceiptsEnabled?: boolean };
+export type GenderDto = "MALE" | "FEMALE" | "OTHER";
+export type ProfileDto = {
+  id: string;
+  fullName?: string;
+  avatarUrl?: string;
+  coverUrl?: string;
+  bio?: string;
+  dob?: string | null;
+  gender?: GenderDto | null;
+  location?: string;
+  workplace?: string;
+  readReceiptsEnabled?: boolean | null;
+};
 export type PostDto = { id: string; authorId: string; content?: string; mediaUrls?: string[]; privacy?: string; customAudienceUserIds?: string[]; pageId?: string; sharedPostId?: string; createdAt?: string; updatedAt?: string | null; reactionCount?: number; commentCount?: number; shareCount?: number; pinned?: boolean;
   postType?: "SHARE" | "REVIEW"; placeId?: string; publishStatus?: string; publishedAt?: string; version?: number };
 /** GET /api/feed/me: hasNext is computed after permission filtering, so a short page does not mean the end. */

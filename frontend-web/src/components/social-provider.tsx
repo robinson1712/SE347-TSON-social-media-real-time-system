@@ -386,10 +386,36 @@ function useSocialState(session: Session | null) {
   const reportPost = useCallback((id: string, reason: string, details: string) => perform(async () => {
     await api.request("/api/moderation/reports", { method: "POST", body: { targetType: "POST", targetId: id, reason: ({ Spam: "SPAM", Harassment: "HARASSMENT", "Inappropriate content": "OTHER" } as Record<string, string>)[reason] || reason, description: details } });
   }), [perform]);
-  const updateProfile = useCallback((input: { name: string; bio: string; location: string }) => perform(async () => {
-    const dto = await api.request<ProfileDto>("/api/users/me", { method: "PUT", body: { fullName: input.name, bio: input.bio, location: input.location } }); profileCache.current.set(dto.id, toPerson(dto)); syncPeople();
+  const updateProfile = useCallback((input: {
+    name: string;
+    bio: string;
+    location: string;
+    workplace?: string;
+    dob?: string;
+    gender?: "MALE" | "FEMALE" | "OTHER" | "";
+    readReceiptsEnabled?: boolean;
+  }) => perform(async () => {
+    const body: Record<string, unknown> = { fullName: input.name, bio: input.bio, location: input.location };
+    if (input.workplace !== undefined) body.workplace = input.workplace;
+    if (input.dob) body.dob = input.dob;
+    if (input.gender) body.gender = input.gender;
+    if (input.readReceiptsEnabled !== undefined) body.readReceiptsEnabled = input.readReceiptsEnabled;
+    const dto = await api.request<ProfileDto>("/api/users/me", { method: "PUT", body }); profileCache.current.set(dto.id, toPerson(dto)); syncPeople();
     setPosts(current => current.map(post => ({ ...post, author: profileCache.current.get(post.authorId || "")?.name || post.author, comments: post.comments.map(comment => ({ ...comment, author: profileCache.current.get(comment.authorId || "")?.name || comment.author })) })));
+    return dto;
   }), [perform, syncPeople]);
+  const updateAvatar = useCallback((file: File) => perform(async () => {
+    const uploaded = await uploadMedia(file, "AVATAR");
+    const dto = await api.request<ProfileDto>("/api/users/me/avatar", { method: "PUT", body: { mediaId: uploaded.id, mediaUrl: uploaded.url } });
+    profileCache.current.set(dto.id, toPerson(dto)); syncPeople();
+    return dto;
+  }), [perform, uploadMedia, syncPeople]);
+  const updateCover = useCallback((file: File) => perform(async () => {
+    const uploaded = await uploadMedia(file, "COVER");
+    const dto = await api.request<ProfileDto>("/api/users/me/cover", { method: "PUT", body: { mediaId: uploaded.id, mediaUrl: uploaded.url } });
+    profileCache.current.set(dto.id, toPerson(dto)); syncPeople();
+    return dto;
+  }), [perform, uploadMedia, syncPeople]);
   const toggleFollow = useCallback((id: string) => perform(async () => {
     if (isBlockedRelation(id, blocked, relationships)) {
       setFollowing(current => current.filter(user => user !== id));
@@ -600,7 +626,7 @@ function useSocialState(session: Session | null) {
     storageStatus: "Bản nháp/tùy chọn lưu theo tài khoản trên trình duyệt; dữ liệu nghiệp vụ lưu ở backend.", storageError,
     toast, setToast, shareFlight, clearShareFlight, chatConnected,
     createPost, updatePostVisibility, editPost, deletePost, addComment, loadComments, editComment, deleteComment, reactToPost, toggleSave, reportPost,
-    loadPost, loadProfile, searchPeople, updateProfile, toggleFollow, acceptFriend, declineFriend, requestFriend, removeFriend,
+    loadPost, loadProfile, searchPeople, updateProfile, updateAvatar, updateCover, toggleFollow, acceptFriend, declineFriend, requestFriend, removeFriend,
     openConversation, sendMessage, sharePost, readNotifications,
     uploadMedia, trackObjectURL, releaseObjectURL,
     blocked, relationships, syncRelationship, cancelFriendRequest, blockUser, unblockUser,

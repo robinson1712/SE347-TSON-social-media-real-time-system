@@ -27,6 +27,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { assetUrl } from "@/lib/adapters";
+import { ApiError } from "@/lib/api-client";
 import type { Person } from "@/lib/types";
 
 const path = (page: string, value = "") =>
@@ -743,7 +744,32 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
   const action = useAsyncAction();
   const { run } = action;
   const profileId = name || self.id;
-  useEffect(() => { if (profileId) void run("profile", () => loadProfile(profileId)); }, [profileId, loadProfile, run]);
+  const [loadedProfile, setLoadedProfile] = useState<{
+    id: string;
+    status: "ready" | "blocked" | "not-found" | "error";
+  } | null>(null);
+  const profileStatus = loadedProfile?.id === profileId ? loadedProfile.status : "loading";
+  useEffect(() => {
+    if (!profileId) return;
+    let active = true;
+    void run("profile", async () => {
+      try {
+        await loadProfile(profileId);
+        if (active) setLoadedProfile({ id: profileId, status: "ready" });
+      } catch (cause) {
+        if (!active) return;
+        if (cause instanceof ApiError && cause.status === 403) {
+          setLoadedProfile({ id: profileId, status: "blocked" });
+        } else if (cause instanceof ApiError && cause.status === 404) {
+          setLoadedProfile({ id: profileId, status: "not-found" });
+        } else {
+          setLoadedProfile({ id: profileId, status: "error" });
+        }
+        throw cause;
+      }
+    });
+    return () => { active = false; };
+  }, [profileId, loadProfile, run]);
   const [tab, setTab] = useState("posts");
   const contentMotion = useAnimationControls();
   const previousTab = useRef(tab);
@@ -774,9 +800,10 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
   }, [contentMotion, tab]);
   const person = people.find((person) => person.id === profileId);
   const isSelf = person?.id === self.id;
-  const ownPosts = posts.filter((post) =>
-    post.authorId === person?.id,
-  );
+  const ownPosts =
+    isSelf || profileStatus === "ready"
+      ? posts.filter((post) => post.authorId === person?.id)
+      : [];
   const list =
     tab === "saved" && isSelf
       ? posts.filter((post) => saved.includes(post.id))
@@ -810,7 +837,21 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
 
   return (
     <Screen>
-      {person ? (
+      {profileStatus === "blocked" ? (
+        <div data-testid="profile-blocked" role="status">
+          <Empty title="Không thể xem hồ sơ này">
+            Hồ sơ và nội dung của người dùng này không khả dụng do thiết lập chặn.
+          </Empty>
+          <div className="row-actions">
+            <Link className="text-link" href="/">
+              Về bảng tin →
+            </Link>
+            <Link className="text-link" href="/friends">
+              Danh sách bạn bè →
+            </Link>
+          </div>
+        </div>
+      ) : person ? (
         <>
           <section className="profile-cover">
             <img
@@ -959,6 +1000,26 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
             )}
             <p>{person.bio}</p>
             <p className="muted">{person.location}</p>
+            {person.workplace && (
+              <p className="muted" data-testid="profile-workplace">
+                Làm việc / học tập: {person.workplace}
+              </p>
+            )}
+            {person.gender && (
+              <p className="muted" data-testid="profile-gender">
+                Giới tính: {({ MALE: "Nam", FEMALE: "Nữ", OTHER: "Khác" }[person.gender] || person.gender)}
+              </p>
+            )}
+            {isSelf && (person.dob || typeof person.readReceiptsEnabled === "boolean") && (
+              <div className="muted" data-testid="profile-private-info">
+                {person.dob && <p data-testid="profile-dob">Ngày sinh: {person.dob}</p>}
+                {typeof person.readReceiptsEnabled === "boolean" && (
+                  <p data-testid="profile-read-receipts">
+                    Trạng thái đã xem: {person.readReceiptsEnabled ? "Đang bật" : "Đang tắt"}
+                  </p>
+                )}
+              </div>
+            )}
             <div className="profile-stats">
               {isSelf ? (
                 <>
@@ -1046,23 +1107,39 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
 
 export function SettingsScreen() {
   const {
-    self, updateProfile, preferences, setPreferences, theme, setTheme,
+    self, updateProfile, updateAvatar, updateCover, preferences, setPreferences, theme, setTheme,
     storageStatus, storageError,
   } = useSocial();
   const action = useAsyncAction();
   const { run } = action;
+  const mediaAction = useAsyncAction();
+  const [mediaStatus, setMediaStatus] = useState("");
   const [status, setStatus] = useState("Profile is saved to your account; preferences stay on this browser.");
+  const todayIso = new Date().toISOString().slice(0, 10);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const name = String(data.get("name") || "").trim().slice(0, 60);
-    const bio = String(data.get("bio") || "").trim().slice(0, 240);
-    const location = String(data.get("location") || "").trim().slice(0, 80);
+    const name = String(data.get("name") || "").trim().slice(0, 100);
+    const bio = String(data.get("bio") || "").trim().slice(0, 500);
+    const location = String(data.get("location") || "").trim().slice(0, 120);
+    const workplace = String(data.get("workplace") || "").trim().slice(0, 150);
+    const dob = String(data.get("dob") || "").trim();
+    const genderRaw = String(data.get("gender") || "").trim();
+    const gender = (["MALE", "FEMALE", "OTHER"].includes(genderRaw) ? genderRaw : "") as "MALE" | "FEMALE" | "OTHER" | "";
+    const readReceiptsEnabled = data.has("readReceiptsEnabled");
     const nextTheme = String(data.get("theme"));
     const audience = String(data.get("audience"));
     if (!name || !["light", "dark"].includes(nextTheme) || !["Public", "Friends", "Only Me"].includes(audience)) return;
     void run("save", async () => {
-      await updateProfile({ name, bio, location });
+      await updateProfile({
+        name,
+        bio,
+        location,
+        workplace,
+        ...(dob ? { dob } : {}),
+        ...(gender ? { gender } : {}),
+        readReceiptsEnabled,
+      });
       setTheme(nextTheme);
       setPreferences({ audience, notifications: data.has("notifications") });
       setStatus("Changes saved.");
@@ -1089,7 +1166,7 @@ export function SettingsScreen() {
               disabled={!!action.pending}
               defaultValue={self.name}
               required
-              maxLength={60}
+              maxLength={100}
               pattern=".*\S.*"
               autoComplete="name"
               onChange={(event) => event.target.setCustomValidity("")}
@@ -1097,7 +1174,7 @@ export function SettingsScreen() {
           </label>
           <label>
             Bio
-            <Textarea disabled={!!action.pending} name="bio" defaultValue={self.bio} maxLength={240} />
+            <Textarea disabled={!!action.pending} name="bio" defaultValue={self.bio} maxLength={500} />
           </label>
           <label>
             Location
@@ -1105,8 +1182,47 @@ export function SettingsScreen() {
               name="location"
               disabled={!!action.pending}
               defaultValue={self.location}
-              maxLength={80}
+              maxLength={120}
               autoComplete="address-level2"
+            />
+          </label>
+          <label>
+            Workplace
+            <Input
+              name="workplace"
+              disabled={!!action.pending}
+              defaultValue={self.workplace || ""}
+              maxLength={150}
+              autoComplete="organization"
+            />
+          </label>
+          <label>
+            Date of birth (chỉ hiển thị với chủ tài khoản)
+            <Input
+              type="date"
+              name="dob"
+              disabled={!!action.pending}
+              defaultValue={self.dob || ""}
+              max={todayIso}
+            />
+          </label>
+          <label>
+            Gender
+            <select disabled={!!action.pending} name="gender" defaultValue={self.gender || ""}>
+              <option value="">Không chọn</option>
+              <option value="MALE">Nam</option>
+              <option value="FEMALE">Nữ</option>
+              <option value="OTHER">Khác</option>
+            </select>
+          </label>
+          <label className="switch-row">
+            <span>Trạng thái đã xem tin nhắn (chỉ hiển thị với chủ tài khoản)</span>
+            <Input
+              className="h-5 w-5 shadow-none"
+              type="checkbox"
+              name="readReceiptsEnabled"
+              disabled={!!action.pending}
+              defaultChecked={self.readReceiptsEnabled !== false}
             />
           </label>
         </section>
@@ -1155,6 +1271,48 @@ export function SettingsScreen() {
           </Button>
         </div>
       </form>
+      <section className="settings-section" aria-label="Profile photos">
+        <h2>Ảnh đại diện và ảnh bìa</h2>
+        <p className="muted">Chỉ nhận ảnh JPEG, PNG, GIF hoặc WebP thuộc chính tài khoản này.</p>
+        <label>
+          Cập nhật ảnh đại diện
+          <Input
+            type="file"
+            accept="image/jpeg,image/png,image/gif,image/webp"
+            data-testid="avatar-upload-input"
+            disabled={!!mediaAction.pending}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              setMediaStatus("");
+              void mediaAction.run("avatar", async () => {
+                await updateAvatar(file);
+                setMediaStatus("Đã cập nhật ảnh đại diện.");
+              });
+            }}
+          />
+        </label>
+        <label>
+          Cập nhật ảnh bìa
+          <Input
+            type="file"
+            accept="image/jpeg,image/png,image/gif,image/webp"
+            data-testid="cover-upload-input"
+            disabled={!!mediaAction.pending}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              setMediaStatus("");
+              void mediaAction.run("cover", async () => {
+                await updateCover(file);
+                setMediaStatus("Đã cập nhật ảnh bìa.");
+              });
+            }}
+          />
+        </label>
+        {mediaStatus && <p data-media-status role="status">{mediaStatus}</p>}
+        <ActionFeedback {...mediaAction} />
+      </section>
       <ChangePasswordForm />
     </Screen>
   );

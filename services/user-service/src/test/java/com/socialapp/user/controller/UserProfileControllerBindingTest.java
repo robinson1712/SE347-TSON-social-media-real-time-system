@@ -1,7 +1,9 @@
 package com.socialapp.user.controller;
 
+import com.socialapp.common.security.CurrentUserContext;
 import com.socialapp.user.dto.UserProfileResponse;
 import com.socialapp.user.service.UserProfileService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.PageImpl;
@@ -14,6 +16,7 @@ import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -26,7 +29,7 @@ class UserProfileControllerBindingTest {
     private MockMvc mvc;
     private final UserProfileResponse profile = new UserProfileResponse(
             "profile-123", "Binding regression", null, null, null,
-            null, null, null, null, true, null, null);
+            null, null, null, null, null, null, null);
 
     @BeforeEach
     void setUp() {
@@ -36,22 +39,27 @@ class UserProfileControllerBindingTest {
                 .build();
     }
 
+    @AfterEach
+    void tearDown() {
+        CurrentUserContext.clearForTests();
+    }
+
     @Test
     void resolvesUnnamedPathVariableFromCompiledParameterName() throws Exception {
-        when(service.getProfile("profile-123")).thenReturn(profile);
+        when(service.getProfile("profile-123", null)).thenReturn(profile);
         mvc.perform(get("/api/users/profile-123"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.id").value("profile-123"));
-        verify(service).getProfile("profile-123");
+        verify(service).getProfile("profile-123", null);
     }
 
     @Test
     void resolvesUnnamedQueryParameterFromCompiledParameterName() throws Exception {
-        when(service.search(eq("Binding"), any(Pageable.class)))
+        when(service.search(eq("Binding"), isNull(), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(profile)));
         mvc.perform(get("/api/users/search").param("q", "Binding"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].id").value("profile-123"));
-        verify(service).search(eq("Binding"), any(Pageable.class));
+        verify(service).search(eq("Binding"), isNull(), any(Pageable.class));
     }
 }

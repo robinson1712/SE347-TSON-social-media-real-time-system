@@ -99,19 +99,56 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
     const pair = item => item.targetType === (body.targetType || query.get('targetType')) && item.targetId === (body.targetId || query.get('targetId')) && item.userId === actor;
     if (path === '/api/auth/me' && method === 'GET') return { id: actor, email: actor === own ? 'son@example.test' : actor === 'admin-1' ? 'admin@example.test' : 'friend@example.test', roles: actor === 'admin-1' ? ['ADMIN'] : ['USER'], status: 'ACTIVE' };
     if (path === '/api/users/me' && method === 'GET') return find('profiles', actor);
+    const publicProfile = p => {
+      const rest = { ...p };
+      delete rest.dob;
+      delete rest.readReceiptsEnabled;
+      return rest;
+    };
+    const readUserProfile = (targetId, viewerId) => {
+      if (targetId !== viewerId && isBlocked(viewerId, targetId)) valid(false, 'This profile is not accessible due to block settings', 403);
+      const profile = find('profiles', targetId);
+      return targetId === viewerId ? profile : publicProfile(profile);
+    };
     if (path === '/api/users/me' && method === 'PUT') {
       const item = find('profiles', actor);
-      for (const field of ['fullName', 'bio', 'dob', 'gender', 'location', 'workplace', 'readReceiptsEnabled']) if (body[field] != null) item[field] = body[field];
+      if (body.fullName !== undefined && body.fullName !== null) {
+        valid(typeof body.fullName === 'string' && body.fullName.trim().length > 0 && body.fullName.trim().length <= 100, 'Full name is invalid');
+      }
+      if (body.bio !== undefined && body.bio !== null) valid(typeof body.bio === 'string' && body.bio.length <= 500, 'Bio is too long');
+      if (body.location !== undefined && body.location !== null) valid(typeof body.location === 'string' && body.location.length <= 120, 'Location is too long');
+      if (body.workplace !== undefined && body.workplace !== null) valid(typeof body.workplace === 'string' && body.workplace.length <= 150, 'Workplace is too long');
+      if (body.gender !== undefined && body.gender !== null) valid(['MALE', 'FEMALE', 'OTHER'].includes(body.gender), 'Invalid gender');
+      if (body.dob !== undefined && body.dob !== null) {
+        valid(typeof body.dob === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.dob), 'Invalid date of birth');
+        const today = new Date().toISOString().slice(0, 10);
+        valid(body.dob >= '1900-01-01' && body.dob <= today, 'Date of birth cannot be in the future');
+      }
+      if (body.fullName != null) item.fullName = body.fullName.trim();
+      for (const field of ['bio', 'dob', 'gender', 'location', 'workplace', 'readReceiptsEnabled']) if (body[field] != null) item[field] = body[field];
       item.updatedAt = stamp(); return item;
     }
     if ((match = path.match(/^\/api\/users\/me\/(avatar|cover)$/)) && method === 'PUT') {
-      valid(body.mediaUrl, 'mediaUrl is required'); const item = find('profiles', actor); item[`${match[1]}Url`] = body.mediaUrl; return item;
+      const expectedPurpose = match[1].toUpperCase();
+      valid(body.mediaUrl || body.mediaId, 'mediaUrl or mediaId is required');
+      const upload = body.mediaId
+        ? state.uploads.find(u => u.id === body.mediaId)
+        : state.uploads.find(u => u.url === body.mediaUrl);
+      valid(upload, 'Media file not found or not uploaded through media-service', 400);
+      valid(upload.ownerId === actor, 'Media does not belong to the current account', 403);
+      if (body.mediaUrl && body.mediaId) valid(body.mediaUrl === upload.url, 'Media URL does not match media ID', 400);
+      valid(images.includes(upload.contentType), 'Profile media must be an image', 400);
+      valid(upload.purpose === expectedPurpose, `Media must be uploaded for ${expectedPurpose}`, 400);
+      const item = find('profiles', actor);
+      item[`${match[1]}Url`] = upload.url;
+      item.updatedAt = stamp();
+      return item;
     }
-    if (path === '/api/users/search' && method === 'GET') return page(state.profiles.filter(p => p.fullName.toLowerCase().includes((query.get('q') || '').toLowerCase())), query);
-    if (path === '/api/users/me/friends' && method === 'GET') return page(state.profiles.filter(p => friends(actor).includes(p.id)), query);
+    if (path === '/api/users/search' && method === 'GET') return page(state.profiles.filter(p => !isBlocked(actor, p.id) && p.fullName.toLowerCase().includes((query.get('q') || '').toLowerCase())).map(publicProfile), query);
+    if (path === '/api/users/me/friends' && method === 'GET') return page(state.profiles.filter(p => friends(actor).includes(p.id)).map(publicProfile), query);
     if (path === '/api/users/me/friend-requests' && method === 'GET') return page(state.friendships.filter(f => f.addresseeId === actor && f.status === 'PENDING'), query);
-    if (path === '/api/users/me/blocked' && method === 'GET') return page(state.profiles.filter(p => state.blocks.some(b => b.userId === actor && b.targetId === p.id)), query);
-    if (path === '/api/users/me/suggestions' && method === 'GET') return state.profiles.filter(p => p.id !== actor && !friendship(actor, p.id) && !state.dismissed.includes(p.id)).slice(0, Number(query.get('limit') || 10)).map(profile => ({ profile, mutualFriendCount: 0 }));
+    if (path === '/api/users/me/blocked' && method === 'GET') return page(state.profiles.filter(p => state.blocks.some(b => b.userId === actor && b.targetId === p.id)).map(publicProfile), query);
+    if (path === '/api/users/me/suggestions' && method === 'GET') return state.profiles.filter(p => p.id !== actor && !isBlocked(actor, p.id) && !friendship(actor, p.id) && !state.dismissed.includes(p.id)).slice(0, Number(query.get('limit') || 10)).map(profile => ({ profile: publicProfile(profile), mutualFriendCount: 0 }));
     if ((match = path.match(/^\/api\/users\/me\/suggestions\/([^/]+)$/)) && method === 'DELETE') { state.dismissed.push(match[1]); return null; }
     if ((match = path.match(/^\/api\/users\/friend-requests\/([^/]+)\/(accept|decline)$/)) && method === 'PUT') {
       const item = find('friendships', match[1]); valid([item.requesterId, item.addresseeId].includes(actor), 'Not a party', 403);
@@ -160,7 +197,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         return null;
       }
     }
-    if ((match = path.match(/^\/api\/users\/([^/]+)$/)) && method === 'GET') return find('profiles', match[1]);
+    if ((match = path.match(/^\/api\/users\/([^/]+)$/)) && method === 'GET') return readUserProfile(match[1], actor);
     // PB-16 AC3: Posts waiting on a Proposal never reach feed, search, batch or author lists.
     const listed = p => !p.publishStatus || p.publishStatus === 'PUBLISHED';
     if (path === '/api/feed/me' && method === 'GET') { const result = page(state.posts.filter(p => !p.groupId && !p.pageId && canReadPost(p, actor, { allowLegacyPrivateMetadata: true })), query); return { items: result.content, page: result.page, size: result.size, hasNext: !result.last, nextPage: result.last ? null : result.page + 1 }; }

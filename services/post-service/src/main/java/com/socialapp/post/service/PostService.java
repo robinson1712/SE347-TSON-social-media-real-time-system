@@ -27,9 +27,14 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 @Service
@@ -137,6 +142,113 @@ public class PostService {
                 ? postRepository.findByPlaceIdAndPublishStatus(placeId, "PUBLISHED", pageable)
                 : postRepository.findByPlaceIdAndPublishStatusAndPostType(placeId, "PUBLISHED", postType, pageable);
         return filterVisible(page, blankToNull(viewerId));
+    }
+
+    /**
+     * Place feed projection (PB-02 / PB-63 AC6):
+     * - PUBLIC posts and authorized FRIENDS posts (author or ACCEPTED friend, not blocked) return FULL projection.
+     * - REVIEW FRIENDS viewed by Guest/Stranger/Follow-only (not blocked, not Friend) returns ANONYMOUS_READ_ONLY
+     *   with author=null, authorDisplay="Người dùng ẩn danh", no authorId/mediaUrls, and all interaction permissions false.
+     * - SHARE FRIENDS outside author/Friend and any content from a blocked author are omitted.
+     */
+    public Page<Map<String, Object>> getPublishedPlacePostProjections(
+            String placeId, String viewerId, String postType, boolean placeInteractive, Pageable pageable) {
+        Page<Post> page = postType == null
+                ? postRepository.findByPlaceIdAndPublishStatus(placeId, "PUBLISHED", pageable)
+                : postRepository.findByPlaceIdAndPublishStatusAndPostType(placeId, "PUBLISHED", postType, pageable);
+        String viewer = blankToNull(viewerId);
+        Map<String, Optional<com.socialapp.post.client.PostRelationshipClient.Relationship>> relCache = new HashMap<>();
+        List<Map<String, Object>> projected = new ArrayList<>();
+        for (Post post : page.getContent()) {
+            if (postRepository.isUnpublished(post.getId())) {
+                continue;
+            }
+            boolean owner = viewer != null && post.getAuthorId().equals(viewer);
+            if (!owner && post.getGroupId() != null && !post.getGroupId().isBlank()) {
+                continue;
+            }
+            boolean blocked = false;
+            boolean friends = owner;
+            if (!owner && viewer != null) {
+                if (typedRelationships != null) {
+                    var relationship = resolveRelationshipCached(post.getAuthorId(), viewer, relCache);
+                    if (relationship == null || relationship.blocked()) {
+                        blocked = true;
+                    } else {
+                        friends = relationship.friends();
+                    }
+                } else {
+                    friends = userServiceClient != null
+                            && userServiceClient.getFriendIds(post.getAuthorId()).contains(viewer);
+                }
+            }
+            if (!owner && blocked) {
+                continue;
+            }
+            boolean fullVisible = owner || switch (post.getPrivacy()) {
+                case PUBLIC -> true;
+                case PRIVATE -> false;
+                case FRIENDS -> friends;
+                case CUSTOM -> viewer != null && post.getCustomAudienceUserIds().contains(viewer);
+            };
+            if (fullVisible) {
+                projected.add(toFullPlaceProjection(post, viewer != null && placeInteractive));
+            } else if (post.getPrivacy() == Privacy.FRIENDS && "REVIEW".equals(post.getPostType())) {
+                projected.add(toAnonymousReviewProjection(post));
+            }
+        }
+        return new PageImpl<>(projected, page.getPageable(), page.getTotalElements());
+    }
+
+    private Map<String, Object> toFullPlaceProjection(Post post, boolean interactive) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", post.getId());
+        item.put("postId", post.getId());
+        if (post.getPostType() != null) {
+            item.put("postType", post.getPostType());
+        }
+        item.put("visibility", post.getPrivacy().name());
+        if (post.getPlaceId() != null) {
+            item.put("placeId", post.getPlaceId());
+        }
+        item.put("publishStatus", "PUBLISHED");
+        if (post.getPublishedAt() != null) {
+            item.put("publishedAt", post.getPublishedAt().toString());
+        }
+        item.put("accessMode", "FULL");
+        item.put("author", Map.of("id", post.getAuthorId()));
+        item.put("authorId", post.getAuthorId());
+        if (post.getContent() != null) {
+            item.put("content", post.getContent());
+        }
+        item.put("mediaUrls", post.getMediaUrls() != null ? post.getMediaUrls() : Collections.emptyList());
+        item.put("permissions", Map.of(
+                "canViewAuthor", true,
+                "canReact", interactive,
+                "canComment", interactive,
+                "canRate", false));
+        return item;
+    }
+
+    private Map<String, Object> toAnonymousReviewProjection(Post post) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("postId", post.getId());
+        item.put("postType", "REVIEW");
+        item.put("visibility", "FRIENDS");
+        item.put("placeId", post.getPlaceId());
+        item.put("accessMode", "ANONYMOUS_READ_ONLY");
+        item.put("author", null);
+        item.put("authorDisplay", "Người dùng ẩn danh");
+        if (post.getContent() != null) {
+            item.put("content", post.getContent());
+        }
+        item.put("publishStatus", "PUBLISHED");
+        item.put("permissions", Map.of(
+                "canViewAuthor", false,
+                "canReact", false,
+                "canComment", false,
+                "canRate", false));
+        return item;
     }
 
     /** Private Feign endpoint used by comment-service to enforce current post privacy. */
@@ -414,5 +526,13 @@ public class PostService {
                 .filter(post -> canView(post, viewerId))
                 .toList();
         return new PageImpl<>(visible, page.getPageable(), page.getTotalElements());
+    }
+
+    private com.socialapp.post.client.PostRelationshipClient.Relationship resolveRelationshipCached(
+            String authorId,
+            String viewerId,
+            Map<String, Optional<com.socialapp.post.client.PostRelationshipClient.Relationship>> cache) {
+        return cache.computeIfAbsent(authorId, id -> Optional.ofNullable(resolveRelationship(id, viewerId)))
+                .orElse(null);
     }
 }
