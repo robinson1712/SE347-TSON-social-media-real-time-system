@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -73,19 +74,31 @@ public class PlaceController {
     public ResponseEntity<ApiResponse<PageResponse<Map<String, Object>>>> getPlacePosts(@PathVariable String id,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String postType,
-            @RequestParam(required = false) String actingFanpageId) {
+            @RequestParam(required = false) String actingFanpageId,
+            @RequestHeader(name = "X-Fanpage-Id", required = false) String fanpageHeader) {
         if (page < 0 || size < 1 || size > 100) throw new BadRequestException("Invalid Place pagination");
         if (postType != null && !Set.of("REVIEW", "SHARE").contains(postType)) {
             throw new BadRequestException("Invalid Place post type");
         }
+        String fanpage = actingFanpage(actingFanpageId, fanpageHeader);
         PlaceResponse place = places.getPlace(id);
         boolean interactive = "ACTIVE".equals(place.businessStatus())
                 || "TEMPORARILY_CLOSED".equals(place.businessStatus());
         var paging = PageRequest.of(page, size, Sort.by(Sort.Order.desc("publishedAt"), Sort.Order.desc("id")));
         return ResponseEntity.ok()
-                .cacheControl(CacheControl.noStore())
+                .cacheControl(CacheControl.noStore().cachePrivate())
                 .body(ApiResponse.success(PageResponse.from(posts.getPublishedPlacePostProjections(
-                        id, CurrentUserContext.getUserId(), postType, interactive, paging, actingFanpageId))));
+                        id, CurrentUserContext.getUserId(), postType, interactive, paging, fanpage))));
+    }
+
+    /** The Fanpage context comes from the query or the header; both must agree when both are sent. */
+    private static String actingFanpage(String query, String header) {
+        String fromQuery = query == null || query.isBlank() ? null : query.trim();
+        String fromHeader = header == null || header.isBlank() ? null : header.trim();
+        if (fromQuery != null && fromHeader != null && !fromQuery.equals(fromHeader)) {
+            throw new BadRequestException("Conflicting actingFanpageId and X-Fanpage-Id");
+        }
+        return fromQuery != null ? fromQuery : fromHeader;
     }
 
     @GetMapping("/{id}/rating")

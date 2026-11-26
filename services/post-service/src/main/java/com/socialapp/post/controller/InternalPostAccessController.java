@@ -23,7 +23,9 @@ public class InternalPostAccessController {
     private final PostService postService;
 
     @GetMapping("/media-access")
-    public boolean mediaAccess(@RequestParam String mediaUrl,@RequestParam String ownerId,@RequestParam String viewerId) {
+    public boolean mediaAccess(@RequestParam String mediaUrl, @RequestParam String ownerId,
+                               @RequestParam(required = false, defaultValue = "") String viewerId) {
+        // An empty viewerId is a Guest: only media that a Guest may read is granted.
         return postService.canReadMedia(mediaUrl,ownerId,viewerId);
     }
 

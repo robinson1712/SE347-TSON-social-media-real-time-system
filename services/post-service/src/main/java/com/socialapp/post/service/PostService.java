@@ -325,9 +325,17 @@ public class PostService {
         return relationship != null && !relationship.blocked();
     }
 
+    /**
+     * PB-52: may this viewer (null or blank = Guest) read a media file right now? Media follows the Post:
+     * it is granted only when the viewer may read some published Post of the owner that carries this URL
+     * in full (PUBLIC, own Post, Friend of a FRIENDS Post, no Block). The anonymous projection of a FRIENDS
+     * REVIEW carries no media, so outsiders never get its files. Checked on every request, so a Block, an
+     * unfriend or a visibility change takes effect on the next read of an old URL.
+     */
     public boolean canReadMedia(String mediaUrl, String ownerId, String viewerId) {
-        if (mediaUrl == null || ownerId == null || viewerId == null || viewerId.isBlank()) return false;
-        return postRepository.findOwnedMediaPosts(mediaUrl,ownerId).stream().anyMatch(post -> canView(post,viewerId));
+        if (mediaUrl == null || ownerId == null) return false;
+        String viewer = blankToNull(viewerId);
+        return postRepository.findOwnedMediaPosts(mediaUrl, ownerId).stream().anyMatch(post -> canView(post, viewer));
     }
 
     private String blankToNull(String value) {
