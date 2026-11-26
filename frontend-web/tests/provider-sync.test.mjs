@@ -4,6 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import ts from 'typescript';
 import * as adapters from '../src/lib/adapters.ts';
+import * as relationships from '../src/lib/relationships.ts';
 import { ApiError, SessionChangedError } from '../src/lib/api-client.ts';
 
 // Execute the actual hook with controlled HTTP/socket scheduling. Only expose
@@ -11,6 +12,7 @@ import { ApiError, SessionChangedError } from '../src/lib/api-client.ts';
 function harness() {
   const session = { accountId: 'self', accessToken: 'test' }, slots = [], effects = [], sockets = [], calls = [];
   let cursor = 0, request = async (path, options) => {
+    if (path === '/api/users/me') return { id: 'self', fullName: 'Person' };
     if (path.startsWith('/api/users/')) return { id: path.split('/').at(-1), fullName: 'Person' };
     if (path === '/api/chat/conversations') { const chat = { id: 'chat', type: 'PRIVATE', participantIds: ['self', 'friend'] }; return options?.method === 'POST' ? chat : [chat]; }
     if (path.includes('/messages')) return { content: [], last: true };
@@ -35,7 +37,7 @@ function harness() {
     + '\nexport { useSocialState };';
   const exports = {};
   runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
-    exports, require: name => name === 'react' ? hooks : name.includes('api-client') ? { api, ApiError, SessionChangedError } : name.includes('adapters') ? adapters : name.includes('realtime') ? { StompConnection: Socket } : {},
+    exports, require: name => name === 'react' ? hooks : name.includes('api-client') ? { api, ApiError, SessionChangedError } : name.includes('adapters') ? adapters : name.includes('relationships') ? relationships : name.includes('realtime') ? { StompConnection: Socket } : {},
     window: { location: { pathname: '/messages/friend', origin: 'http://localhost' } }, process: { env: {} }, URL, URLSearchParams,
     setTimeout: (...args) => { const timer = setTimeout(...args); timer.unref(); return timer; }, clearTimeout,
     setInterval: () => 1, clearInterval,
@@ -110,4 +112,91 @@ test('comment notification IDs never become post routes', async () => {
   const notifications = h.render().notifications;
   assert.equal(notifications[0].href, '/post/post-id');
   assert.equal(notifications[1].href, '/notifications');
+});
+
+test('PB-28: requestFriend tracks PENDING_SENT without granting Friend status and cancelFriendRequest resets to NONE', async () => {
+  const h = harness();
+  h.setRequest((path, options, previous) => {
+    if (path === '/api/users/user-b/friend-request' && options?.method === 'POST') {
+      return { id: 'fr-1', requesterId: 'self', addresseeId: 'user-b', status: 'PENDING' };
+    }
+    if (path === '/api/users/friend-requests/fr-1/decline' && options?.method === 'PUT') {
+      return { id: 'fr-1', requesterId: 'self', addresseeId: 'user-b', status: 'DECLINED' };
+    }
+    return previous(path, options);
+  });
+
+  await h.render().requestFriend('user-b');
+  let state = h.render();
+  assert.deepEqual(Array.from(state.friends), []);
+  assert.equal(state.relationships['user-b']?.status, 'PENDING_SENT');
+  assert.equal(state.relationships['user-b']?.friendshipId, 'fr-1');
+
+  await state.cancelFriendRequest('user-b');
+  state = h.render();
+  assert.deepEqual(Array.from(state.friends), []);
+  assert.equal(state.relationships['user-b']?.status, 'NONE');
+});
+
+test('PB-28: blockUser clears friend/follow state, blocks follow retries, and preserves historical comments on own posts', async () => {
+  const h = harness();
+  let blocked = false;
+  h.setRequest((path, options, previous) => {
+    if (path === '/api/users/user-b/block' && options?.method === 'POST') { blocked = true; return null; }
+    if (path === '/api/users/user-b/follow-status') return { following: !blocked, followerCount: blocked ? 0 : 1, followingCount: 0 };
+    if (path === '/api/users/user-b/friendship-status') return { status: blocked ? 'NONE' : 'FRIENDS', friendshipId: blocked ? null : 'fr-1', blocked };
+    if (path.startsWith('/api/posts/author/self')) return { content: [{ id: 'own-post', authorId: 'self', content: 'Mine', privacy: 'PUBLIC', createdAt: '2026-10-25T00:00:00Z' }], last: true };
+    if (path.startsWith('/api/posts/author/user-b')) return { content: blocked ? [] : [{ id: 'b-post', authorId: 'user-b', content: 'Theirs', privacy: 'FRIENDS', createdAt: '2026-10-25T00:00:00Z' }], last: true };
+    if (path.startsWith('/api/comments?')) return { content: [{ id: 'c-old', authorId: 'user-b', content: 'Old comment', createdAt: '2026-10-25T00:00:00Z' }], last: true };
+    if (path.includes('/replies')) return { content: [], last: true };
+    if (path.startsWith('/api/reactions/me')) return null;
+    if (path === '/api/users/user-b/follow' && options?.method === 'POST') throw new ApiError('Blocked', 409);
+    return previous(path, options);
+  });
+
+  await h.render().loadProfile('self');
+  await h.render().loadComments('own-post');
+  await h.render().loadProfile('user-b');
+  await h.render().syncRelationship('user-b');
+  let state = h.render();
+  assert.deepEqual(Array.from(state.friends), ['user-b']);
+  assert.deepEqual(Array.from(state.following), ['user-b']);
+  assert.ok(state.posts.some(p => p.id === 'b-post'));
+
+  await state.blockUser('user-b');
+  state = h.render();
+  assert.deepEqual(Array.from(state.blocked), ['user-b']);
+  assert.deepEqual(Array.from(state.friends), []);
+  assert.deepEqual(Array.from(state.following), []);
+  assert.equal(state.relationships['user-b']?.blocked, true);
+  assert.equal(state.posts.some(p => p.id === 'b-post'), false);
+  // Historical comment from user-b on own-post stays intact (AC3).
+  assert.deepEqual(Array.from(state.posts.find(p => p.id === 'own-post')?.comments || [], c => c.id), ['c-old']);
+
+  // Blocked user cannot be followed.
+  await assert.rejects(() => state.toggleFollow('user-b'), error => error instanceof ApiError && error.status === 409);
+  assert.deepEqual(Array.from(h.render().following), []);
+});
+
+test('PB-28: loadProfile reconciles stale cached FRIENDS posts when backend stops returning them', async () => {
+  const h = harness();
+  let isFriend = true;
+  h.setRequest((path, options, previous) => {
+    if (path === '/api/users/user-b/follow-status') return { following: true, followerCount: 1, followingCount: 0 };
+    if (path === '/api/users/user-b/friendship-status') return { status: isFriend ? 'FRIENDS' : 'NONE', friendshipId: isFriend ? 'fr-1' : null, blocked: false };
+    if (path.startsWith('/api/posts/author/user-b')) {
+      const content = [{ id: 'b-pub', authorId: 'user-b', content: 'Public', privacy: 'PUBLIC', postType: 'SHARE', createdAt: '2026-10-25T00:00:00Z' }];
+      if (isFriend) content.push({ id: 'b-fri', authorId: 'user-b', content: 'Friends', privacy: 'FRIENDS', postType: 'SHARE', createdAt: '2026-10-25T00:00:00Z' });
+      return { content, last: true };
+    }
+    if (path.startsWith('/api/reactions/me')) return null;
+    return previous(path, options);
+  });
+
+  await h.render().loadProfile('user-b');
+  assert.deepEqual(Array.from(h.render().posts, p => p.id), ['b-pub', 'b-fri']);
+
+  isFriend = false;
+  await h.render().loadProfile('user-b');
+  assert.deepEqual(Array.from(h.render().posts, p => p.id), ['b-pub']);
 });

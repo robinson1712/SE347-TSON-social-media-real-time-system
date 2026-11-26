@@ -4,8 +4,9 @@ import { motion, useAnimationControls } from "motion/react";
 import { Button } from "./ui/button";
 import { PostCard } from "./post-card";
 import { useSocial } from "./social-provider";
+import { filterFeedByRelationship } from "@/lib/relationships";
 export function Feed() {
-  const { feedPosts: posts, loading, hasMoreFeed, loadMoreFeed, setToast } = useSocial();
+  const { feedPosts: posts, self, friends, blocked, relationships, loading, hasMoreFeed, loadMoreFeed, setToast } = useSocial();
   const [loadingMore, setLoadingMore] = useState(false);
   const loadingMoreRef = useRef(false);
   async function loadMore() {
@@ -26,13 +27,7 @@ export function Feed() {
       transition: { duration: 0.24, ease: [0.2, 0.8, 0.2, 1] },
     });
   }, [contentMotion, filter]);
-  const list =
-    filter === "popular"
-      ? [...posts].sort(
-          (a, b) =>
-            b.likes - a.likes,
-        )
-      : posts;
+  const list = filterFeedByRelationship(posts, filter, self.id, friends, blocked, relationships);
   return (
     <>
       <header className="feed-header">

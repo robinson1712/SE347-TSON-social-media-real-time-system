@@ -205,7 +205,19 @@ public class PostService {
     }
 
     public Page<Post> getPostsByAuthor(String authorId, Pageable pageable) {
-        return filterVisible(postRepository.findByAuthorId(authorId, pageable), CurrentUserContext.getUserId());
+        String viewer = blankToNull(CurrentUserContext.getUserId());
+        if (viewer != null && !authorId.equals(viewer) && typedRelationships != null) {
+            var relationship = resolveRelationship(authorId, viewer);
+            if (relationship != null && relationship.blocked()) {
+                return Page.empty(pageable);
+            }
+            Page<Post> page = postRepository.findByAuthorId(authorId, pageable);
+            List<Post> visible = page.getContent().stream()
+                    .filter(post -> canViewWithRelationship(post, viewer, relationship))
+                    .toList();
+            return new PageImpl<>(visible, page.getPageable(), page.getTotalElements());
+        }
+        return filterVisible(postRepository.findByAuthorId(authorId, pageable), viewer);
     }
 
     public Post pinPost(String id) {
@@ -347,15 +359,29 @@ public class PostService {
     /** Author always sees their own post regardless of privacy. */
     private boolean canView(Post post, String viewerId) {
         if (postRepository.isUnpublished(post.getId())) return false;
-        if (viewerId != null && !post.getAuthorId().equals(viewerId) && postRepository.isPlaceLinked(post.getId())) {
-            var relationship = typedRelationships.get(post.getAuthorId(), viewerId);
-            if (relationship == null || relationship.blocked()) return false;
+        com.socialapp.post.client.PostRelationshipClient.Relationship relationship = null;
+        if (viewerId != null && !post.getAuthorId().equals(viewerId) && typedRelationships != null) {
+            boolean placeLinked = postRepository.isPlaceLinked(post.getId());
+            relationship = resolveRelationship(post.getAuthorId(), viewerId);
+            if (relationship == null ? placeLinked : relationship.blocked()) return false;
         }
-        boolean privacyAllows = viewerId != null && post.getAuthorId().equals(viewerId)
+        return canViewWithRelationship(post, viewerId, relationship);
+    }
+
+    private boolean canViewWithRelationship(
+            Post post, String viewerId, com.socialapp.post.client.PostRelationshipClient.Relationship relationship) {
+        if (postRepository.isUnpublished(post.getId())) return false;
+        boolean owner = viewerId != null && post.getAuthorId().equals(viewerId);
+        if (!owner && relationship != null && relationship.blocked()) {
+            return false;
+        }
+        boolean privacyAllows = owner
                 || switch (post.getPrivacy()) {
                     case PUBLIC -> true;
                     case PRIVATE -> false;
-                    case FRIENDS -> viewerId != null && userServiceClient.getFriendIds(post.getAuthorId()).contains(viewerId);
+                    case FRIENDS -> viewerId != null && (relationship != null
+                            ? relationship.friends()
+                            : userServiceClient != null && userServiceClient.getFriendIds(post.getAuthorId()).contains(viewerId));
                     case CUSTOM -> viewerId != null && post.getCustomAudienceUserIds().contains(viewerId);
                 };
         if (!privacyAllows) {
@@ -364,8 +390,16 @@ public class PostService {
         // Legacy group posts: group-service (and with it group membership/visibility)
         // was removed from P0, so membership can no longer be verified.
         // Fail closed — only the author keeps read access; the row is preserved.
-        return post.getGroupId() == null || post.getGroupId().isBlank()
-                || viewerId != null && post.getAuthorId().equals(viewerId);
+        return post.getGroupId() == null || post.getGroupId().isBlank() || owner;
+    }
+
+    private com.socialapp.post.client.PostRelationshipClient.Relationship resolveRelationship(String authorId, String viewerId) {
+        try {
+            return typedRelationships.get(authorId, viewerId);
+        } catch (RuntimeException failure) {
+            // Fail closed when relationship verification fails so errors never widen access.
+            return new com.socialapp.post.client.PostRelationshipClient.Relationship(true, false);
+        }
     }
 
     /**
