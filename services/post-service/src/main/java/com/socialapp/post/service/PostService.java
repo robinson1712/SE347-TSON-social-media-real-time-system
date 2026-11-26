@@ -52,6 +52,9 @@ public class PostService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.socialapp.post.client.FanpagePlaceAccessClient fanpagePlaceAccess;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.socialapp.post.repository.FanpagePlaceRepository fanpagePlaceRepository;
+
     public Post createPost(CreatePostRequest request) {
         String authorId = CurrentUserContext.getUserId();
         if (authorId == null || authorId.isBlank()) {
@@ -233,7 +236,36 @@ public class PostService {
                 projected.add(toAnonymousReviewProjection(post));
             }
         }
+        attachOfficialReplies(projected);
         return new PageImpl<>(projected, page.getPageable(), page.getTotalElements());
+    }
+
+    /**
+     * PB-32 AC4: every reader of a REVIEW at the Place, including an outsider reading a FRIENDS
+     * REVIEW anonymously, sees the Official Fanpage reply. It names the Fanpage only, never the
+     * manager's account, and adds no interaction permission.
+     */
+    private void attachOfficialReplies(List<Map<String, Object>> projected) {
+        if (fanpagePlaceRepository == null || projected.isEmpty()) {
+            return;
+        }
+        List<String> reviewIds = projected.stream()
+                .filter(item -> "REVIEW".equals(item.get("postType")))
+                .map(item -> (String) item.get("postId"))
+                .toList();
+        if (reviewIds.isEmpty()) {
+            return;
+        }
+        Map<String, Map<String, Object>> replies = fanpagePlaceRepository.repliesFor(reviewIds);
+        for (Map<String, Object> item : projected) {
+            Map<String, Object> reply = replies.get((String) item.get("postId"));
+            if (reply != null) {
+                Map<String, Object> view = new LinkedHashMap<>(FanpagePlaceService.replyView(reply));
+                view.remove("reviewId");
+                view.remove("placeId");
+                item.put("officialReply", view);
+            }
+        }
     }
 
     private Map<String, Object> toFullPlaceProjection(Post post, boolean interactive, boolean canRate) {

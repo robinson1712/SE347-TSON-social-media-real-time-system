@@ -3,6 +3,7 @@ package com.socialapp.fanpage.service;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.event.PageEvent;
 import com.socialapp.common.exception.BadRequestException;
+import com.socialapp.common.exception.CodedApiException;
 import com.socialapp.common.exception.ConflictException;
 import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.exception.ResourceNotFoundException;
@@ -127,32 +128,61 @@ public class FanpageService {
         fanpageRepository.save(page);
     }
 
+    /**
+     * PB-32 AC2. OWNER is never granted, changed or removed through this API: ownership moves
+     * only through a platform-admin decision. The OWNER manages ADMIN and EDITOR rows; an ADMIN
+     * manages EDITOR rows only (and may step itself down to EDITOR).
+     */
     @Transactional
     public PageAdmin addOrUpdateAdmin(String pageId, AddAdminRequest request) {
         String currentUserId = requireUserId();
-        requireAdminOrOwner(pageId, currentUserId);
+        AdminRole actorRole = requireAdminOrOwner(pageId, currentUserId);
         getPage(pageId);
 
-        PageAdmin admin = pageAdminRepository.findByPageIdAndUserId(pageId, request.userId())
-                .orElseGet(() -> PageAdmin.builder()
-                        .pageId(pageId)
-                        .userId(request.userId())
-                        .addedAt(Instant.now())
-                        .build());
+        if (request.role() == AdminRole.OWNER) {
+            throw CodedApiException.permissionDenied("Fanpage ownership can only be transferred by a platform admin");
+        }
+        var existing = pageAdminRepository.findByPageIdAndUserId(pageId, request.userId());
+        if (existing.isPresent() && existing.get().getRole() == AdminRole.OWNER) {
+            throw CodedApiException.permissionDenied("The Fanpage owner's role cannot be changed here");
+        }
+        if (actorRole == AdminRole.ADMIN) {
+            boolean selfStepDown = currentUserId.equals(request.userId()) && request.role() == AdminRole.EDITOR;
+            boolean managesEditor = request.role() == AdminRole.EDITOR
+                    && existing.map(row -> row.getRole() == AdminRole.EDITOR).orElse(true);
+            if (!selfStepDown && !managesEditor) {
+                throw CodedApiException.permissionDenied("Only the Fanpage owner can grant or change the ADMIN role");
+            }
+        }
+
+        PageAdmin admin = existing.orElseGet(() -> PageAdmin.builder()
+                .pageId(pageId)
+                .userId(request.userId())
+                .addedAt(Instant.now())
+                .build());
         admin.setRole(request.role());
         return pageAdminRepository.save(admin);
     }
 
+    /**
+     * PB-32 AC2. The OWNER is never removed here. The OWNER removes ADMIN/EDITOR rows, an ADMIN
+     * removes EDITOR rows, and any non-owner manager may leave the Fanpage.
+     */
     @Transactional
     public void removeAdmin(String pageId, String userId) {
         String currentUserId = requireUserId();
-        requireAdminOrOwner(pageId, currentUserId);
-
+        boolean leaving = currentUserId.equals(userId);
+        // Someone leaving must be a member; anyone else must be OWNER/ADMIN before learning who is a member.
+        AdminRole actorRole = leaving ? null : requireAdminOrOwner(pageId, currentUserId);
         PageAdmin admin = pageAdminRepository.findByPageIdAndUserId(pageId, userId)
-                .orElseThrow(() -> new ResourceNotFoundException("User is not an admin of this page"));
-
-        if (admin.getRole() == AdminRole.OWNER && pageAdminRepository.countByPageIdAndRole(pageId, AdminRole.OWNER) <= 1) {
-            throw new BadRequestException("Cannot remove the last owner of the page");
+                .orElseThrow(() -> leaving
+                        ? new ForbiddenException("Only page admins or the owner may perform this action")
+                        : new ResourceNotFoundException("User is not an admin of this page"));
+        if (admin.getRole() == AdminRole.OWNER) {
+            throw CodedApiException.permissionDenied("The Fanpage owner can only be changed by a platform admin");
+        }
+        if (actorRole == AdminRole.ADMIN && admin.getRole() != AdminRole.EDITOR) {
+            throw CodedApiException.permissionDenied("Only the Fanpage owner can remove an ADMIN");
         }
 
         pageAdminRepository.delete(admin);
@@ -196,12 +226,13 @@ public class FanpageService {
         return new PageImpl<>(pages, pageable, followerRows.getTotalElements());
     }
 
-    private void requireAdminOrOwner(String pageId, String userId) {
+    private AdminRole requireAdminOrOwner(String pageId, String userId) {
         PageAdmin admin = pageAdminRepository.findByPageIdAndUserId(pageId, userId)
                 .orElseThrow(() -> new ForbiddenException("Only page admins or the owner may perform this action"));
         if (admin.getRole() != AdminRole.OWNER && admin.getRole() != AdminRole.ADMIN) {
             throw new ForbiddenException("Only page admins or the owner may perform this action");
         }
+        return admin.getRole();
     }
 
     private void publish(String pageId, String actorId, String type) {
