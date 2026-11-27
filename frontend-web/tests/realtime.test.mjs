@@ -45,3 +45,40 @@ test('native STOMP connects, subscribes and receives server messages; cannot SEN
   connection.disconnect();
   assert.throws(()=>connection.send('/app/chat.send',{}), /kết nối|connected/i);
 });
+test('one STOMP connection subscribes to extra queues and routes each MESSAGE to its own handler', async t => {
+  const server = new WebSocketServer({ host:'127.0.0.1', port:0 });
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => { for (const socket of server.clients) socket.terminate(); server.close(); });
+  const subscriptions = new Map();
+  server.on('connection', socket => {
+    socket.on('message', raw => {
+      for (const frame of realtime.parseFrames(raw.toString()).frames) {
+        if (frame.command === 'CONNECT') socket.send('CONNECTED\nversion:1.2\nheart-beat:0,0\n\n\0');
+        if (frame.command === 'SUBSCRIBE') {
+          subscriptions.set(frame.headers.destination, frame.headers.id);
+          if (subscriptions.size === 3) for (const [destination, id] of subscriptions) socket.send(realtime.encodeFrame('MESSAGE', { destination, subscription: id }, JSON.stringify({ destination })));
+        }
+      }
+    });
+  });
+  const received = { messages: [], requests: [], errors: [] };
+  let done;
+  const all = new Promise(resolve => { done = resolve; });
+  const check = () => { if (received.messages.length && received.requests.length && received.errors.length) done(); };
+  const connection = new realtime.StompConnection({
+    url: () => `ws://127.0.0.1:${server.address().port}/ws/websocket`, accessToken: () => 'token', destination: '/user/queue/messages',
+    onMessage: body => { received.messages.push(body); check(); },
+    subscriptions: {
+      '/user/queue/chat-requests': body => { received.requests.push(body); check(); },
+      '/user/queue/errors': body => { received.errors.push(body); check(); },
+    },
+  });
+  t.after(() => connection.disconnect());
+  await connection.connect();
+  await all;
+  assert.deepEqual([...subscriptions.keys()], ['/user/queue/messages', '/user/queue/chat-requests', '/user/queue/errors']);
+  assert.equal(new Set(subscriptions.values()).size, 3, 'each subscription has its own id');
+  assert.deepEqual(received.messages, [{ destination: '/user/queue/messages' }]);
+  assert.deepEqual(received.requests, [{ destination: '/user/queue/chat-requests' }]);
+  assert.deepEqual(received.errors, [{ destination: '/user/queue/errors' }]);
+});

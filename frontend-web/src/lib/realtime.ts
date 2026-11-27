@@ -38,6 +38,8 @@ type Options = {
   accessToken: () => string;
   destination: string;
   onMessage: (message: unknown) => void;
+  /** Further destinations on the same connection, each with its own handler. */
+  subscriptions?: Record<string, (message: unknown) => void>;
   onStatus?: (connected: boolean) => void;
   onError?: (message: string) => void;
   reconnectDelay?: number;
@@ -56,6 +58,9 @@ export class StompConnection {
   private heartbeat?: ReturnType<typeof setInterval>;
   constructor(options: Options) { this.options = options; }
   isConnected() { return this.connected; }
+  private handlers(): [string, (message: unknown) => void][] {
+    return [[this.options.destination, this.options.onMessage], ...Object.entries(this.options.subscriptions ?? {})];
+  }
   connect(): Promise<void> {
     if (this.connected) return Promise.resolve();
     if (this.pending) return this.pending;
@@ -86,13 +91,18 @@ export class StompConnection {
           if (frame.command === "CONNECTED") {
             clearTimeout(this.timeout);
             this.connected = true;
-            socket.send(encodeFrame("SUBSCRIBE", { id: "user-events", destination: this.options.destination, ack: "auto" }));
+            this.handlers().forEach(([destination], index) => {
+              socket.send(encodeFrame("SUBSCRIBE", { id: index ? `user-events-${index}` : "user-events", destination, ack: "auto" }));
+            });
             const heartbeat = Number(frame.headers["heart-beat"]?.split(",")[1] || 0);
             if (heartbeat > 0) this.heartbeat = setInterval(() => { if (socket.readyState === WebSocket.OPEN) socket.send("\n"); }, Math.max(10_000, heartbeat));
             this.resolve?.(); this.pending = null; this.resolve = undefined; this.reject = undefined;
             this.options.onStatus?.(true);
           } else if (frame.command === "MESSAGE") {
-            this.options.onMessage(JSON.parse(frame.body));
+            const handlers = this.handlers();
+            const index = handlers.findIndex(([destination], position) =>
+              frame.headers.subscription ? frame.headers.subscription === (position ? `user-events-${position}` : "user-events") : frame.headers.destination === destination);
+            (handlers[index]?.[1] ?? this.options.onMessage)(JSON.parse(frame.body));
           } else if (frame.command === "ERROR") {
             throw new Error(frame.headers.message || frame.body || "Backend từ chối thao tác realtime.");
           }

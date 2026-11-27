@@ -40,7 +40,11 @@ export type PlaceAttributesDto = {
 /** authorId is absent (authorDisplay instead) when a FRIENDS REVIEW is read anonymously at its Place. */
 export type CommentDto = { id: string; authorId?: string; authorDisplay?: string; content: string; parentCommentId?: string; createdAt: string };
 export type MessageDto = { id: string; conversationId: string; senderId: string; content?: string; mediaUrl?: string; sentAt: string; readBy?: string[]; deleted?: boolean };
-export type ConversationDto = { id: string; type: string; participantIds: string[]; name?: string; lastMessagePreview?: string; lastMessageAt?: string; unreadCount?: number };
+/** fanpageId is set when an Official Fanpage takes part; its current managers write as the Fanpage. */
+export type ConversationDto = { id: string; type: string; participantIds: string[]; fanpageId?: string | null; chatRequestId?: string | null; name?: string; lastMessagePreview?: string; lastMessageAt?: string; unreadCount?: number };
+/** /user/queue/errors payload: a refused STOMP message that was neither stored nor broadcast. */
+export type ChatSendErrorDto = { conversationId?: string | null; clientMessageId?: string | null; status: number; code?: string; message?: string };
+export type FanpageDto = { id: string; name?: string; avatarUrl?: string; description?: string };
 export type NotificationDto = { id: string; recipientId: string; actorId?: string; type: string; targetId?: string; targetType?: string; message?: string; read?: boolean; createdAt: string };
 export type FriendshipDto = { id: string; requesterId: string; addresseeId: string; status: string };
 export type RelationshipState = "NONE" | "PENDING_SENT" | "PENDING_RECEIVED" | "FRIENDS";

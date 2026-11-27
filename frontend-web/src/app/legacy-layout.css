@@ -2486,6 +2486,50 @@ textarea {
   width: 100%;
   margin-top: 18px;
 }
+.chat-requests {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+.chat-requests-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.chat-requests-empty {
+  padding: 0 8px;
+  font-size: 11px;
+}
+.chat-request-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.chat-request-body {
+  display: grid;
+  gap: 12px;
+  padding: 24px 18px;
+  font-size: 13px;
+}
+.chat-request-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.chat-request-notice {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  margin: 0 14px 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--card-blue);
+  font-size: 12px;
+}
 .chat-panel {
   display: flex;
   flex-direction: column;
