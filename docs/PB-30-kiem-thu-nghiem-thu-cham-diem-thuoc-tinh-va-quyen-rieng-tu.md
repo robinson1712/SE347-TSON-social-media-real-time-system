@@ -1,6 +1,6 @@
 # PB-30 — Biên bản kiểm thử nghiệm thu chấm điểm, thuộc tính và quyền riêng tư
 
-Tài liệu ghi nhận kết quả kiểm thử nghiệm thu cho **Issue #74 (PB-30)** trên toàn bộ luồng nghiệp vụ chấm điểm `REVIEW` (`P`, `C`, `w`, `R`, fallback `R1`), hệ thống 12 thuộc tính & phân loại **Ưu / Nhược** (`>50%`, không đếm trùng, không tự suy điểm `3`), và **ma trận quyền đọc/ghi cho đủ 7 actor** (`Guest`, `Stranger`, `Follow-only`, `Friend`, `Chủ bài`, `Fanpage đúng Place`, `Fanpage sai Place`) kèm ca biên `SHARE FRIENDS`, `Block` và `Place PERMANENTLY_CLOSED`. Toàn bộ bằng chứng được thực thi trực tiếp trên **backend Spring Boot thật kết nối PostgreSQL 16.2 thật** (không dùng mock/fixture frontend).
+Tài liệu ghi nhận kết quả kiểm thử nghiệm thu cho **Issue #74 (PB-30)** trên toàn bộ luồng nghiệp vụ chấm điểm `REVIEW` (`P`, `C`, `w`, `R`, fallback `R1`), hệ thống 12 thuộc tính & phân loại **Ưu / Nhược** (`>50%`, không đếm trùng, không tự suy điểm `3`), **ma trận quyền đọc/ghi cho đủ 7 actor** (`Guest`, `Stranger`, `Follow-only`, `Friend`, `Chủ bài`, `Fanpage đúng Place`, `Fanpage sai Place`) kèm ca biên `SHARE FRIENDS`, `Block`, `Place PERMANENTLY_CLOSED`, và **hồi quy tích hợp bộ lọc đa tiêu chí `PB-26`** (`minRating`, `attributeIds`, `amenityIds`, `categoryId`, `q` kết hợp `AND`). Toàn bộ bằng chứng được thực thi trực tiếp trên **backend Spring Boot thật kết nối PostgreSQL 16.2 thật** (không dùng mock/fixture frontend).
 
 ---
 
@@ -10,39 +10,44 @@ Tài liệu ghi nhận kết quả kiểm thử nghiệm thu cho **Issue #74 (PB
 
 | Thành phần | Commit / PR nguồn trên `main` | Vai trò được kiểm chứng trong PB-30 |
 |---|---|---|
-| Nhánh cơ sở kiểm thử | `origin/main` @ `7037e56` (`7037e565b30702b18402601859c6ffff2fe21e1d`) | Tích hợp đầy đủ các hạng mục chấm điểm, thuộc tính, riêng tư và Fanpage đến thời điểm nghiệm thu |
+| **Nhánh cơ sở nghiệm thu cuối (Đợt 2)** | **`origin/main` @ `0ff5ceb`** (`0ff5ceb797bfb13021cd09f4e6f051eb12741809`) | Đã hợp nhất **100% phụ thuộc của Issue #74**, gồm đợt 1 `PB-30` (`PR #108`, `9af0bf5`) và `PB-26 (#73)` (`PR #110`, `24f29c9`) |
+| Nhánh cơ sở Đợt 1 (lịch sử `PR #108`) | `origin/main` @ `7037e56` (`7037e565b30702b18402601859c6ffff2fe21e1d`) | Hoàn tất kiểm chứng AC1–AC5 cốt lõi (`104/104` live HTTP + `581/581` Maven test) trước khi `PB-26` hợp nhất |
 | Chấm điểm & sửa/gỡ `REVIEW` | `PB-21 (#37, PR #63)`, `PB-22 (#38, PR #70)` | Công thức `P`, `C`, `w = 1 + log₂(1 + n)`, `R` không làm tròn trung gian; sửa tối đa 2 lần; gỡ mềm fallback về `R1` |
 | 12 thuộc tính & Ưu/Nhược `>50%` | `PB-23 (#71, PR #100)`, `PB-24 (#72, PR #101)` | 12 ánh xạ danh mục–thuộc tính chuẩn SRS §6.1, 1 câu trả lời hiệu lực/tác giả/thuộc tính, ngưỡng `>50%`, mặc định 5 Ưu + 2 Nhược & `expanded=true` |
+| Bộ lọc đa tiêu chí Place (`PB-26`) | `PB-26 (#73, PR #110, commit 24f29c9)` | Lọc giao hội `AND` theo `q`, `categoryId`, `minRating` (đọc điểm tổng hợp `R`), `attributeIds` (chỉ nhóm **Ưu** `>50%` đúng danh mục), `amenityIds` (chỉ nguồn tự khai `place_declared_amenities`), phân trang đúng tập lọc và chặn `400` tham số sai / P1 giá–khu vực |
 | Ma trận riêng tư, media, tương tác & Fanpage | `PB-27 (#40, PR #99)`, `PB-52 (#45, PR #99)`, `PB-50 (#44, PR #61)`, `PB-53 (#46, PR #70)`, `PB-54 (#47, PR #66)`, `PB-64 (#50, PR #69)`, `PB-31 (#43, PR #68)`, `PB-32 (#48, PR #107)`, `PB-28 (#41, PR #55)`, `PB-63 (#49, PR #56)` | Projection `ANONYMOUS_READ_ONLY` cho `REVIEW FRIENDS` tại Place, bảo vệ media private (`Cache-Control: private, no-store`), chặn ghi trực tiếp qua API (`Rate`/`Comment`/`React`), Block hai chiều, Place `PERMANENTLY_CLOSED`, xác minh Fanpage đúng/sai chi nhánh và phản hồi chính thức của Fanpage |
 
-> **Ghi chú minh bạch về phạm vi `PB-26 (#73)`:** Hạng mục `PB-26` (bộ lọc đa tiêu chí `minRating`, `attributeIds`, `amenityIds` trên `GET /api/places`) hiện chưa được hợp nhất vào `origin/main` và **không nằm trong AC1–AC5 của PB-30** (`PlaceController` hiện fail-explicit `400 Bad Request` khi nhận các tham số này). Toàn bộ AC1–AC5 của PB-30 đã được kiểm chứng 100% trên backend thật; phần bộ lọc `PB-26` sẽ được kiểm thử hồi quy bổ sung khi hợp nhất `PB-26` và trong giai đoạn kiểm thử tổng thể `PB-39`.
+> **Xác nhận chốt toàn bộ phụ thuộc Issue #74:** Sau khi `PB-26 (#73 / PR #110)` hợp nhất vào `origin/main` tại `0ff5ceb`, toàn bộ phụ thuộc của Issue `#74` (`PB-21`, `PB-22`, `PB-23`, `PB-24`, `PB-26`, `PB-27`, `PB-50`, `PB-52`, `PB-53`, `PB-64`) đã hoàn tất 100%. Đợt 2 bổ sung đầy đủ kiểm thử hồi quy bộ lọc `PB-26` liên kết chặt với `R`, fallback `R2 → R1`, ngưỡng `>50%` và tiện ích tự khai trên **PostgreSQL 16.2 thật + live HTTP qua `api-gateway` → `post-service`**.
 
 ### 1.2. Môi trường thực thi backend thật
 
-- **Thời điểm chạy phiên live:** `2026-11-26 23:48–23:49 +07:00` (`2026-11-26T16:48–16:49Z`).
+- **Thời điểm chạy 2 phiên live:**
+  - **Đợt 1 (`origin/main @ 7037e56`, PR #108):** `2026-11-26 23:48–23:49 +07:00` (`2026-11-26T16:48–16:49Z`) — **104/104** lời gọi HTTP trực tiếp qua 5 dịch vụ thật (`api-gateway`, `post-service`, `media-service`, `comment-service`, `reaction-service`).
+  - **Đợt 2 (`origin/main @ 0ff5ceb`, chốt đóng #74):** `2026-11-27 17:04–17:05 +07:00` (`2026-11-27T10:04–10:05Z`) — **37/37** lời gọi HTTP trực tiếp cho bộ lọc `PB-26` qua `api-gateway` (Netty cổng `18280`, bật `JwtAuthenticationFilter` + `JwtTokenProvider` HS256 thật) → `post-service` (Tomcat cổng `18284`, kết nối PostgreSQL 16.2 `pb30_live_post`, Flyway `V1–V8` + Hibernate `validate`, gọi OpenFeign HTTP tới stub `auth-service`/`user-service`/`fanpage-service` tại `18289`).
 - **JDK & Build:** JDK `21.0.10` (`target 17`), Apache Maven `3.9.15`, Spring Boot `3.3.4`.
 - **CSDL thật:** PostgreSQL `16.2` portable chạy trên ổ D (`127.0.0.1:55430`), gồm:
   - `post_migration_test`: phục vụ toàn bộ bộ test tự động JUnit PostgreSQL (`RUN_NATIVE_POSTGRES_TESTS=true`).
-  - `pb30_live_post` (áp dụng đủ 8 migration Flyway `V1` → `V8` + Hibernate `ddl-auto: validate`), `pb30_live_media`, `pb30_live_comment`, `pb30_live_reaction`: phục vụ phiên chạy 104 lời gọi HTTP trực tiếp.
-- **5 dịch vụ backend thật chạy đồng thời trong phiên live HTTP:**
-  - `api-gateway` (Netty cổng `18180`): bật `JwtAuthenticationFilter` + `JwtTokenProvider` xác thực JWT HS256 thật và tước header `X-User-Id`/`X-User-Roles` giả mạo.
-  - `post-service` (Tomcat cổng `18184`): kết nối trực tiếp PostgreSQL `pb30_live_post`, gọi OpenFeign HTTP tới `media-service` (`18183`) và stub dịch vụ lân cận (`auth-service`, `user-service`, `fanpage-service` tại `18189`).
-  - `media-service` (Tomcat cổng `18183`): kết nối PostgreSQL `pb30_live_media`, chạy kiểm chứng canary `PrivateBucketInitializer` (public `200`, private `403`), strip metadata PNG và gọi OpenFeign HTTP trực tiếp tới `post-service` (`/internal/posts/media-access`).
-  - `comment-service` (Tomcat cổng `18185`): kết nối PostgreSQL `pb30_live_comment`, gọi OpenFeign HTTP trực tiếp tới `post-service` (`/internal/posts/{id}/comment-access`).
-  - `reaction-service` (Tomcat cổng `18186`): kết nối PostgreSQL `pb30_live_reaction`, gọi OpenFeign HTTP trực tiếp tới `post-service` (`/internal/posts/{id}/comment-access`).
+  - `pb30_live_post` (áp dụng đủ 8 migration Flyway `V1` → `V8` + Hibernate `ddl-auto: validate`), cùng `pb30_live_media`, `pb30_live_comment`, `pb30_live_reaction` (đợt 1): phục vụ tổng cộng **141 lời gọi HTTP trực tiếp** (`104` đợt 1 + `37` đợt 2).
+- **5 dịch vụ backend thật trong đợt 1 & tuyến Gateway → Post trong đợt 2:**
+  - `api-gateway` (Netty cổng `18180` đợt 1 / `18280` đợt 2): bật `JwtAuthenticationFilter` + `JwtTokenProvider` xác thực JWT HS256 thật và tước header `X-User-Id`/`X-User-Roles` giả mạo.
+  - `post-service` (Tomcat cổng `18184` đợt 1 / `18284` đợt 2): kết nối trực tiếp PostgreSQL `pb30_live_post`, gọi OpenFeign HTTP tới `media-service` (`18183`) và stub dịch vụ lân cận (`auth-service`, `user-service`, `fanpage-service` tại `18189`/`18289`).
+  - `media-service` (Tomcat cổng `18183`, đợt 1): kết nối PostgreSQL `pb30_live_media`, chạy kiểm chứng canary `PrivateBucketInitializer` (public `200`, private `403`), strip metadata PNG và gọi OpenFeign HTTP trực tiếp tới `post-service` (`/internal/posts/media-access`).
+  - `comment-service` (Tomcat cổng `18185`, đợt 1): kết nối PostgreSQL `pb30_live_comment`, gọi OpenFeign HTTP trực tiếp tới `post-service` (`/internal/posts/{id}/comment-access`).
+  - `reaction-service` (Tomcat cổng `18186`, đợt 1): kết nối PostgreSQL `pb30_live_reaction`, gọi OpenFeign HTTP trực tiếp tới `post-service` (`/internal/posts/{id}/comment-access`).
 - **Lưu ý hạ tầng cục bộ:** Máy chạy cục bộ không dựng Kafka broker và MinIO/Redis riêng; `post-service` ghi sự kiện vào bảng transactional outbox `post_outbox` trên PostgreSQL 16.2, `comment-service`/`reaction-service` dùng `MockProducer` cho thao tác phát sự kiện Kafka sau khi ghi DB thật, `media-service` dùng `ObjectStorageClient` trong bộ nhớ cho byte ảnh sau khi lưu metadata vào bảng PostgreSQL `media_files`, và `feed-service` (Redis ZSET + `FeedFanoutService`/`FeedQueryService`) được kiểm chứng song song qua bộ test tự động `Pb30FeedPrivacyAcceptanceTest` cùng endpoint hydrate thật `/api/posts/batch` trên `post-service`.
 
 ---
 
-## 2. Bảng tổng hợp kết quả theo tiêu chí chấp nhận (AC1–AC5)
+## 2. Bảng tổng hợp kết quả theo tiêu chí chấp nhận (AC1–AC5 & Hồi quy PB-26)
 
-| AC | Tên tiêu chí | Phiên live HTTP (5 service + PG 16.2) | Bộ test tự động hóa mới (PB-30) | Kết quả | Bằng chứng tóm tắt |
+| AC / Hạng mục | Tên tiêu chí | Phiên live HTTP (PG 16.2) | Bộ test tự động hóa (PG 16.2) | Kết quả | Bằng chứng tóm tắt |
 |---|---|---|---|---|---|
-| **AC1** | Công thức Rating có giá trị đối chiếu (không làm tròn trung gian) | 13/13 ca (`AC1-1`..`AC1-7d`) | `Pb30RatingAttributePrivacyAcceptancePostgresTest.ac1_...` | **PASS** | `n=0`: `P=5.0, w=1.0, C=null, R=5.0`; `n=2 [2,3]` + tác giả 2 (`A=2, n=0`): `P1=3.75, w1=2.584962500721156, R=3.2618498451105227` (lưu `3.2618`); sửa phiếu `2→5` giữ `n=2`; `[1,2,5]` cho `C=8/3, P1=23/6, w1=3.0` → `R=3.375` chính xác tuyệt đối |
-| **AC2** | Review mới nhất và fallback khi xóa | 9/9 ca (`AC2-1`..`AC2-7b`) | `Pb30RatingAttributePrivacyAcceptancePostgresTest.ac2_...` | **PASS** | Tác giả X có `R1 (A=5)` và `R2 (A=2, votes=[1,1])`: trước xóa `nReview=1, R=1.5`; sau `DELETE /api/posts/{R2}`: lập tức fallback về `R1` (`R=5.0, nReview=1`), phiếu của `R2` bị loại khỏi `R`, `R2` trả `404`/`409 REVIEW_NOT_RATEABLE`, vẫn giữ `review_creation_ledger` |
-| **AC3** | Thuộc tính và ngưỡng `>50%` | 16/16 ca (`PRE-1`..`3`, `AC3-1a`..`AC3-6b`) | `Pb30RatingAttributePrivacyAcceptancePostgresTest.ac3_...` | **PASS** | Đủ 12 ánh xạ SRS; `[5,4,2,3]` (đúng `50%`) ẩn ở cả `expanded=false/true`; thêm `5` (`60%`) lên **Ưu** (`n=5, avg=3.8, positiveRatio=0.6`); `[1,2,2,4]` (`75%`) vào **Nhược** (`n=4, avg=2.25, negativeRatio=0.75`); nhiều REVIEW cùng tác giả không đếm trùng, không tự suy điểm `3`, xóa `R2` fallback về `R1` |
-| **AC4** | Ma trận quyền đọc và ghi cho đủ 7 actor + ca biên | 66/66 ca (`AC4-0m1`..`AC4-CL5`) | `Pb30RatingAttributePrivacyAcceptancePostgresTest.ac4_...` + 4 test suite ở `media`, `comment`, `reaction`, `feed` | **PASS** | Đủ 7 actor (`Guest`, `Stranger`, `Follow-only`, `Friend`, `Author`, `Fanpage đúng Place`, `Fanpage sai Place`) + `Block` + `Place PERMANENTLY_CLOSED` trên Place, Post Detail, Profile, Feed/Batch, Media, Rate, Comment, React và Fanpage Reply |
-| **AC5** | Báo cáo nghiệm thu có chứng cứ thực tế | **104/104** live HTTP checks + SQL dump 4 DB + log 5 JVM | **8/8** test method PB-30 mới + **581/581** test toàn bộ 7 module (**141/141** ca PostgreSQL 16.2, 0 fail, 0 skip) | **PASS** | Đầy đủ `Case ID`, `Actor`, `Input`, `Expected`, `Actual`, `Status`, JSON response, trạng thái SQL PostgreSQL 16.2 và log backend thật |
+| **AC1** | Công thức Rating có giá trị đối chiếu (không làm tròn trung gian) | 13/13 ca (`AC1-1`..`AC1-7d`, đợt 1) | `Pb30RatingAttributePrivacyAcceptancePostgresTest.ac1_...` | **PASS** | `n=0`: `P=5.0, w=1.0, C=null, R=5.0`; `n=2 [2,3]` + tác giả 2 (`A=2, n=0`): `P1=3.75, w1=2.584962500721156, R=3.2618498451105227` (lưu `3.2618`); sửa phiếu `2→5` giữ `n=2`; `[1,2,5]` cho `C=8/3, P1=23/6, w1=3.0` → `R=3.375` chính xác tuyệt đối |
+| **AC2** | Review mới nhất và fallback khi xóa | 9/9 ca (`AC2-1`..`AC2-7b`, đợt 1) | `Pb30RatingAttributePrivacyAcceptancePostgresTest.ac2_...` | **PASS** | Tác giả X có `R1 (A=5)` và `R2 (A=2, votes=[1,1])`: trước xóa `nReview=1, R=1.5`; sau `DELETE /api/posts/{R2}`: lập tức fallback về `R1` (`R=5.0, nReview=1`), phiếu của `R2` bị loại khỏi `R`, `R2` trả `404`/`409 REVIEW_NOT_RATEABLE`, vẫn giữ `review_creation_ledger` |
+| **AC3** | Thuộc tính và ngưỡng `>50%` | 16/16 ca (`PRE-1`..`3`, `AC3-1a`..`AC3-6b`, đợt 1) | `Pb30RatingAttributePrivacyAcceptancePostgresTest.ac3_...` | **PASS** | Đủ 12 ánh xạ SRS; `[5,4,2,3]` (đúng `50%`) ẩn ở cả `expanded=false/true`; thêm `5` (`60%`) lên **Ưu** (`n=5, avg=3.8, positiveRatio=0.6`); `[1,2,2,4]` (`75%`) vào **Nhược** (`n=4, avg=2.25, negativeRatio=0.75`); nhiều REVIEW cùng tác giả không đếm trùng, không tự suy điểm `3`, xóa `R2` fallback về `R1` |
+| **AC4** | Ma trận quyền đọc và ghi cho đủ 7 actor + ca biên | 66/66 ca (`AC4-0m1`..`AC4-CL5`, đợt 1) | `Pb30RatingAttributePrivacyAcceptancePostgresTest.ac4_...` + 4 test suite ở `media`, `comment`, `reaction`, `feed` | **PASS** | Đủ 7 actor (`Guest`, `Stranger`, `Follow-only`, `Friend`, `Author`, `Fanpage đúng Place`, `Fanpage sai Place`) + `Block` + `Place PERMANENTLY_CLOSED` trên Place, Post Detail, Profile, Feed/Batch, Media, Rate, Comment, React và Fanpage Reply |
+| **Hồi quy PB-26** | Bộ lọc `minRating`, `attributeIds`, `amenityIds`, `categoryId`, `q` (AND) tích hợp AC1–AC4 | **37/37 ca** (`LIVE-PB26-01`..`08j`, đợt 2 @ `0ff5ceb`) | 4 method `pb26Filter_...` trong `Pb30RatingAttributePrivacyAcceptancePostgresTest` + 6 ca `PlaceFilterPostgresTest` | **PASS** | `minRating` bám sát `R` tổng hợp (community vote kéo `R=4.25` hiện lại; `R2` kéo tụt biến mất; xóa `R2` fallback `R1=5.0` hiện lại tức thì); `attributeIds` chỉ khớp Ưu điểm `>50%` đúng danh mục (`50%` & Nhược bị loại, `60%` khớp, xóa rơi về `50%` bị loại); `amenityIds` tách biệt nguồn `place_declared_amenities`; giao hội 5 tiêu chí AND + phân trang + vòng đời Place (`PERMANENTLY_CLOSED` còn đọc, loại `MERGED`/`ARCHIVED`/`PENDING`) + chặn `400` |
+| **AC5** | Báo cáo nghiệm thu có chứng cứ thực tế | **141/141** live HTTP checks (`104` đợt 1 + `37` đợt 2) + SQL dump + log JVM thật | **12/12** test method `Pb30*` + **6/6** `PlaceFilterPostgresTest` + **602/602** test toàn bộ 7 module (**153/153** ca PostgreSQL 16.2, 0 fail, 0 skip) | **PASS** | Đầy đủ `Case ID`, `Actor`, `Input`, `Expected`, `Actual`, `Status`, JSON response, trạng thái SQL PostgreSQL 16.2, log backend thật và commit SHA cơ sở `0ff5ceb` |
 
 ---
 
@@ -512,6 +517,142 @@ Dữ liệu thử tại `place-p` do `user-author` tạo:
 
 ---
 
+### 3.5. Đợt 2 (nền `0ff5ceb`) — Hồi quy bộ lọc `PB-26` tích hợp với chấm điểm, thuộc tính & tiện ích tự khai (37/37 PASS)
+
+Thực thi trực tiếp qua `api-gateway` (`http://127.0.0.1:18280`) → `post-service` (`http://127.0.0.1:18284`) kết nối PostgreSQL 16.2 thật (`pb30_live_post`) ngày `2026-11-27 17:04–17:05 +07:00`, với 7 bản ghi `places` (`place-p`, `place-q`, `place-r`, `place-closed`, `place-merged`, `place-archived`, `place-food`) và 1 đề xuất chưa duyệt `prop-pending` (`PENDING`) trong `place_proposals`.
+
+#### 3.5.1. Bảng đối soát 37 ca kiểm thử live HTTP bộ lọc `PB-26`
+
+| Case ID | Actor | Input (HTTP qua `api-gateway`) | Expected | Actual | Status |
+|---|---|---|---|---|---|
+| `LIVE-PB26-01` | `guest` (gửi header giả `X-User-Id: admin-1`, `X-User-Roles: ADMIN`) | `GET /api/places/amenities` | `200 OK`, trả đủ 8 tiện ích seed từ Flyway `V8`; gateway tước header giả | `200 OK`, 8 tiện ích (`air-conditioning` .. `wifi`) | **PASS** |
+| `LIVE-PB26-02` | `guest` | `GET /api/places?minRating=1` (chưa có `REVIEW` nào) | `200 OK`, `content=[]`, `totalElements=0` (Place chưa có `R` không khớp) | `200 OK`, `content=[]`, `totalElements=0` | **PASS** |
+| `LIVE-PB26-03a` | `author-1` → `guest` | Tạo `REVIEW A=5` tại `place-p` (`R=5.0`), gọi `GET /api/places?minRating=4` | `200 OK`, khớp `[place-p]` | `200 OK`, `content=[place-p]`, `totalElements=1` | **PASS** |
+| `LIVE-PB26-03b..c` | `author-2` → `guest` | Tạo `REVIEW A=2` tại `place-p` (`R=(5+2)/2=3.5`), gọi `minRating=4` và `minRating=3.5` | `minRating=4` trả `[]` (không dùng điểm `REVIEW` lẻ `A=5`!); `minRating=3.5` khớp `[place-p]` | `200 OK`: `minRating=4` → `[]`; `minRating=3.5` → `[place-p]` | **PASS** |
+| `LIVE-PB26-03d..e` | `rater-1..3` → `guest` | Chấm `[5,5,5]` cho `REVIEW` của `author-1` (`w1=3.0, P1=5.0, R=17/4=4.25`), gọi `minRating=4.25` và `4.26` | `minRating=4.25` khớp `[place-p]`; `minRating=4.26` trả `[]` | `200 OK`: `4.25` → `[place-p]`; `4.26` → `[]` | **PASS** |
+| `LIVE-PB26-04a` | `author-x` → `guest` | Tạo `R1` (`A=5`, `drink-quality=5`, `service-quality=5`, nội dung nhắc "wifi") tại `place-q`, gọi `minRating=4` | `200 OK`, khớp `[place-p, place-q]` | `200 OK`, `content=[place-p, place-q]` | **PASS** |
+| `LIVE-PB26-04b..d` | `author-x`, `rater-1..2` → `guest` | Sau 35 ngày tạo `R2` (`A=2`, `drink-quality=2`, bỏ qua `service-quality`) + vote `[1,1]` (`R=1.5`); gọi `minRating=4`, `attributeIds=drink-quality`, `attributeIds=service-quality` | `place-q` biến mất khỏi `minRating=4` và `attributeIds=drink-quality`, nhưng vẫn khớp `attributeIds=service-quality` (`R1=5`) | `200 OK`: `minRating=4` → `[place-p]`; `drink-quality` → `[]`; `service-quality` → `[place-q]` | **PASS** |
+| `LIVE-PB26-04e..g` | `author-x` → `guest` | `DELETE /api/posts/{R2}` (fallback `R2 → R1`), rồi gọi `minRating=5` và `attributeIds=drink-quality,service-quality` | `DELETE` trả `200 OK`; `place-q` lập tức xuất hiện trở lại với `R=5.0` và đủ 2 Ưu điểm | `200 OK` cả 3 bước: `minRating=5` → `[place-q]`, `attributeIds=drink-quality,service-quality` → `[place-q]` | **PASS** |
+| `LIVE-PB26-05a..b` | `u1..u4` → `guest` | Tạo 4 `REVIEW` tại `place-p`: `drink-quality=[5,4,2,3]` (đúng `50%`), `quiet-space=[1,2,2,4]` (`75%` Nhược); gọi `attributeIds=drink-quality` và `quiet-space` | Biên đúng `50%` và nhóm Nhược KHÔNG khớp `attributeIds` | `200 OK`: `drink-quality` → `[place-q]` (loại `place-p`); `quiet-space` → `[]` | **PASS** |
+| `LIVE-PB26-05c` | `u5` → `guest` | Thêm `REVIEW` `u5` (`drink-quality=5` → `3/5 = 60% > 50%`), gọi `attributeIds=drink-quality` | `place-p` lập tức khớp `attributeIds=drink-quality` | `200 OK`, `content=[place-p, place-q]` | **PASS** |
+| `LIVE-PB26-05d..e` | `u5` → `guest` | `DELETE /api/posts/{u5Rev}` (rơi về `2/4 = 50%`), gọi lại `attributeIds=drink-quality` | `place-p` lập tức bị loại khỏi kết quả lọc | `200 OK` khi xóa; lọc trả `[place-q]` | **PASS** |
+| `LIVE-PB26-05f` | `u1` → `guest` | Tạo `REVIEW` `food-quality=5` tại `place-food` (`restaurant-food`), gọi `attributeIds=food-quality` | Chỉ khớp `place-food` đúng danh mục `restaurant-food` | `200 OK`, `content=[place-food]` | **PASS** |
+| `LIVE-PB26-06a..b` | `mgr-p` (`X-Fanpage-Id: fp-p`) → `guest` | `PUT /api/places/place-p/self-declared` (`["wifi","parking"]`), rồi `GET /api/places?amenityIds=wifi,parking` | `place-p` khớp; `place-q` (nhắc "wifi" trong `REVIEW` + điểm thuộc tính cao nhưng không tự khai) bị loại | `200 OK` cả 2 bước; lọc trả `[place-p]` | **PASS** |
+| `LIVE-PB26-06c..d` | `admin-1` | `PATCH /api/places/place-closed` (`businessStatus=PERMANENTLY_CLOSED`), `DELETE /api/places/place-archived` (`recordStatus=ARCHIVED`), đánh dấu `place-merged` (`MERGED`) | `200 OK` cập nhật trạng thái vòng đời Place | `200 OK`, `businessStatus="PERMANENTLY_CLOSED"`, `recordStatus="ARCHIVED"` | **PASS** |
+| `LIVE-PB26-07a..b` | `guest` | Giao hội 5 tiêu chí `AND` + phân trang: `q=ca+phe&categoryId=cafe&minRating=4&amenityIds=wifi&amenityIds=parking&attributeIds=drink-quality&attributeIds=service-quality&page=0&size=2` và `page=1&size=2` (dạng dấu phẩy) | `totalElements=3, totalPages=2`: trang 0 `[place-closed (PERMANENTLY_CLOSED), place-p]`, trang 1 `[place-q]` (`last=true`); loại sạch `place-r`, `place-merged`, `place-archived`, `prop-pending` | `200 OK`: trang 0 `[place-closed, place-p]` (`totalElements=3, totalPages=2`), trang 1 `[place-q]` (`last=true`) | **PASS** |
+| `LIVE-PB26-07c` | `guest` | Lọc địa chỉ bỏ dấu `q=ly+thuong+kiet` + `categoryId=cafe&minRating=4&amenityIds=wifi&attributeIds=drink-quality` | Bỏ `place-q` (Nguyễn Huệ), bổ sung `place-r` (Lý Thường Kiệt) → `[place-closed, place-p, place-r]` | `200 OK`, `content=[place-closed, place-p, place-r]`, `totalElements=3` | **PASS** |
+| `LIVE-PB26-08a..j` | `guest` | 10 ca tham số sai qua `api-gateway`: `minRating` (`0.5`, `5.1`, `abc`, gửi lặp `3&4`), `amenityIds` (`wifi,wifi`, `jacuzzi`), `attributeIds` (`not-an-attr`), và tham số P1 bị chặn ở P0 (`priceLevel=2`, `area=quan-1`, `district=q1`) | Đồng loạt trả `HTTP 400 Bad Request` (`success: false`) | **10/10** trả `HTTP 400 Bad Request` đúng thông điệp chuẩn | **PASS** |
+
+#### 3.5.2. Bằng chứng HTTP response thật tiêu biểu của đợt 2 (`PB-26` qua `api-gateway`)
+
+```json
+// LIVE-PB26-03b: HTTP 200 OK — GET /api/places?minRating=4 (place-p có R=3.5 dù tồn tại REVIEW lẻ A=5 -> bị loại)
+{
+  "success": true,
+  "message": "OK",
+  "data": {
+    "content": [],
+    "page": 0,
+    "size": 20,
+    "totalElements": 0,
+    "totalPages": 0,
+    "last": true
+  },
+  "timestamp": "2026-11-27T10:05:13.236035800Z"
+}
+
+// LIVE-PB26-03d: HTTP 200 OK — GET /api/places?minRating=4.25 (3 phiếu cộng đồng [5,5,5] nâng R=4.25 -> khớp trở lại)
+{
+  "success": true,
+  "message": "OK",
+  "data": {
+    "content": [
+      {
+        "id": "place-p",
+        "name": "Cà Phê PB-30 P",
+        "primaryCategoryId": "cafe",
+        "secondaryCategoryIds": [],
+        "businessStatus": "ACTIVE",
+        "recordStatus": "ACTIVE",
+        "location": {
+          "address": "268 Lý Thường Kiệt, Q10",
+          "latitude": 10.7735,
+          "longitude": 106.6598
+        }
+      }
+    ],
+    "page": 0,
+    "size": 20,
+    "totalElements": 1,
+    "totalPages": 1,
+    "last": true
+  }
+}
+
+// LIVE-PB26-04f & 04g: HTTP 200 OK — Ngay sau DELETE /api/posts/{R2}, fallback về R1 khôi phục place-q trên cả minRating=5 và attributeIds=drink-quality,service-quality
+{
+  "success": true,
+  "message": "OK",
+  "data": {
+    "content": [
+      {
+        "id": "place-q",
+        "name": "Cà Phê PB-30 Q",
+        "primaryCategoryId": "cafe",
+        "secondaryCategoryIds": [],
+        "businessStatus": "ACTIVE",
+        "recordStatus": "ACTIVE",
+        "location": {
+          "address": "10 Nguyễn Huệ, Q1",
+          "latitude": 10.774,
+          "longitude": 106.703
+        }
+      }
+    ],
+    "page": 0,
+    "size": 20,
+    "totalElements": 1,
+    "totalPages": 1,
+    "last": true
+  }
+}
+
+// LIVE-PB26-07a & 07b: HTTP 200 OK — Giao hội 5 tiêu chí AND + phân trang (totalElements=3, totalPages=2)
+// page=0&size=2 -> [place-closed (businessStatus="PERMANENTLY_CLOSED"), place-p]; page=1&size=2 -> [place-q] (last=true)
+{
+  "success": true,
+  "message": "OK",
+  "data": {
+    "content": [
+      {
+        "id": "place-q",
+        "name": "Cà Phê PB-30 Q",
+        "primaryCategoryId": "cafe",
+        "secondaryCategoryIds": [],
+        "businessStatus": "ACTIVE",
+        "recordStatus": "ACTIVE",
+        "location": {
+          "address": "10 Nguyễn Huệ, Q1",
+          "latitude": 10.774,
+          "longitude": 106.703
+        }
+      }
+    ],
+    "page": 1,
+    "size": 2,
+    "totalElements": 3,
+    "totalPages": 2,
+    "last": true
+  }
+}
+
+// LIVE-PB26-08a (minRating=0.5) & LIVE-PB26-08h (priceLevel=2 bị chặn ở P0): HTTP 400 Bad Request
+{"success": false, "message": "minRating must be between 1 and 5", "timestamp": "2026-11-27T10:05:14.771640300Z"}
+{"success": false, "message": "Unsupported Place filter", "timestamp": "2026-11-27T10:05:14.887284500Z"}
+```
+
+---
+
 ## 4. Bằng chứng trạng thái CSDL PostgreSQL 16.2 & log backend thật (AC5)
 
 ### 4.1. Truy vấn trực tiếp PostgreSQL 16.2 (`127.0.0.1:55430`) sau 104 lời gọi HTTP
@@ -611,28 +752,109 @@ id                                   | target_type | target_id                  
 2026-11-26T23:48:49.492+07:00  INFO 42696 --- [api-gateway] [main] c.s.gateway.ApiGatewayApplication            : Started ApiGatewayApplication in 11.602 seconds
 ```
 
+### 4.3. Truy vấn PostgreSQL 16.2 & log khởi động đợt 2 (`0ff5ceb`, `pb30_live_post`, 37/37 ca PB-26)
+
+```text
+=== FLYWAY_SCHEMA_HISTORY (pb30_live_post — đợt 2) ===
+version | description                            | success
+1       | post legacy schema                     | true
+2       | place review foundation                | true
+3       | seed place categories                  | true
+4       | post media url length                  | true
+5       | place review integrity                 | true
+6       | proposal decision and pending posts    | true
+7       | seed place attributes                  | true
+8       | fanpage reply and self declared info   | true
+(rows=8)
+
+=== PLACES_LIVE_PB26 ===
+id             | name                 | primary_category_id | business_status    | record_status
+place-archived | Cà Phê PB-30 Archived| cafe                | ACTIVE             | ARCHIVED
+place-closed   | Cà Phê PB-30 Closed  | cafe                | PERMANENTLY_CLOSED | ACTIVE
+place-food     | Quán Ăn PB-30        | restaurant-food     | ACTIVE             | ACTIVE
+place-merged   | Cà Phê PB-30 Merged  | cafe                | ACTIVE             | MERGED
+place-p        | Cà Phê PB-30 P       | cafe                | ACTIVE             | ACTIVE
+place-q        | Cà Phê PB-30 Q       | cafe                | ACTIVE             | ACTIVE
+place-r        | Cà Phê PB-30 R       | cafe                | ACTIVE             | ACTIVE
+(rows=7; kèm 1 dòng prop-pending trong place_proposals với status='PENDING' không bao giờ lộ ra GET /api/places)
+
+=== PLACE_RATING_SUMMARY (pb30_live_post — đợt 2) ===
+place_id       | rating | review_count | summary_version
+place-archived | 5.0000 | 1            | 1
+place-closed   | 5.0000 | 1            | 1
+place-food     | 5.0000 | 1            | 1
+place-merged   | 5.0000 | 1            | 1
+place-p        | 4.2222 | 7            | 12
+place-q        | 5.0000 | 1            | 5
+place-r        | 5.0000 | 1            | 1
+(rows=7 — place-p = (5*3 + 2 + 4*4 + 5) / (3 + 1 + 4 + 1) = 38/9 = 4.2222; place-q sau fallback R2->R1 = 5.0000)
+
+=== PLACE_ATTRIBUTE_SUMMARY (pb30_live_post — đợt 2) ===
+place_id       | attribute_id    | respondents | average_score | positive_count | negative_count
+place-archived | drink-quality   | 1           | 5.0000        | 1              | 0
+place-archived | service-quality | 1           | 5.0000        | 1              | 0
+place-closed   | drink-quality   | 1           | 5.0000        | 1              | 0
+place-closed   | service-quality | 1           | 5.0000        | 1              | 0
+place-food     | food-quality    | 1           | 5.0000        | 1              | 0
+place-merged   | drink-quality   | 1           | 5.0000        | 1              | 0
+place-merged   | service-quality | 1           | 5.0000        | 1              | 0
+place-p        | drink-quality   | 5           | 3.8000        | 3              | 1
+place-p        | quiet-space     | 4           | 2.2500        | 1              | 3
+place-p        | service-quality | 1           | 5.0000        | 1              | 0
+place-q        | drink-quality   | 1           | 5.0000        | 1              | 0
+place-q        | service-quality | 1           | 5.0000        | 1              | 0
+place-r        | drink-quality   | 1           | 5.0000        | 1              | 0
+(rows=13)
+
+=== PLACE_DECLARED_AMENITIES (pb30_live_post — đợt 2) ===
+place_id       | amenity_id
+place-archived | parking
+place-archived | wifi
+place-closed   | parking
+place-closed   | wifi
+place-merged   | parking
+place-merged   | wifi
+place-p        | parking
+place-p        | wifi
+place-q        | parking
+place-q        | wifi
+place-r        | wifi
+(rows=11 — tách biệt hoàn toàn với place_attribute_summary)
+```
+
+```text
+2026-11-27T17:04:02.699+07:00  INFO 29292 --- [post-service] [main] org.flywaydb.core.FlywayExecutor         : Database: jdbc:postgresql://127.0.0.1:55430/pb30_live_post (PostgreSQL 16.2)
+2026-11-27T17:04:02.776+07:00  INFO 29292 --- [post-service] [main] o.f.core.internal.command.DbValidate     : Successfully validated 8 migrations (execution time 00:00.049s)
+2026-11-27T17:04:03.291+07:00  INFO 29292 --- [post-service] [main] o.f.core.internal.command.DbMigrate      : Successfully applied 8 migrations to schema "public", now at version v8 (execution time 00:00.265s)
+2026-11-27T17:04:13.498+07:00  INFO 29292 --- [post-service] [main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat started on port 18284 (http) with context path '/'
+2026-11-27T17:04:13.544+07:00  INFO 29292 --- [post-service] [main] c.socialapp.post.PostServiceApplication  : Started PostServiceApplication in 18.079 seconds (process running for 18.773)
+2026-11-27T17:04:09.085+07:00  INFO 20188 --- [api-gateway] [main] o.s.b.web.embedded.netty.NettyWebServer   : Netty started on port 18280 (http)
+2026-11-27T17:04:09.243+07:00  INFO 20188 --- [api-gateway] [main] c.s.gateway.ApiGatewayApplication         : Started ApiGatewayApplication in 7.841 seconds (process running for 8.514)
+```
+
 ---
 
 ## 5. Bộ kiểm thử nghiệm thu tự động hóa bổ sung trong repository
 
 | Bộ kiểm thử | Đường dẫn | Môi trường | Phạm vi kiểm chứng |
 |---|---|---|---|
-| Nghiệm thu Rating, Thuộc tính & Ma trận riêng tư (`post-service`) | `services/post-service/src/test/java/com/socialapp/post/integration/Pb30RatingAttributePrivacyAcceptancePostgresTest.java` | **PostgreSQL 16 thật** (Flyway `V1–V8`, Hibernate `validate`) | 4 kịch bản phủ trọn AC1 (công thức chính xác + không làm tròn trung gian + đổi phiếu giữ `n`), AC2 (REVIEW mới nhất & fallback khi gỡ mềm), AC3 (12 thuộc tính, ngưỡng `>50%`, không đếm trùng, không suy điểm `3`, fallback), AC4 (7 actor + Block + `PERMANENTLY_CLOSED` + Fanpage Reply + media-access & comment-access) |
+| Nghiệm thu Rating, Thuộc tính, Ma trận riêng tư & Hồi quy bộ lọc `PB-26` (`post-service`) | `services/post-service/src/test/java/com/socialapp/post/integration/Pb30RatingAttributePrivacyAcceptancePostgresTest.java` | **PostgreSQL 16 thật** (Flyway `V1–V8`, Hibernate `validate`) | **8 kịch bản**: 4 kịch bản AC1–AC4 (công thức `R` không làm tròn trung gian, fallback `R2 → R1`, 12 thuộc tính & ngưỡng `>50%`, ma trận 7 actor + Block + `PERMANENTLY_CLOSED`) + **4 kịch bản hồi quy `PB-26`** (`minRating` gắn chặt `R`/community vote/fallback `R2 → R1`, `attributeIds` gắn chặt ngưỡng `>50%`/danh mục/fallback, `amenityIds` tách biệt nguồn `place_declared_amenities`, giao hội 5 tiêu chí `AND` + phân trang + trạng thái vòng đời Place + `400`) |
+| Kiểm thử bộ lọc Place (`PB-26`, `post-service`) | `services/post-service/src/test/java/com/socialapp/post/search/PlaceFilterPostgresTest.java` | **PostgreSQL 16 thật** (Flyway `V1–V8`) | **6 kịch bản** phủ AC1–AC8 của `PB-26` (`categoryId`, `minRating`, `amenityIds`, `attributeIds`, phân trang và các ca `400`) |
 | Nghiệm thu quyền Comment (`comment-service`) | `services/comment-service/src/test/java/com/socialapp/comment/repository/Pb30CommentPrivacyAcceptancePostgresTest.java` | **PostgreSQL 16 thật** (`@DataJpaTest`) | Ma trận đọc/ghi Comment qua `CommentController` + `HeaderAuthFilter`: Guest `401`, Stranger/Follow-only/Blocked `403`, đọc comment ẩn danh trên `REVIEW FRIENDS`, Friend/Author `201`, Place đóng `409 PLACE_CLOSED` |
 | Nghiệm thu quyền Reaction (`reaction-service`) | `services/reaction-service/src/test/java/com/socialapp/reaction/repository/Pb30ReactionPrivacyAcceptancePostgresTest.java` | **PostgreSQL 16 thật** (`@DataJpaTest`) | Ma trận ghi Reaction qua `ReactionController` + `HeaderAuthFilter`: Guest `401`, Stranger/Follow-only/Blocked `403`, Friend/Author `200`, Place đóng `409 PLACE_CLOSED` |
 | Nghiệm thu bảo vệ Media (`media-service`) | `services/media-service/src/test/java/com/socialapp/media/integration/Pb30MediaPrivacyAcceptanceTest.java` | MockMvc + `HeaderAuthFilter` + `MediaController` | Từ chối `404` không đọc bytes cho Guest/Stranger/Follow-only/Blocked; trả `200` kèm `Cache-Control: private, no-store` & `Vary: Authorization` cho Friend/Author; thu hồi quyền ngay khi unfriend/Block |
 | Nghiệm thu lọc Feed (`feed-service`) | `services/feed-service/src/test/java/com/socialapp/feed/integration/Pb30FeedPrivacyAcceptanceTest.java` | MockMvc + `HeaderAuthFilter` + `FeedFanoutService` + `FeedQueryService` | Fanout `REVIEW FRIENDS` chỉ tới Author/Friend (không gửi Follow-only/Stranger/Blocked); read-time re-check loại bỏ sạch `FRIENDS` kể cả khi ID cũ còn nằm trong Redis ZSET |
 
-### Kết quả chạy toàn bộ hồi quy Maven trên PostgreSQL 16.2 (`127.0.0.1:55430`)
+### Kết quả chạy toàn bộ hồi quy Maven trên PostgreSQL 16.2 (`127.0.0.1:55430`, đợt 2 @ `0ff5ceb`)
 
-- `common/common-lib`: **16/16** PASS (0 fail, 0 skip)
-- `infra/api-gateway`: **72/72** PASS (0 fail, 0 skip)
+- `common/common-lib`: **17/17** PASS (0 fail, 0 skip)
+- `infra/api-gateway`: **80/80** PASS (0 fail, 0 skip)
 - `services/media-service`: **61/61** PASS (0 fail, 0 skip; gồm `Pb30MediaPrivacyAcceptanceTest`: 1/1)
-- `services/post-service`: **297/297** PASS (0 fail, 0 skip; gồm **134/134** ca PostgreSQL 16.2, trong đó `Pb30RatingAttributePrivacyAcceptancePostgresTest`: 4/4)
+- `services/post-service`: **309/309** PASS (0 fail, 0 skip; gồm **146/146** ca PostgreSQL 16.2, trong đó `Pb30RatingAttributePrivacyAcceptancePostgresTest`: **8/8**, `PlaceFilterPostgresTest`: **6/6**)
 - `services/comment-service`: **47/47** PASS (0 fail, 0 skip; gồm **6/6** ca PostgreSQL 16.2, trong đó `Pb30CommentPrivacyAcceptancePostgresTest`: 1/1)
 - `services/reaction-service`: **52/52** PASS (0 fail, 0 skip; gồm **1/1** ca PostgreSQL 16.2 `Pb30ReactionPrivacyAcceptancePostgresTest`)
 - `services/feed-service`: **36/36** PASS (0 fail, 0 skip; gồm `Pb30FeedPrivacyAcceptanceTest`: 1/1)
-- **Tổng cộng 7 module:** **581/581 PASS**, **141/141 ca PostgreSQL 16.2 PASS**, **0 fail, 0 error, 0 skip**.
+- **Tổng cộng 7 module (đợt 2 @ `0ff5ceb`):** **602/602 PASS**, **153/153 ca PostgreSQL 16.2 PASS**, **0 fail, 0 error, 0 skip** *(so với đợt 1 @ `7037e56`: 581/581 PASS, 141/141 ca PostgreSQL 16.2)*.
 
 ### Hướng dẫn tái lập toàn bộ kiểm thử tự động trên PostgreSQL 16
 
@@ -648,11 +870,12 @@ mvn -B -pl common/common-lib,services/post-service,services/media-service,servic
 
 ## 6. Ghi nhận đối soát & lưu ý kỹ thuật
 
-- **Không phát hiện lỗi chức năng chặn nghiệm thu (P0)** trong toàn bộ AC1–AC5 trên mã nguồn `origin/main` (`7037e56`).
-- **Xác nhận mã lỗi theo hợp đồng hiện hành trong repo:**
+- **Không phát hiện lỗi chức năng chặn nghiệm thu (P0)** trong toàn bộ AC1–AC5 và phần hồi quy tích hợp bộ lọc `PB-26` trên mã nguồn `origin/main` (`0ff5ceb`).
+- **Xác nhận mã lỗi & hợp đồng hiện hành trong repo:**
   - Tác giả tự chấm `REVIEW` của mình trả `HTTP 403` với mã `SELF_RATING_NOT_ALLOWED` (khớp tài liệu hợp đồng `docs/sprint0/PB-02_Ra_soat_API_Contract.md` và `ReviewRatingAccessService`).
   - Truy cập trái phép nội dung media private (`/api/media/{id}/content/**`) trả `HTTP 404` (`Media not found`, không đọc bytes từ storage) để tránh lộ sự tồn tại của tệp riêng tư (`PB-52`).
+  - Bộ lọc `GET /api/places` (`PB-26`) giữ các Place có `record_status = 'ACTIVE'` (bao gồm địa điểm lịch sử `business_status = 'PERMANENTLY_CLOSED'` để người dùng xem lại đánh giá cũ), đồng thời loại tuyệt đối `MERGED`, `ARCHIVED` và các đề xuất `PENDING` ở bảng `place_proposals`; tham số giá/khu vực (P1 – `PB-67`) bị từ chối fail-explicit với `HTTP 400`.
 - **Ghi nhận tối ưu / ca biên ngoài phạm vi chặn merge (không ảnh hưởng AC):**
-  - Trường `totalElements` ở `GET /api/posts/author/{authorId}` và `GET /api/places/{id}/posts` (khi bị lọc bởi quyền riêng tư/Block) giữ tổng số trước khi lọc theo đánh đổi phân trang đã ghi chú sẵn trong `PostService.filterVisible`; mảng `content` rỗng tuyệt đối, không rò rỉ nội dung hay danh tính bài viết.
+  - Trường `totalElements` ở `GET /api/posts/author/{authorId}` và `GET /api/places/{id}/posts` (khi bị lọc bởi quyền riêng tư/Block) giữ tổng số trước khi lọc theo đánh đổi phân trang đã ghi chú sẵn trong `PostService.filterVisible`; mảng `content` rỗng tuyệt đối, không rò rỉ nội dung hay danh tính bài viết. Riêng `GET /api/places` (`PB-26`) tính `totalElements` và `totalPages` chính xác trên tập đã lọc bằng SQL `count(*)`.
   - Ở ngữ cảnh `Fanpage đúng Place` (`X-Fanpage-Id`), `GET /api/places/{id}/posts` cho phép xem `author` và nội dung `REVIEW FRIENDS` đúng PB-31 AC3 và phản hồi chính thức đúng PB-32 AC4, trong khi đường đọc bytes ảnh private `/api/media/{id}/content/**` hiện chỉ xác thực theo danh tính cá nhân (`X-User-Id`, fail-closed) nên quản lý không phải bạn bè không tải được ảnh đính kèm của `REVIEW FRIENDS`.
-  - Bộ lọc đa tiêu chí `PB-26 (#73)` hiện chưa hợp nhất vào `main` và sẽ được hồi quy bổ sung khi hợp nhất và tại `PB-39`.
+  - Đã hoàn tất 100% phạm vi phụ thuộc của Issue `#74` (bao gồm hồi quy bộ lọc `PB-26 #73` sau khi `PR #110` hợp nhất tại `0ff5ceb`), đủ điều kiện chốt nghiệm thu và đóng Issue `#74`.

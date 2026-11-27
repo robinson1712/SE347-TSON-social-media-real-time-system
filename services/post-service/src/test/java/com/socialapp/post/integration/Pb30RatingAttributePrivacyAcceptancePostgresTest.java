@@ -113,6 +113,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *   <li>AC4: Full 7-actor privacy matrix (Guest, Stranger, Follow-only, Friend, Author, Official Fanpage of Place P,
  *       Official Fanpage of Place Q) + Block + PERMANENTLY_CLOSED Place across Place feed, Post Detail, Profile,
  *       Feed batch hydration, Media access, Comment/React access, Community Rating, and Fanpage Reply.</li>
+ *   <li>PB-26 filter regression integrated with PB-30 (AC1–AC4): {@code minRating} coupled with aggregated {@code R},
+ *       community votes and soft-delete fallback {@code R2 -> R1}; {@code attributeIds} coupled with strict {@code >50%}
+ *       Advantage threshold, category scoping and fallback; {@code amenityIds} strictly from {@code place_declared_amenities};
+ *       5-way AND intersection ({@code q}, {@code categoryId}, {@code minRating}, {@code amenityIds}, {@code attributeIds}),
+ *       pagination totals, Place lifecycle statuses and {@code 400 Bad Request} validation.</li>
  * </ul>
  */
 @EnabledIfEnvironmentVariable(named = "POST_TEST_POSTGRES_URL", matches = "jdbc:postgresql:.*")
@@ -757,10 +762,333 @@ class Pb30RatingAttributePrivacyAcceptancePostgresTest {
     }
 
     // -------------------------------------------------------------------------
+    // PB-26 Regression #1: minRating coupled with aggregated R (AC1) + fallback R2 -> R1 (AC2)
+    // -------------------------------------------------------------------------
+    @Test
+    void pb26Filter_minRatingTracksAggregatedRCommunityVotesAndSoftDeleteFallback() throws Exception {
+        // Initially neither Place has a rating summary row -> minRating=1 matches nothing.
+        JsonNode unrated = searchPlaces(get("/api/places").param("minRating", "1"));
+        assertThat(placeIds(unrated)).isEmpty();
+        assertThat(unrated.path("totalElements").asLong()).isZero();
+
+        // Place P (AC1): author-1 posts R1 (A=5) -> R=5.0 -> matches minRating=4.
+        String pReview1 = createReview("author-1", PLACE_P, "PUBLIC", 5, Map.of(), List.of(), "pb26-r-p1");
+        assertThat(placeIds(searchPlaces(get("/api/places").param("minRating", "4")))).containsExactly(PLACE_P);
+
+        // author-2 posts R2 (A=2) -> aggregated R = (5 + 2) / 2 = 3.5.
+        // Even though author-1's individual REVIEW has A=5 (>= 4), Place P MUST disappear from minRating=4!
+        createReview("author-2", PLACE_P, "PUBLIC", 2, Map.of(), List.of(), "pb26-r-p2");
+        assertThat(jdbc.queryForObject(
+                "select rating from place_rating_summary where place_id = ?", BigDecimal.class, PLACE_P))
+                .isEqualByComparingTo("3.5000");
+        assertThat(placeIds(searchPlaces(get("/api/places").param("minRating", "4")))).isEmpty();
+        assertThat(placeIds(searchPlaces(get("/api/places").param("minRating", "3.5")))).containsExactly(PLACE_P);
+
+        // Community votes [5, 5, 5] on author-1's R1 -> w1 = 1 + log2(4) = 3.0, P1 = 5.0;
+        // combined with author-2 (P2=2.0, w2=1.0) -> exact R = (5*3 + 2*1) / 4 = 4.25 -> Place P reappears!
+        rateAs("rater-1", pReview1, 5, "pb26-v1").andExpect(status().isOk());
+        rateAs("rater-2", pReview1, 5, "pb26-v2").andExpect(status().isOk());
+        rateAs("rater-3", pReview1, 5, "pb26-v3").andExpect(status().isOk());
+        assertThat(jdbc.queryForObject(
+                "select rating from place_rating_summary where place_id = ?", BigDecimal.class, PLACE_P))
+                .isEqualByComparingTo("4.2500");
+        assertThat(placeIds(searchPlaces(get("/api/places").param("minRating", "4")))).containsExactly(PLACE_P);
+        assertThat(placeIds(searchPlaces(get("/api/places").param("minRating", "4.25")))).containsExactly(PLACE_P);
+        assertThat(placeIds(searchPlaces(get("/api/places").param("minRating", "4.26")))).isEmpty();
+
+        // Place Q (AC2 fallback): author-x posts R1 (A=5) -> R=5.0 -> matches minRating=4.
+        clock.set(Instant.parse("2026-09-01T10:00:00Z"));
+        String qR1 = createReview("author-x", PLACE_Q, "PUBLIC", 5, Map.of(), List.of(), "pb26-r-q1");
+        assertThat(placeIds(searchPlaces(get("/api/places").param("minRating", "4"))))
+                .containsExactly(PLACE_P, PLACE_Q);
+
+        // 35 days later, author-x posts R2 (A=2) + community votes [1, 1] -> R=1.5 -> Place Q disappears from minRating=4!
+        clock.set(Instant.parse("2026-10-06T10:00:00Z"));
+        String qR2 = createReview("author-x", PLACE_Q, "PUBLIC", 2, Map.of(), List.of(), "pb26-r-q2");
+        rateAs("rater-1", qR2, 1, "pb26-qv1").andExpect(status().isOk());
+        rateAs("rater-2", qR2, 1, "pb26-qv2").andExpect(status().isOk());
+        assertThat(jdbc.queryForObject(
+                "select rating from place_rating_summary where place_id = ?", BigDecimal.class, PLACE_Q))
+                .isEqualByComparingTo("1.5000");
+        assertThat(placeIds(searchPlaces(get("/api/places").param("minRating", "4")))).containsExactly(PLACE_P);
+        assertThat(placeIds(searchPlaces(get("/api/places").param("minRating", "2")))).containsExactly(PLACE_P);
+
+        // Soft-deleting R2 falls back immediately to R1 (R=5.0) -> Place Q IMMEDIATELY reappears in minRating=4 & 5!
+        mvc.perform(asUser("author-x", delete("/api/posts/" + qR2))).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject(
+                "select rating from place_rating_summary where place_id = ?", BigDecimal.class, PLACE_Q))
+                .isEqualByComparingTo("5.0000");
+        assertThat(placeIds(searchPlaces(get("/api/places").param("minRating", "4"))))
+                .containsExactly(PLACE_P, PLACE_Q);
+        assertThat(placeIds(searchPlaces(get("/api/places").param("minRating", "5")))).containsExactly(PLACE_Q);
+
+        // Soft-deleting the last effective review R1 resets rating to NULL -> Place Q excluded even from minRating=1!
+        mvc.perform(asUser("author-x", delete("/api/posts/" + qR1))).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject(
+                "select rating from place_rating_summary where place_id = ?", BigDecimal.class, PLACE_Q)).isNull();
+        assertThat(placeIds(searchPlaces(get("/api/places").param("minRating", "1")))).containsExactly(PLACE_P);
+    }
+
+    // -------------------------------------------------------------------------
+    // PB-26 Regression #2: attributeIds coupled with strict >50% Advantage (AC3), category & fallback
+    // -------------------------------------------------------------------------
+    @Test
+    void pb26Filter_attributeIdsTracksStrictOver50AdvantageThresholdCategoryAndFallback() throws Exception {
+        jdbc.update("insert into places(id,name,primary_category_id,address,latitude,longitude) values "
+                + "('place-food','Quán Ăn PB-30','restaurant-food','20 Lê Lợi, Q1',10.7720,106.7010)");
+
+        // Place P: drink-quality = [5, 4, 2, 3] (exact 50% positive -> hidden in PB-23, NOT an Advantage);
+        //          quiet-space   = [1, 2, 2, 4] (75% negative -> Disadvantage).
+        createReview("u1", PLACE_P, "PUBLIC", 4, Map.of("drink-quality", 5, "quiet-space", 1), List.of(), "pb26-a-u1");
+        createReview("u2", PLACE_P, "PUBLIC", 4, Map.of("drink-quality", 4, "quiet-space", 2), List.of(), "pb26-a-u2");
+        createReview("u3", PLACE_P, "PUBLIC", 3, Map.of("drink-quality", 2, "quiet-space", 2), List.of(), "pb26-a-u3");
+        createReview("u4", PLACE_P, "PUBLIC", 3, Map.of("drink-quality", 3, "quiet-space", 4), List.of(), "pb26-a-u4");
+
+        // Exact 50% boundary & Disadvantage MUST NOT match attributeIds filter!
+        assertThat(placeIds(searchPlaces(get("/api/places").param("attributeIds", "drink-quality")))).isEmpty();
+        assertThat(placeIds(searchPlaces(get("/api/places").param("attributeIds", "quiet-space")))).isEmpty();
+
+        // Adding 5th review with drink-quality=5 raises positive ratio to 3/5 = 60% (>50% Advantage) -> Place P matches!
+        String u5Review = createReview("u5", PLACE_P, "PUBLIC", 5, Map.of("drink-quality", 5), List.of(), "pb26-a-u5");
+        assertThat(placeIds(searchPlaces(get("/api/places").param("attributeIds", "drink-quality"))))
+                .containsExactly(PLACE_P);
+
+        // Soft-deleting u5's review drops drink-quality back to 2/4 = 50% -> Place P immediately excluded!
+        mvc.perform(asUser("u5", delete("/api/posts/" + u5Review))).andExpect(status().isOk());
+        assertThat(placeIds(searchPlaces(get("/api/places").param("attributeIds", "drink-quality")))).isEmpty();
+
+        // Place Q (AC3 single-author multi-review + fallback):
+        // R1: drink=5, service=5 -> both Advantages -> matches both attributeIds (comma & repeated forms).
+        clock.set(Instant.parse("2026-07-01T10:00:00Z"));
+        createReview("author-x", PLACE_Q, "PUBLIC", 5,
+                Map.of("drink-quality", 5, "service-quality", 5), List.of(), "pb26-aq-r1");
+        assertThat(placeIds(searchPlaces(get("/api/places").param("attributeIds", "drink-quality,service-quality"))))
+                .containsExactly(PLACE_Q);
+        assertThat(placeIds(searchPlaces(get("/api/places")
+                .param("attributeIds", "drink-quality").param("attributeIds", "service-quality"))))
+                .containsExactly(PLACE_Q);
+
+        // 35 days later, R2 answers drink=2 (omits service) -> drink turns Disadvantage (0/1), service stays Advantage (1/1).
+        clock.set(Instant.parse("2026-08-10T10:00:00Z"));
+        String qR2 = createReview("author-x", PLACE_Q, "PUBLIC", 2,
+                Map.of("drink-quality", 2), List.of(), "pb26-aq-r2");
+        assertThat(placeIds(searchPlaces(get("/api/places").param("attributeIds", "service-quality"))))
+                .containsExactly(PLACE_Q);
+        assertThat(placeIds(searchPlaces(get("/api/places").param("attributeIds", "drink-quality")))).isEmpty();
+        assertThat(placeIds(searchPlaces(get("/api/places").param("attributeIds", "drink-quality,service-quality"))))
+                .isEmpty();
+
+        // Soft-delete R2 -> drink-quality falls back immediately to R1 (5, Advantage) -> matches both again!
+        mvc.perform(asUser("author-x", delete("/api/posts/" + qR2))).andExpect(status().isOk());
+        assertThat(placeIds(searchPlaces(get("/api/places").param("attributeIds", "drink-quality,service-quality"))))
+                .containsExactly(PLACE_Q);
+
+        // Category scoping: restaurant-food Place with food-quality=5 matches food-quality,
+        // and even if a stale cafe attribute summary row existed it must NOT match cafe-only drink-quality
+        // unless cafe is one of the Place's categories.
+        createReview("u1", "place-food", "PUBLIC", 5, Map.of("food-quality", 5), List.of(), "pb26-food-r1");
+        jdbc.update("insert into place_attribute_summary(place_id, attribute_id, respondents, average_score,"
+                + " positive_count, negative_count) values ('place-food', 'drink-quality', 3, 5.0000, 3, 0)");
+        assertThat(placeIds(searchPlaces(get("/api/places").param("attributeIds", "food-quality"))))
+                .containsExactly("place-food");
+        assertThat(placeIds(searchPlaces(get("/api/places").param("attributeIds", "drink-quality"))))
+                .containsExactly(PLACE_Q);
+        assertThat(placeIds(searchPlaces(get("/api/places").param("categoryId", "cafe")
+                .param("attributeIds", "drink-quality")))).containsExactly(PLACE_Q);
+    }
+
+    // -------------------------------------------------------------------------
+    // PB-26 Regression #3: amenityIds reads place_declared_amenities only (decoupled from attributes)
+    // -------------------------------------------------------------------------
+    @Test
+    void pb26Filter_amenityIdsUsesDeclaredSourceOnlyAndIsIndependentFromAttributes() throws Exception {
+        // Seeded amenity definitions are exposed via GET /api/places/amenities.
+        JsonNode defs = data(mvc.perform(get("/api/places/amenities")).andExpect(status().isOk()));
+        assertThat(defs).hasSize(8);
+
+        // Place P: Official Fanpage declares wifi + parking via PUT /api/places/{id}/self-declared (no reviews yet).
+        declareAmenities(PLACE_P, FANPAGE_P, MANAGER_P, List.of("wifi", "parking"));
+        assertThat(placeIds(searchPlaces(get("/api/places").param("amenityIds", "wifi")))).containsExactly(PLACE_P);
+        assertThat(placeIds(searchPlaces(get("/api/places").param("amenityIds", "wifi,parking"))))
+                .containsExactly(PLACE_P);
+        assertThat(placeIds(searchPlaces(get("/api/places")
+                .param("amenityIds", "wifi").param("amenityIds", "parking")))).containsExactly(PLACE_P);
+        assertThat(placeIds(searchPlaces(get("/api/places").param("amenityIds", "wifi,pet-friendly")))).isEmpty();
+        // Declared amenities NEVER infer community attribute advantages or rating!
+        assertThat(placeIds(searchPlaces(get("/api/places").param("attributeIds", "study-work-friendly")))).isEmpty();
+        assertThat(placeIds(searchPlaces(get("/api/places").param("attributeIds", "service-quality")))).isEmpty();
+        assertThat(placeIds(searchPlaces(get("/api/places").param("minRating", "1")))).isEmpty();
+
+        // Place Q: high attribute scores + review text mentioning wifi & parking, but NO declared amenities.
+        createReviewWithContent("author-1", PLACE_Q, "PUBLIC", 5,
+                "Quán có Wi-Fi mạnh, ổ cắm điện và chỗ đỗ xe rộng rãi",
+                Map.of("study-work-friendly", 5, "service-quality", 5, "drink-quality", 5), "pb26-am-q1");
+        assertThat(placeIds(searchPlaces(get("/api/places").param("attributeIds", "study-work-friendly"))))
+                .containsExactly(PLACE_Q);
+        // Community attributes and REVIEW text NEVER infer declared amenities!
+        assertThat(placeIds(searchPlaces(get("/api/places").param("amenityIds", "wifi")))).containsExactly(PLACE_P);
+        assertThat(placeIds(searchPlaces(get("/api/places").param("amenityIds", "parking")))).containsExactly(PLACE_P);
+        assertThat(placeIds(searchPlaces(get("/api/places").param("amenityIds", "power-outlet")))).isEmpty();
+
+        // Replacing declared amenities via self-declared API immediately updates amenityIds filter results.
+        declareAmenities(PLACE_P, FANPAGE_P, MANAGER_P, List.of("wifi"));
+        assertThat(placeIds(searchPlaces(get("/api/places").param("amenityIds", "wifi")))).containsExactly(PLACE_P);
+        assertThat(placeIds(searchPlaces(get("/api/places").param("amenityIds", "wifi,parking")))).isEmpty();
+        assertThat(jdbc.queryForObject(
+                "select count(*) from place_attribute_summary where place_id = ?", Integer.class, PLACE_P)).isZero();
+        assertThat(jdbc.queryForObject(
+                "select count(*) from place_rating_summary where place_id = ?", Integer.class, PLACE_P)).isZero();
+    }
+
+    // -------------------------------------------------------------------------
+    // PB-26 Regression #4: 5-way AND intersection, pagination, lifecycle statuses & 400 validation
+    // -------------------------------------------------------------------------
+    @Test
+    void pb26Filter_combinedAndIntersectionPaginationValidationAndPlaceLifecycleStatuses() throws Exception {
+        jdbc.update("insert into places(id,name,primary_category_id,address,latitude,longitude) values "
+                + "('place-r','Cà Phê PB-30 R','cafe','268 Lý Thường Kiệt, Q10',10.7736,106.6599),"
+                + "('place-closed','Cà Phê PB-30 Closed','cafe','268 Lý Thường Kiệt, Q10',10.7737,106.6600),"
+                + "('place-merged','Cà Phê PB-30 Merged','cafe','268 Lý Thường Kiệt, Q10',10.7738,106.6601),"
+                + "('place-archived','Cà Phê PB-30 Archived','cafe','268 Lý Thường Kiệt, Q10',10.7739,106.6602)");
+        // Unverified pending proposal sits in place_proposals (never in places) and must never appear in GET /api/places.
+        jdbc.update("insert into place_proposals(id,proposer_id,name,primary_category_id,address,status) values "
+                + "('prop-unverified','user-1','Cà Phê PB-30 Unverified','cafe','268 Lý Thường Kiệt, Q10','PENDING')");
+
+        when(fanpageAccess.get("fp-r", "place-r", "mgr-r")).thenReturn(new FanpagePlaceAccessClient.PlaceAccess(true, true));
+        when(fanpageAccess.get("fp-closed", "place-closed", "mgr-closed"))
+                .thenReturn(new FanpagePlaceAccessClient.PlaceAccess(true, true));
+        when(fanpageAccess.get("fp-merged", "place-merged", "mgr-merged"))
+                .thenReturn(new FanpagePlaceAccessClient.PlaceAccess(true, true));
+        when(fanpageAccess.get("fp-archived", "place-archived", "mgr-archived"))
+                .thenReturn(new FanpagePlaceAccessClient.PlaceAccess(true, true));
+
+        // Seed matching rating (R=4.5 via A=5 + A=4), declared amenities & attribute advantages through real APIs.
+        for (String placeId : List.of(PLACE_P, PLACE_Q, "place-closed", "place-merged", "place-archived")) {
+            createReview("a1-" + placeId, placeId, "PUBLIC", 5,
+                    Map.of("drink-quality", 5, "service-quality", 5), List.of(), "pb26-and-1-" + placeId);
+            createReview("a2-" + placeId, placeId, "PUBLIC", 4,
+                    Map.of("drink-quality", 4, "service-quality", 4), List.of(), "pb26-and-2-" + placeId);
+        }
+        declareAmenities(PLACE_P, FANPAGE_P, MANAGER_P, List.of("wifi", "parking"));
+        declareAmenities(PLACE_Q, FANPAGE_Q, MANAGER_Q, List.of("wifi", "parking"));
+        declareAmenities("place-closed", "fp-closed", "mgr-closed", List.of("wifi", "parking"));
+        declareAmenities("place-merged", "fp-merged", "mgr-merged", List.of("wifi", "parking"));
+        declareAmenities("place-archived", "fp-archived", "mgr-archived", List.of("wifi", "parking"));
+
+        // place-r has R=4.5, wifi (no parking), drink-quality (no service-quality).
+        createReview("a1-r", "place-r", "PUBLIC", 5, Map.of("drink-quality", 5), List.of(), "pb26-and-r1");
+        createReview("a2-r", "place-r", "PUBLIC", 4, Map.of("drink-quality", 4), List.of(), "pb26-and-r2");
+        declareAmenities("place-r", "fp-r", "mgr-r", List.of("wifi"));
+
+        // Lifecycle transitions:
+        // - place-closed: businessStatus=PERMANENTLY_CLOSED (recordStatus stays ACTIVE -> still visible in search).
+        mvc.perform(asAdmin(patch("/api/places/place-closed")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"businessStatus\":\"PERMANENTLY_CLOSED\"}")))
+                .andExpect(status().isOk());
+        // - place-merged: recordStatus=MERGED -> excluded from visible Places.
+        jdbc.update("update places set record_status = 'MERGED' where id = 'place-merged'");
+        // - place-archived: recordStatus=ARCHIVED via admin DELETE -> excluded from visible Places.
+        mvc.perform(asAdmin(delete("/api/places/place-archived"))).andExpect(status().isOk());
+
+        // 5-way AND intersection with pagination (size=2): matches exactly [place-closed, place-p, place-q] (3 total).
+        JsonNode page0 = searchPlaces(get("/api/places")
+                .param("q", "ca phe")
+                .param("categoryId", "cafe")
+                .param("minRating", "4.5")
+                .param("amenityIds", "wifi,parking")
+                .param("attributeIds", "drink-quality,service-quality")
+                .param("page", "0")
+                .param("size", "2"));
+        assertThat(page0.path("totalElements").asLong()).isEqualTo(3);
+        assertThat(page0.path("totalPages").asInt()).isEqualTo(2);
+        assertThat(page0.path("last").asBoolean()).isFalse();
+        assertThat(placeIds(page0)).containsExactly("place-closed", PLACE_P);
+        assertThat(page0.path("content").get(0).path("businessStatus").asText()).isEqualTo("PERMANENTLY_CLOSED");
+
+        JsonNode page1 = searchPlaces(get("/api/places")
+                .param("q", "ca phe")
+                .param("categoryId", "cafe")
+                .param("minRating", "4.5")
+                .param("amenityIds", "wifi,parking")
+                .param("attributeIds", "drink-quality,service-quality")
+                .param("page", "1")
+                .param("size", "2"));
+        assertThat(page1.path("totalElements").asLong()).isEqualTo(3);
+        assertThat(page1.path("totalPages").asInt()).isEqualTo(2);
+        assertThat(page1.path("last").asBoolean()).isTrue();
+        assertThat(placeIds(page1)).containsExactly(PLACE_Q);
+
+        // Narrowing q to normalized address ("ly thuong kiet") drops place-q (Nguyễn Huệ) -> 2 results.
+        JsonNode byAddress = searchPlaces(get("/api/places")
+                .param("q", "ly thuong kiet")
+                .param("categoryId", "cafe")
+                .param("minRating", "4.5")
+                .param("amenityIds", "wifi,parking")
+                .param("attributeIds", "drink-quality,service-quality"));
+        assertThat(byAddress.path("totalElements").asLong()).isEqualTo(2);
+        assertThat(placeIds(byAddress)).containsExactly("place-closed", PLACE_P);
+
+        // Relaxing amenityIds & attributeIds adds place-r while keeping MERGED, ARCHIVED & PENDING proposal out.
+        JsonNode relaxed = searchPlaces(get("/api/places")
+                .param("q", "ly thuong kiet")
+                .param("categoryId", "cafe")
+                .param("minRating", "4.5")
+                .param("amenityIds", "wifi")
+                .param("attributeIds", "drink-quality"));
+        assertThat(relaxed.path("totalElements").asLong()).isEqualTo(3);
+        assertThat(placeIds(relaxed)).containsExactly("place-closed", PLACE_P, "place-r");
+
+        // 400 Bad Request validation guards (range, syntax, duplicates, unknown IDs, >20 IDs, P1 price/area filters).
+        List<String> tooManyIds = new ArrayList<>();
+        for (int i = 1; i <= 21; i++) {
+            tooManyIds.add("id-" + i);
+        }
+        String overLimit = String.join(",", tooManyIds);
+        for (MockHttpServletRequestBuilder invalid : List.of(
+                get("/api/places").param("minRating", "0.9"),
+                get("/api/places").param("minRating", "5.1"),
+                get("/api/places").param("minRating", "NaN"),
+                get("/api/places").param("minRating", "Infinity"),
+                get("/api/places").param("minRating", "abc"),
+                get("/api/places").param("minRating", "3").param("minRating", "4"),
+                get("/api/places").param("amenityIds", "wifi,wifi"),
+                get("/api/places").param("amenityIds", "wifi").param("amenityIds", "wifi"),
+                get("/api/places").param("amenityIds", ""),
+                get("/api/places").param("amenityIds", "swimming-pool"),
+                get("/api/places").param("amenityIds", overLimit),
+                get("/api/places").param("attributeIds", "drink-quality,drink-quality"),
+                get("/api/places").param("attributeIds", ""),
+                get("/api/places").param("attributeIds", "nonexistent-attr"),
+                get("/api/places").param("attributeIds", overLimit),
+                get("/api/places").param("categoryId", "cafe").param("categoryId", "restaurant-food"),
+                get("/api/places").param("priceLevel", "2"),
+                get("/api/places").param("minPrice", "20000"),
+                get("/api/places").param("maxPrice", "100000"),
+                get("/api/places").param("area", "quan-1"),
+                get("/api/places").param("district", "q1"),
+                get("/api/places").param("ward", "p1"),
+                get("/api/places").param("radius", "5"))) {
+            mvc.perform(invalid).andExpect(status().isBadRequest());
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
     private String createReview(String author, String placeId, String visibility, int authorScore,
                                 Map<String, Integer> attributes, List<String> mediaIds, String key) throws Exception {
+        return createReviewInternal(author, placeId, visibility, authorScore, "Đánh giá thực tế PB-30", attributes, mediaIds, key);
+    }
+
+    private String createReviewWithContent(String author, String placeId, String visibility, int authorScore,
+                                           String content, Map<String, Integer> attributes, String key) throws Exception {
+        return createReviewInternal(author, placeId, visibility, authorScore, content, attributes, List.of(), key);
+    }
+
+    private String createReviewInternal(String author, String placeId, String visibility, int authorScore,
+                                        String content, Map<String, Integer> attributes, List<String> mediaIds,
+                                        String key) throws Exception {
         var review = new LinkedHashMap<String, Object>();
         review.put("authorScore", authorScore);
         if (!attributes.isEmpty()) {
@@ -772,7 +1100,7 @@ class Pb30RatingAttributePrivacyAcceptancePostgresTest {
         payload.put("postType", "REVIEW");
         payload.put("visibility", visibility);
         payload.put("placeId", placeId);
-        payload.put("content", "Đánh giá thực tế PB-30");
+        payload.put("content", content);
         if (!mediaIds.isEmpty()) {
             payload.put("mediaIds", mediaIds);
         }
@@ -782,6 +1110,26 @@ class Pb30RatingAttributePrivacyAcceptancePostgresTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(payload))))
                 .andExpect(status().isCreated())).path("postId").asText();
+    }
+
+    private void declareAmenities(String placeId, String fanpageId, String managerId, List<String> amenityIds)
+            throws Exception {
+        String body = mapper.writeValueAsString(Map.of("amenityIds", amenityIds));
+        mvc.perform(asUser(managerId, put("/api/places/" + placeId + "/self-declared")
+                        .header("X-Fanpage-Id", fanpageId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body)))
+                .andExpect(status().isOk());
+    }
+
+    private JsonNode searchPlaces(MockHttpServletRequestBuilder request) throws Exception {
+        return data(mvc.perform(request).andExpect(status().isOk()));
+    }
+
+    private static List<String> placeIds(JsonNode page) {
+        List<String> ids = new ArrayList<>();
+        page.path("content").forEach(place -> ids.add(place.path("id").asText()));
+        return ids;
     }
 
     private String createShare(String author, String placeId, String visibility, List<String> mediaIds, String key) throws Exception {
