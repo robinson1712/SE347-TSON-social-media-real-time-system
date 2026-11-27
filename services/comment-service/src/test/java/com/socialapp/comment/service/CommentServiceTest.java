@@ -239,6 +239,8 @@ class CommentServiceTest {
         ArgumentCaptor<CommentCreatedEvent> captor = ArgumentCaptor.forClass(CommentCreatedEvent.class);
         verify(kafkaTemplate).send(eq(KafkaTopics.COMMENT_CREATED), eq(saved.id()), captor.capture());
         assertThat(captor.getValue().parentCommentId()).isEqualTo("parent-comment-1");
+        // PB-65: the reply carries its parent's author so that person can be notified.
+        assertThat(captor.getValue().parentAuthorId()).isEqualTo("parent-author");
     }
 
     @Test

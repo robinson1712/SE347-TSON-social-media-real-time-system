@@ -35,6 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -197,6 +198,37 @@ class FanpageVerificationServiceTest {
 
     private static List<EvidenceInput> cafeEvidence() {
         return List.of(new EvidenceInput(EvidenceKind.SPACE, "m-" + System.nanoTime()), new EvidenceInput(EvidenceKind.MENU, "m-menu"));
+    }
+
+    @Test
+    void pb34_chatAccessRequiresOfficialFanpageAndManagerRole() {
+        when(officials.existsByFanpageId("page-a")).thenReturn(true);
+        when(officials.existsByFanpageId("page-u")).thenReturn(false);
+        role("page-a", "owner-a", AdminRole.OWNER);
+        role("page-u", "owner-u", AdminRole.OWNER);
+
+        assertThat(service.chatAccess("page-a", "owner-a")).isEqualTo(new FanpageVerificationService.ChatAccess(true, true));
+        role("page-a", "editor-a", AdminRole.EDITOR);
+        assertThat(service.chatAccess("page-a", "editor-a").manager()).isTrue();
+        assertThat(service.chatAccess("page-a", "stranger").manager()).isFalse();
+        // An unverified Fanpage never gets a chat sender, whatever the caller's role.
+        assertThat(service.chatAccess("page-u", "owner-u")).isEqualTo(new FanpageVerificationService.ChatAccess(false, false));
+        assertThat(service.chatAccess("", "owner-a").official()).isFalse();
+    }
+
+    @Test
+    void pb34_chatManagersListsCurrentManagersOfOfficialFanpageOnly() {
+        when(officials.existsByFanpageId("page-a")).thenReturn(true);
+        when(officials.existsByFanpageId("page-u")).thenReturn(false);
+        when(admins.findByPageIdAndRoleIn(eq("page-a"), any())).thenReturn(List.of(
+                PageAdmin.builder().pageId("page-a").userId("owner-a").role(AdminRole.OWNER).build(),
+                PageAdmin.builder().pageId("page-a").userId("editor-a").role(AdminRole.EDITOR).build()));
+
+        assertThat(service.chatManagers("page-a")).containsExactly("owner-a", "editor-a");
+        // Not Official: nobody receives the Fanpage's chats, and fanpage roles are not even read.
+        assertThat(service.chatManagers("page-u")).isEmpty();
+        assertThat(service.chatManagers(" ")).isEmpty();
+        verify(admins, never()).findByPageIdAndRoleIn(eq("page-u"), any());
     }
 
     private void role(String page, String user, AdminRole role) {

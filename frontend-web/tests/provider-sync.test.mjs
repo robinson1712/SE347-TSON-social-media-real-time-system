@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import ts from 'typescript';
 import * as adapters from '../src/lib/adapters.ts';
 import * as relationships from '../src/lib/relationships.ts';
+import * as savedPosts from '../src/lib/saved-posts.ts';
 import { ApiError, SessionChangedError } from '../src/lib/api-client.ts';
 
 // Execute the actual hook with controlled HTTP/socket scheduling. Only expose
@@ -37,7 +38,7 @@ function harness() {
     + '\nexport { useSocialState };';
   const exports = {};
   runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
-    exports, require: name => name === 'react' ? hooks : name.includes('api-client') ? { api, ApiError, SessionChangedError } : name.includes('adapters') ? adapters : name.includes('relationships') ? relationships : name.includes('realtime') ? { StompConnection: Socket } : {},
+    exports, require: name => name === 'react' ? hooks : name.includes('api-client') ? { api, ApiError, SessionChangedError } : name.includes('adapters') ? adapters : name.includes('relationships') ? relationships : name.includes('saved-posts') ? savedPosts : name.includes('realtime') ? { StompConnection: Socket } : {},
     window: { location: { pathname: '/messages/friend', origin: 'http://localhost' } }, process: { env: {} }, URL, URLSearchParams,
     setTimeout: (...args) => { const timer = setTimeout(...args); timer.unref(); return timer; }, clearTimeout,
     setInterval: () => 1, clearInterval,
@@ -199,4 +200,150 @@ test('PB-28: loadProfile reconciles stale cached FRIENDS posts when backend stop
   isFriend = false;
   await h.render().loadProfile('user-b');
   assert.deepEqual(Array.from(h.render().posts, p => p.id), ['b-pub']);
+});
+
+test('PB-66 AC5: toggleSave keeps server truth on failure, reconciles lost responses, and never fabricates saved state', async () => {
+  const h = harness();
+  let serverSaved = false;
+  let failSave = 'http-500';
+  h.setRequest((path, options, previous) => {
+    if (path === '/api/saved' && options?.method === 'PUT') {
+      if (failSave === 'http-500') throw new ApiError('Server error', 500);
+      if (failSave === 'drop-after-commit') {
+        serverSaved = true;
+        throw new ApiError('Connection lost', 0);
+      }
+      serverSaved = true;
+      return { id: 'saved-1', targetType: 'POST', targetId: 'post-1', userId: 'self' };
+    }
+    if (path.startsWith('/api/saved/me')) {
+      return serverSaved ? { id: 'saved-1', targetType: 'POST', targetId: 'post-1', userId: 'self' } : null;
+    }
+    if (path.startsWith('/api/saved?') && options?.method === 'DELETE') {
+      serverSaved = false;
+      return null;
+    }
+    return previous(path, options);
+  });
+
+  // HTTP 500: must not mark post-1 saved optimistically.
+  await assert.rejects(() => h.render().toggleSave('post-1', true), err => err instanceof ApiError && err.status === 500);
+  assert.deepEqual(Array.from(h.render().saved), []);
+
+  // Lost response after server commit (status 0): throws error (no fake success) AND reconciles with GET /api/saved/me.
+  failSave = 'drop-after-commit';
+  await assert.rejects(() => h.render().toggleSave('post-1', true), err => err instanceof ApiError && err.status === 0);
+  assert.deepEqual(Array.from(h.render().saved), ['post-1']);
+
+  // Full offline (both unsave and reconcile fail): keeps previous confirmed state ['post-1'] without faking success.
+  let offline = true;
+  h.setRequest((path, options, previous) => {
+    if (offline && path.startsWith('/api/saved')) throw new ApiError('Offline', 0);
+    return previous(path, options);
+  });
+  await assert.rejects(() => h.render().toggleSave('post-1', false), err => err instanceof ApiError && err.status === 0);
+  assert.deepEqual(Array.from(h.render().saved), ['post-1']);
+  offline = false;
+
+  // Confirmed unsave clears saved list.
+  failSave = '';
+  const confirmed = await h.render().toggleSave('post-1', false);
+  assert.equal(confirmed, false);
+  assert.deepEqual(Array.from(h.render().saved), []);
+});
+
+test('PB-66 AC4: loadSavedPosts drops revoked posts omitted by backend and loadPost evicts 404/403 from cache', async () => {
+  const h = harness();
+  let canSeeFriends = true;
+  h.setRequest((path, options, previous) => {
+    if (path.startsWith('/api/saved/mine')) {
+      const content = [{ id: 's-1', targetType: 'POST', targetId: 'pub-1', userId: 'self' }];
+      if (canSeeFriends) content.unshift({ id: 's-2', targetType: 'POST', targetId: 'fri-1', userId: 'self' });
+      return { content, last: true };
+    }
+    if (path.startsWith('/api/posts/batch')) {
+      const items = [{ id: 'pub-1', authorId: 'user-b', content: 'Public', privacy: 'PUBLIC', createdAt: '2026-10-25T00:00:00Z' }];
+      if (canSeeFriends) items.push({ id: 'fri-1', authorId: 'user-b', content: 'Friends', privacy: 'FRIENDS', createdAt: '2026-10-25T00:00:00Z' });
+      return items;
+    }
+    if (path === '/api/posts/fri-1') {
+      if (!canSeeFriends) throw new ApiError('Post not found', 404);
+      return { id: 'fri-1', authorId: 'user-b', content: 'Friends', privacy: 'FRIENDS', createdAt: '2026-10-25T00:00:00Z' };
+    }
+    if (path.startsWith('/api/reactions/me')) return null;
+    return previous(path, options);
+  });
+
+  await h.render().loadSavedPosts();
+  assert.deepEqual(Array.from(h.render().saved), ['fri-1', 'pub-1']);
+
+  canSeeFriends = false;
+  await h.render().loadSavedPosts();
+  assert.deepEqual(Array.from(h.render().saved), ['pub-1']);
+
+  await assert.rejects(() => h.render().loadPost('fri-1'), err => err instanceof ApiError && err.status === 404);
+  assert.equal(h.render().posts.some(p => p.id === 'fri-1'), false);
+  assert.equal(h.render().saved.includes('fri-1'), false);
+});
+
+test('PB-66: saved list paginates via hasMoreSaved and preserves state when GET /api/saved/mine returns 503', async () => {
+  const h = harness();
+  let fail503 = false;
+  h.setRequest((path, options, previous) => {
+    if (path.startsWith('/api/saved/mine')) {
+      if (fail503) throw new ApiError('Unable to verify saved item visibility right now; please retry', 503);
+      const params = new URL(path, 'http://localhost').searchParams;
+      const page = Number(params.get('page') || 0);
+      if (page === 0) {
+        return {
+          content: [
+            { id: 's-3', targetType: 'POST', targetId: 'post-3', userId: 'self' },
+            { id: 's-2', targetType: 'POST', targetId: 'post-2', userId: 'self' },
+          ],
+          page: 0,
+          size: 20,
+          totalElements: 3,
+          totalPages: 2,
+          last: false,
+        };
+      }
+      return {
+        content: [{ id: 's-1', targetType: 'POST', targetId: 'post-1', userId: 'self' }],
+        page: 1,
+        size: 20,
+        totalElements: 3,
+        totalPages: 2,
+        last: true,
+      };
+    }
+    if (path.startsWith('/api/posts/batch')) {
+      const ids = (new URL(path, 'http://localhost').searchParams.get('ids') || '').split(',').filter(Boolean);
+      return ids.map(id => ({ id, authorId: 'user-b', content: `Post ${id}`, privacy: 'PUBLIC', createdAt: '2026-10-25T00:00:00Z' }));
+    }
+    if (path.startsWith('/api/reactions/me')) return null;
+    return previous(path, options);
+  });
+
+  // Page 0 loads without crawling page 1 eagerly.
+  await h.render().loadSavedPosts();
+  assert.deepEqual(Array.from(h.render().saved), ['post-3', 'post-2']);
+  assert.equal(h.render().hasMoreSaved, true);
+  assert.equal(h.calls.filter(([path]) => path.startsWith('/api/saved/mine')).length, 1);
+
+  // 503 during loadMoreSavedPosts keeps page 0 intact and allows retrying page 1.
+  fail503 = true;
+  await assert.rejects(() => h.render().loadMoreSavedPosts(), err => err instanceof ApiError && err.status === 503);
+  assert.deepEqual(Array.from(h.render().saved), ['post-3', 'post-2']);
+  assert.equal(h.render().hasMoreSaved, true);
+
+  // Retry succeeds and appends page 1, clearing hasMoreSaved when last=true.
+  fail503 = false;
+  await h.render().loadMoreSavedPosts();
+  assert.deepEqual(Array.from(h.render().saved), ['post-3', 'post-2', 'post-1']);
+  assert.equal(h.render().hasMoreSaved, false);
+
+  // 503 during full reload does not wipe already-confirmed saved IDs.
+  fail503 = true;
+  await assert.rejects(() => h.render().loadSavedPosts(), err => err instanceof ApiError && err.status === 503);
+  assert.deepEqual(Array.from(h.render().saved), ['post-3', 'post-2', 'post-1']);
 });

@@ -22,7 +22,9 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class ChatStompInboundGuard implements ChannelInterceptor {
 
-    private static final String MESSAGE_DESTINATION = "/user/queue/messages";
+    /** Messages, refused sends (PB-34) and chat request updates (PB-34). */
+    private static final java.util.Set<String> SUBSCRIBABLE_DESTINATIONS =
+            java.util.Set.of("/user/queue/messages", "/user/queue/errors", "/user/queue/chat-requests");
     private static final String SEND_DESTINATION = "/app/chat.send";
 
     @Value("${stomp.limits.max-frame-bytes:65536}")
@@ -65,7 +67,7 @@ public class ChatStompInboundGuard implements ChannelInterceptor {
             }
         } else if (command == StompCommand.SUBSCRIBE) {
             requireConnected(sessionId, actorId);
-            if (!MESSAGE_DESTINATION.equals(accessor.getDestination())) {
+            if (!SUBSCRIBABLE_DESTINATIONS.contains(accessor.getDestination())) {
                 throw rejected("Unsupported STOMP subscription destination");
             }
             registerSubscription(sessionId, accessor.getSubscriptionId(), accessor.getDestination());

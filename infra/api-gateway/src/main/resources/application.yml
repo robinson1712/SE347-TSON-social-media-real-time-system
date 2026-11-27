@@ -55,8 +55,20 @@ spring:
         - id: place-read
           uri: lb://POST-SERVICE
           predicates:
-            - Path=/api/categories,/api/categories/{id}/attributes,/api/places,/api/places/{id},/api/places/{id}/posts,/api/places/{id}/rating,/api/places/{id}/attributes
+            - Path=/api/categories,/api/categories/{id}/attributes,/api/places,/api/places/{id},/api/places/{id}/posts,/api/places/{id}/rating,/api/places/{id}/attributes,/api/places/{id}/self-declared
             - Method=GET
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: ${RATE_LIMIT_REPLENISH:20}
+                redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:40}
+                key-resolver: "#{@userOrIpKeyResolver}"
+        # PB-32 AC6: Official Fanpage self-declared info (hours, menu, amenities). Auth required.
+        - id: place-self-declared-write
+          uri: lb://POST-SERVICE
+          predicates:
+            - Path=/api/places/{id}/self-declared
+            - Method=PUT
           filters:
             - name: RequestRateLimiter
               args:

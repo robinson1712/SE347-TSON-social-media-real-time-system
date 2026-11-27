@@ -14,5 +14,9 @@ public enum NotificationType {
     PLACE_PROPOSAL_APPROVED,
     PLACE_PROPOSAL_REJECTED,
     PENDING_POST_PUBLISHED,
-    PENDING_POST_DISCARDED
+    PENDING_POST_DISCARDED,
+    /** PB-65: a stranger or an Official Fanpage asked to message you. */
+    CHAT_REQUEST,
+    /** PB-65: your chat request was accepted. */
+    CHAT_REQUEST_ACCEPTED
 }

@@ -38,9 +38,14 @@ public class ChatController {
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(conversation));
     }
 
+    /** The caller's conversations, or with {@code fanpageId} the inbox of a Fanpage the caller manages now (PB-34). */
     @GetMapping("/conversations")
-    public ResponseEntity<ApiResponse<List<Conversation>>> getConversations() {
-        return ResponseEntity.ok(ApiResponse.success(chatService.getConversations(CurrentUserContext.getUserId())));
+    public ResponseEntity<ApiResponse<List<Conversation>>> getConversations(
+            @RequestParam(required = false) String fanpageId) {
+        String userId = CurrentUserContext.getUserId();
+        return ResponseEntity.ok(ApiResponse.success(fanpageId == null || fanpageId.isBlank()
+                ? chatService.getConversations(userId)
+                : chatService.getFanpageConversations(fanpageId, userId)));
     }
 
     @GetMapping("/conversations/{id}/messages")

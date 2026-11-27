@@ -9,3 +9,5 @@ content-removed-events
 post-tagged-events
 follow-events
 admin-audit-events
+place-proposal-notification-events
+chat-request-events

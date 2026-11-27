@@ -3,6 +3,7 @@ package com.socialapp.fanpage.service;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.event.PageEvent;
 import com.socialapp.common.exception.BadRequestException;
+import com.socialapp.common.exception.CodedApiException;
 import com.socialapp.common.exception.ConflictException;
 import com.socialapp.common.exception.ForbiddenException;
 import com.socialapp.common.exception.ResourceNotFoundException;
@@ -27,6 +28,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.kafka.core.KafkaTemplate;
 
 import java.util.List;
@@ -368,31 +370,146 @@ class FanpageServiceTest {
         verify(pageAdminRepository, never()).countByPageIdAndRole(anyString(), any());
     }
 
+    /** PB-32 AC2: the owner row is never removed through the Fanpage API, not even by the owner. */
     @Test
-    void removeAdmin_lastRemainingOwner_throwsBadRequest() {
+    void removeAdmin_ownerRow_isPermissionDenied() {
         CurrentUserContext.setForTests("owner-1", List.of("USER"));
         PageAdmin ownerRow = existingAdmin("page-1", "owner-1", AdminRole.OWNER);
         when(pageAdminRepository.findByPageIdAndUserId("page-1", "owner-1")).thenReturn(Optional.of(ownerRow));
-        when(pageAdminRepository.countByPageIdAndRole("page-1", AdminRole.OWNER)).thenReturn(1L);
 
         assertThatThrownBy(() -> fanpageService.removeAdmin("page-1", "owner-1"))
-                .isInstanceOf(BadRequestException.class);
+                .isInstanceOf(CodedApiException.class)
+                .extracting("code").isEqualTo("PERMISSION_DENIED");
 
         verify(pageAdminRepository, never()).delete(any());
     }
 
     @Test
-    void removeAdmin_ownerWithCoOwners_isAllowed() {
-        CurrentUserContext.setForTests("owner-1", List.of("USER"));
+    void removeAdmin_adminRemovingOwner_isPermissionDenied() {
+        CurrentUserContext.setForTests("admin-1", List.of("USER"));
+        when(pageAdminRepository.findByPageIdAndUserId("page-1", "admin-1"))
+                .thenReturn(Optional.of(existingAdmin("page-1", "admin-1", AdminRole.ADMIN)));
         PageAdmin ownerRow = existingAdmin("page-1", "owner-1", AdminRole.OWNER);
         when(pageAdminRepository.findByPageIdAndUserId("page-1", "owner-1")).thenReturn(Optional.of(ownerRow));
-        PageAdmin secondOwner = existingAdmin("page-1", "owner-2", AdminRole.OWNER);
-        when(pageAdminRepository.findByPageIdAndUserId("page-1", "owner-2")).thenReturn(Optional.of(secondOwner));
-        when(pageAdminRepository.countByPageIdAndRole("page-1", AdminRole.OWNER)).thenReturn(2L);
 
-        fanpageService.removeAdmin("page-1", "owner-2");
+        assertThatThrownBy(() -> fanpageService.removeAdmin("page-1", "owner-1"))
+                .isInstanceOf(CodedApiException.class)
+                .satisfies(ex -> assertThat(((CodedApiException) ex).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
 
-        verify(pageAdminRepository).delete(secondOwner);
+        verify(pageAdminRepository, never()).delete(any());
+    }
+
+    @Test
+    void removeAdmin_adminRemovingAnotherAdmin_isPermissionDenied() {
+        CurrentUserContext.setForTests("admin-1", List.of("USER"));
+        when(pageAdminRepository.findByPageIdAndUserId("page-1", "admin-1"))
+                .thenReturn(Optional.of(existingAdmin("page-1", "admin-1", AdminRole.ADMIN)));
+        when(pageAdminRepository.findByPageIdAndUserId("page-1", "admin-2"))
+                .thenReturn(Optional.of(existingAdmin("page-1", "admin-2", AdminRole.ADMIN)));
+
+        assertThatThrownBy(() -> fanpageService.removeAdmin("page-1", "admin-2"))
+                .isInstanceOf(CodedApiException.class);
+
+        verify(pageAdminRepository, never()).delete(any());
+    }
+
+    @Test
+    void removeAdmin_adminRemovingEditor_isAllowed() {
+        CurrentUserContext.setForTests("admin-1", List.of("USER"));
+        when(pageAdminRepository.findByPageIdAndUserId("page-1", "admin-1"))
+                .thenReturn(Optional.of(existingAdmin("page-1", "admin-1", AdminRole.ADMIN)));
+        PageAdmin editor = existingAdmin("page-1", "editor-1", AdminRole.EDITOR);
+        when(pageAdminRepository.findByPageIdAndUserId("page-1", "editor-1")).thenReturn(Optional.of(editor));
+
+        fanpageService.removeAdmin("page-1", "editor-1");
+
+        verify(pageAdminRepository).delete(editor);
+    }
+
+    @Test
+    void removeAdmin_editorLeavingThemselves_isAllowed() {
+        CurrentUserContext.setForTests("editor-1", List.of("USER"));
+        PageAdmin editor = existingAdmin("page-1", "editor-1", AdminRole.EDITOR);
+        when(pageAdminRepository.findByPageIdAndUserId("page-1", "editor-1")).thenReturn(Optional.of(editor));
+
+        fanpageService.removeAdmin("page-1", "editor-1");
+
+        verify(pageAdminRepository).delete(editor);
+    }
+
+    // ---------- PB-32 AC2: no escalation to OWNER ----------
+
+    @Test
+    void addOrUpdateAdmin_adminPromotingSelfToOwner_isPermissionDeniedAndOwnerUnchanged() {
+        CurrentUserContext.setForTests("admin-1", List.of("USER"));
+        PageAdmin adminRow = existingAdmin("page-1", "admin-1", AdminRole.ADMIN);
+        when(pageAdminRepository.findByPageIdAndUserId("page-1", "admin-1")).thenReturn(Optional.of(adminRow));
+        when(fanpageRepository.findById("page-1")).thenReturn(Optional.of(existingPage("page-1", "owner-1", 0)));
+
+        assertThatThrownBy(() -> fanpageService.addOrUpdateAdmin("page-1", new AddAdminRequest("admin-1", AdminRole.OWNER)))
+                .isInstanceOf(CodedApiException.class)
+                .satisfies(ex -> {
+                    assertThat(((CodedApiException) ex).getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                    assertThat(((CodedApiException) ex).getCode()).isEqualTo("PERMISSION_DENIED");
+                });
+
+        assertThat(adminRow.getRole()).isEqualTo(AdminRole.ADMIN);
+        verify(pageAdminRepository, never()).save(any());
+    }
+
+    @Test
+    void addOrUpdateAdmin_ownerGrantingOwner_isPermissionDenied() {
+        CurrentUserContext.setForTests("owner-1", List.of("USER"));
+        when(pageAdminRepository.findByPageIdAndUserId("page-1", "owner-1"))
+                .thenReturn(Optional.of(existingAdmin("page-1", "owner-1", AdminRole.OWNER)));
+        when(fanpageRepository.findById("page-1")).thenReturn(Optional.of(existingPage("page-1", "owner-1", 0)));
+
+        assertThatThrownBy(() -> fanpageService.addOrUpdateAdmin("page-1", new AddAdminRequest("friend-1", AdminRole.OWNER)))
+                .isInstanceOf(CodedApiException.class);
+        verify(pageAdminRepository, never()).save(any());
+    }
+
+    @Test
+    void addOrUpdateAdmin_adminDemotingOwner_isPermissionDenied() {
+        CurrentUserContext.setForTests("admin-1", List.of("USER"));
+        when(pageAdminRepository.findByPageIdAndUserId("page-1", "admin-1"))
+                .thenReturn(Optional.of(existingAdmin("page-1", "admin-1", AdminRole.ADMIN)));
+        when(fanpageRepository.findById("page-1")).thenReturn(Optional.of(existingPage("page-1", "owner-1", 0)));
+        PageAdmin ownerRow = existingAdmin("page-1", "owner-1", AdminRole.OWNER);
+        when(pageAdminRepository.findByPageIdAndUserId("page-1", "owner-1")).thenReturn(Optional.of(ownerRow));
+
+        assertThatThrownBy(() -> fanpageService.addOrUpdateAdmin("page-1", new AddAdminRequest("owner-1", AdminRole.EDITOR)))
+                .isInstanceOf(CodedApiException.class);
+        assertThat(ownerRow.getRole()).isEqualTo(AdminRole.OWNER);
+        verify(pageAdminRepository, never()).save(any());
+    }
+
+    @Test
+    void addOrUpdateAdmin_adminGrantingAdmin_isPermissionDenied() {
+        CurrentUserContext.setForTests("admin-1", List.of("USER"));
+        when(pageAdminRepository.findByPageIdAndUserId("page-1", "admin-1"))
+                .thenReturn(Optional.of(existingAdmin("page-1", "admin-1", AdminRole.ADMIN)));
+        when(fanpageRepository.findById("page-1")).thenReturn(Optional.of(existingPage("page-1", "owner-1", 0)));
+        when(pageAdminRepository.findByPageIdAndUserId("page-1", "editor-1"))
+                .thenReturn(Optional.of(existingAdmin("page-1", "editor-1", AdminRole.EDITOR)));
+
+        assertThatThrownBy(() -> fanpageService.addOrUpdateAdmin("page-1", new AddAdminRequest("editor-1", AdminRole.ADMIN)))
+                .isInstanceOf(CodedApiException.class);
+        verify(pageAdminRepository, never()).save(any());
+    }
+
+    @Test
+    void addOrUpdateAdmin_adminAddingEditor_isAllowed() {
+        CurrentUserContext.setForTests("admin-1", List.of("USER"));
+        when(pageAdminRepository.findByPageIdAndUserId("page-1", "admin-1"))
+                .thenReturn(Optional.of(existingAdmin("page-1", "admin-1", AdminRole.ADMIN)));
+        when(fanpageRepository.findById("page-1")).thenReturn(Optional.of(existingPage("page-1", "owner-1", 0)));
+        when(pageAdminRepository.findByPageIdAndUserId("page-1", "new-editor")).thenReturn(Optional.empty());
+        when(pageAdminRepository.save(any(PageAdmin.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        PageAdmin result = fanpageService.addOrUpdateAdmin("page-1", new AddAdminRequest("new-editor", AdminRole.EDITOR));
+
+        assertThat(result.getRole()).isEqualTo(AdminRole.EDITOR);
     }
 
     @Test

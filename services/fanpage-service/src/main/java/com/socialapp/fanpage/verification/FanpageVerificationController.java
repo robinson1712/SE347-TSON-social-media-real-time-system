@@ -69,6 +69,18 @@ public class FanpageVerificationController {
         return verifications.placeAccess(fanpageId, placeId, userId);
     }
 
+    /** Private network only; chat-service checks it before a Fanpage chat request is created or accepted (PB-34). */
+    @GetMapping("/internal/fanpages/{fanpageId}/chat-access")
+    public FanpageVerificationService.ChatAccess chatAccess(@PathVariable String fanpageId, @RequestParam String userId) {
+        return verifications.chatAccess(fanpageId, userId);
+    }
+
+    /** Private network only; chat-service delivers new Fanpage messages to these users (PB-34). */
+    @GetMapping("/internal/fanpages/{fanpageId}/chat-managers")
+    public java.util.List<String> chatManagers(@PathVariable String fanpageId) {
+        return verifications.chatManagers(fanpageId);
+    }
+
     private static PageRequest paging(int page, int size) {
         if (page < 0 || size < 1 || size > 100) throw new com.socialapp.common.exception.BadRequestException("Invalid pagination");
         return PageRequest.of(page, size);

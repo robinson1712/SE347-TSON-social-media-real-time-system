@@ -47,7 +47,8 @@ public class FollowService {
             return;
         }
         followRepository.save(Follow.builder().followerId(currentUserId).followeeId(targetId).build());
-        kafkaTemplate.send(KafkaTopics.FOLLOW, new FollowEvent(currentUserId, targetId, Instant.now()));
+        FollowEvent event = new FollowEvent(currentUserId, targetId, Instant.now());
+        com.socialapp.user.kafka.AfterCommit.run(() -> kafkaTemplate.send(KafkaTopics.FOLLOW, event));
     }
 
     @Transactional

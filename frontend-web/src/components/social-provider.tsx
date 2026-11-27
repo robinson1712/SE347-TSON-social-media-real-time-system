@@ -6,11 +6,13 @@ import { commentErrorMessage, commentTargetOwnerId, isOutcomeUnknown } from "@/l
 import { normalizePostDto, toComment, toFeedPage, toMessage, toPerson, toPost } from "@/lib/adapters";
 import { buildPlaceLinkedPost, buildSharePatch, buildVisibilityPatch, placeLinkedErrorMessage, type PlaceLinkedCreated, type PlaceTarget, type PostKind, type PostVisibility, type ReviewAttributeDraft } from "@/lib/place-post";
 import { StompConnection } from "@/lib/realtime";
-import type { CommentDto, ConversationDto, FeedPageDto, FollowStatusDto, FriendshipDto, FriendshipStatusDto, MessageDto, NotificationDto, PageDto, PlaceDto, PlaceLinkedPostDto, PostDto, ProfileDto } from "@/lib/backend";
+import type { CommentDto, ConversationDto, FeedPageDto, FollowStatusDto, FriendshipDto, FriendshipStatusDto, MessageDto, NotificationDto, PageDto, PlaceDto, PlaceLinkedPostDto, PostDto, ProfileDto, SavedItemDto } from "@/lib/backend";
 import type { Attachment, ComposerDraft, Conversation, Message, Person, Post, Preview } from "@/lib/types";
 import { canViewPostByRelationship, isBlockedRelation, type RelationshipMap } from "@/lib/relationships";
+import { applyConfirmedSavedState, extractSavedPostIds, hasNextSavedPage, isSavedAccessRevoked, isSavedOutcomeUnknown, reconcileSavedIds, savedActionErrorMessage } from "@/lib/saved-posts";
 
 const FEED_PAGE_SIZE = 20;
+const SAVED_PAGE_SIZE = 20;
 /** A page can be empty after permission filtering while later pages still hold readable posts. */
 const FEED_EMPTY_PAGE_SKIP_LIMIT = 5;
 
@@ -41,7 +43,18 @@ function useSocialState(session: Session | null) {
   const [conversations, setConversations] = useState<Record<string, Conversation>>({});
   const [friends, setFriends] = useState<string[]>([]), [requests, setRequests] = useState<string[]>([]), [following, setFollowing] = useState<string[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]), [relationships, setRelationships] = useState<RelationshipMap>({});
-  const [saved, setSaved] = useState<string[]>([]);
+  const [saved, setSavedState] = useState<string[]>([]);
+  const [hasMoreSaved, setHasMoreSaved] = useState(false);
+  const savedRef = useRef<string[]>([]);
+  const savedPage = useRef(0);
+  const savedPending = useRef(false);
+  const setSaved = useCallback((next: string[] | ((current: string[]) => string[])) => {
+    setSavedState(current => {
+      const resolved = typeof next === "function" ? next(current) : next;
+      savedRef.current = resolved;
+      return resolved;
+    });
+  }, []);
   const [notifications, setNotifications] = useState<NotificationView[]>([]);
   const [preferences, setPreferences] = useState({ audience: "Public", notifications: true });
   const [theme, setTheme] = useState(() => {
@@ -152,9 +165,67 @@ function useSocialState(session: Session | null) {
     setPosts(current => current.map(post => post.id === postId ? { ...post, comments, commentCount: comments.length } : post));
   }), [perform, ensureProfiles]);
   const loadPost = useCallback((id: string) => perform(async () => {
-    const post = await api.request<PostDto | PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(id)}`, { retryRateLimit: true });
-    await hydratePosts([post]);
-  }), [perform, hydratePosts]);
+    try {
+      const post = await api.request<PostDto | PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(id)}`, { retryRateLimit: true });
+      await hydratePosts([post]);
+    } catch (failure) {
+      if (failure instanceof ApiError && (failure.status === 403 || failure.status === 404)) {
+        setPosts(current => current.filter(post => post.id !== id));
+        setSaved(current => applyConfirmedSavedState(current, id, false));
+      }
+      throw failure;
+    }
+  }), [perform, hydratePosts, setSaved]);
+  const fetchSavedPage = useCallback(async (page: number) => {
+    const version = api.getVersion();
+    const response = await api.request<PageDto<SavedItemDto>>(`/api/saved/mine?${query({ page, size: SAVED_PAGE_SIZE })}`);
+    if (version !== api.getVersion()) throw new SessionChangedError();
+    const hasNext = hasNextSavedPage(response, page);
+    const orderedIds = extractSavedPostIds(response.content || []);
+    if (!orderedIds.length) {
+      return { ids: [] as string[], revokedIds: [] as string[], hydrated: [] as Post[], hasNext };
+    }
+    const fetched: PostDto[] = [];
+    for (let index = 0; index < orderedIds.length; index += 50) {
+      const chunk = orderedIds.slice(index, index + 50);
+      fetched.push(...await api.request<PostDto[]>(`/api/posts/batch?${query({ ids: chunk.join(",") })}`));
+    }
+    if (version !== api.getVersion()) throw new SessionChangedError();
+    const hydrated = await hydratePosts(fetched);
+    const readableIds = reconcileSavedIds(orderedIds, hydrated);
+    const readableSet = new Set(readableIds);
+    const revokedIds = orderedIds.filter(id => !readableSet.has(id));
+    return { ids: readableIds, revokedIds, hydrated, hasNext };
+  }, [hydratePosts]);
+  const loadSavedPosts = useCallback(async () => {
+    const { ids, revokedIds, hydrated, hasNext } = await fetchSavedPage(0);
+    if (revokedIds.length) {
+      const revokedSet = new Set(revokedIds);
+      setPosts(current => current.filter(post => !revokedSet.has(post.id)));
+    }
+    savedPage.current = 0;
+    setHasMoreSaved(hasNext);
+    setSaved(ids);
+    return hydrated;
+  }, [fetchSavedPage, setSaved]);
+  const loadMoreSavedPosts = useCallback(async () => {
+    if (savedPending.current || !hasMoreSaved) return [] as Post[];
+    savedPending.current = true;
+    try {
+      const nextPage = savedPage.current + 1;
+      const { ids, revokedIds, hydrated, hasNext } = await fetchSavedPage(nextPage);
+      if (revokedIds.length) {
+        const revokedSet = new Set(revokedIds);
+        setPosts(current => current.filter(post => !revokedSet.has(post.id)));
+      }
+      savedPage.current = nextPage;
+      setHasMoreSaved(hasNext);
+      setSaved(current => [...new Set([...current, ...ids])]);
+      return hydrated;
+    } finally {
+      savedPending.current = false;
+    }
+  }, [fetchSavedPage, hasMoreSaved, setSaved]);
   const loadProfile = useCallback((id: string) => perform(async () => {
     const version = api.getVersion(), selfId = api.getSession()?.accountId;
     const isOwn = !!selfId && id === selfId;
@@ -195,6 +266,7 @@ function useSocialState(session: Session | null) {
     setNotifications(data.map(item => {
       const other = item.targetId ? conversationIndex.current.get(item.targetId) : undefined;
       const href = item.type === "FRIEND_REQUEST" ? "/friends/requests" : item.type === "MESSAGE" ? other ? `/messages/${encodeURIComponent(other)}` : "/messages"
+        : item.type === "CHAT_REQUEST" || item.type === "CHAT_REQUEST_ACCEPTED" ? "/messages"
         : item.targetType === "POST" ? `/post/${encodeURIComponent(item.targetId || "")}`
         : item.targetType === "USER" ? `/profile/${encodeURIComponent(item.actorId || item.targetId || "")}` : "/notifications";
       return { id: item.id, actorId: item.actorId, name: profileCache.current.get(item.actorId || "")?.name || "Thông báo", href, text: item.message || item.type, detail: new Date(item.createdAt).toLocaleString("vi"), unread: !item.read };
@@ -231,7 +303,7 @@ function useSocialState(session: Session | null) {
       try {
         const result = await Promise.allSettled([
           api.request<ProfileDto>("/api/users/me", { retryRateLimit: true }), api.request<FeedPageDto | PostDto[]>(`/api/feed/me?page=0&size=${FEED_PAGE_SIZE}`), pages<ProfileDto>("/api/users/me/friends"), pages<FriendshipDto>("/api/users/me/friend-requests"),
-          api.request<{ profile: ProfileDto }[]>("/api/users/me/suggestions?limit=20"), pages<{ id: string; targetId: string; targetType: string }>("/api/saved/mine"), pages<ProfileDto>("/api/users/me/blocked"),
+          api.request<{ profile: ProfileDto }[]>("/api/users/me/suggestions?limit=20"), api.request<PageDto<SavedItemDto>>(`/api/saved/mine?page=0&size=${SAVED_PAGE_SIZE}`), pages<ProfileDto>("/api/users/me/blocked"),
         ] as const);
         if (version !== api.getVersion()) throw new SessionChangedError();
         if (result[0].status === "rejected") throw result[0].reason;
@@ -252,9 +324,24 @@ function useSocialState(session: Session | null) {
           return next;
         });
         await ensureProfiles(incoming.map(item => item.requesterId));
-        const savedItems = value(result[5], []).filter(item => item.targetType === "POST"); setSaved(savedItems.map(item => item.targetId));
         const feed = toFeedPage(value(result[1], []), FEED_PAGE_SIZE); await hydratePosts(feed.items); setFeedIds(feed.items.map(post => post.id)); feedPage.current = 0; setHasMoreFeed(feed.hasNext);
-        if (savedItems.length) await hydratePosts(await api.request<PostDto[]>(`/api/posts/batch?${query({ ids: savedItems.map(item => item.targetId).join(",") })}`));
+        if (result[5].status === "fulfilled") {
+          const savedResponse = result[5].value;
+          const orderedSavedIds = extractSavedPostIds(savedResponse.content || []);
+          savedPage.current = 0;
+          setHasMoreSaved(hasNextSavedPage(savedResponse, 0));
+          if (!orderedSavedIds.length) {
+            setSaved([]);
+          } else {
+            const fetchedSaved: PostDto[] = [];
+            for (let index = 0; index < orderedSavedIds.length; index += 50) {
+              const chunk = orderedSavedIds.slice(index, index + 50);
+              fetchedSaved.push(...await api.request<PostDto[]>(`/api/posts/batch?${query({ ids: chunk.join(",") })}`));
+            }
+            const hydratedSaved = await hydratePosts(fetchedSaved);
+            setSaved(reconcileSavedIds(orderedSavedIds, hydratedSaved));
+          }
+        }
         const extra = await Promise.allSettled([refreshNotifications(), loadConversations(),
           ...[...profileCache.current.keys()].filter(id => id !== self.id).map(id => syncRelationship(id)),
         ]);
@@ -263,7 +350,7 @@ function useSocialState(session: Session | null) {
       } catch (failure) { if (version === api.getVersion()) setError(failure instanceof Error ? failure.message : "Không tải được dữ liệu backend."); throw failure; }
       finally { if (version === api.getVersion()) setLoading(false); if (refreshPending.current?.version === version) refreshPending.current = null; }
     })(); refreshPending.current = { version, promise }; return promise;
-  }, [ensureProfiles, hydratePosts, refreshNotifications, loadConversations, syncRelationship]);
+  }, [ensureProfiles, hydratePosts, refreshNotifications, loadConversations, syncRelationship, setSaved]);
   const loadMoreFeed = useCallback(() => perform(async () => {
     if (feedPending.current) return;
     feedPending.current = true;
@@ -378,7 +465,7 @@ function useSocialState(session: Session | null) {
   const deletePost = useCallback((id: string) => perform(async () => {
     await api.request(`/api/posts/${encodeURIComponent(id)}`, { method: "DELETE" });
     setPosts(current => current.filter(post => post.id !== id)); setFeedIds(current => current.filter(post => post !== id)); setSaved(current => current.filter(post => post !== id));
-  }), [perform]);
+  }), [perform, setSaved]);
   const addComment = useCallback(async (postId: string, text: string, parentId?: string) => {
     const content = text.trim();
     // SHARE/REVIEW reads carry the owner as author.id, legacy posts as authorId; the backend
@@ -422,10 +509,49 @@ function useSocialState(session: Session | null) {
       writeToast("Đã lưu phản ứng. Tổng số sẽ được cập nhật khi tải lại.");
     }
   }), [perform]);
-  const toggleSave = useCallback((id: string) => perform(async () => {
-    const target = query({ targetType: "POST", targetId: id }), existing = await api.request<{ id: string } | undefined>(`/api/saved/me?${target}`);
-    await api.request(`/api/saved${existing ? `?${target}` : ""}`, { method: existing ? "DELETE" : "PUT", body: existing ? undefined : { targetType: "POST", targetId: id } }); setSaved(current => existing ? current.filter(post => post !== id) : [...new Set([...current, id])]);
-  }), [perform]);
+  const toggleSave = useCallback(async (id: string, desired?: boolean): Promise<boolean> => {
+    const targetSaved = desired ?? !savedRef.current.includes(id);
+    const target = query({ targetType: "POST", targetId: id });
+    const version = api.getVersion();
+    try {
+      if (targetSaved) {
+        await api.request<SavedItemDto>("/api/saved", { method: "PUT", body: { targetType: "POST", targetId: id } });
+      } else {
+        await api.request<void>(`/api/saved?${target}`, { method: "DELETE" });
+      }
+      if (version !== api.getVersion()) throw new SessionChangedError();
+      setSaved(current => applyConfirmedSavedState(current, id, targetSaved));
+      return targetSaved;
+    } catch (failure) {
+      if (failure instanceof SessionChangedError) throw failure;
+      if (version === api.getVersion()) {
+        if (isSavedAccessRevoked(failure)) {
+          setSaved(current => applyConfirmedSavedState(current, id, false));
+        } else if (isSavedOutcomeUnknown(failure)) {
+          // PB-66 AC5: when the network drops after sending, reconcile with the server
+          // without fabricating a local state or reporting fake success.
+          try {
+            const actual = await api.request<SavedItemDto | null | undefined>(`/api/saved/me?${target}`);
+            if (version === api.getVersion()) {
+              setSaved(current => applyConfirmedSavedState(current, id, Boolean(actual?.id)));
+            }
+          } catch (reconcileError) {
+            if (reconcileError instanceof SessionChangedError) throw reconcileError;
+            if (version === api.getVersion() && isSavedAccessRevoked(reconcileError)) {
+              setSaved(current => applyConfirmedSavedState(current, id, false));
+            }
+          }
+        }
+      }
+      const message = savedActionErrorMessage(failure, targetSaved);
+      writeToast(message);
+      throw new ApiError(
+        message,
+        failure instanceof ApiError ? failure.status : 0,
+        failure instanceof ApiError ? failure.code : undefined,
+      );
+    }
+  }, [setSaved]);
   const reportPost = useCallback((id: string, reason: string, details: string) => perform(async () => {
     await api.request("/api/moderation/reports", { method: "POST", body: { targetType: "POST", targetId: id, reason: ({ Spam: "SPAM", Harassment: "HARASSMENT", "Inappropriate content": "OTHER" } as Record<string, string>)[reason] || reason, description: details } });
   }), [perform]);
@@ -663,13 +789,13 @@ function useSocialState(session: Session | null) {
   return {
     session, ready, loading: loading || !!session && people[0].id !== session.accountId, error, refreshData, login, register, logout,
     people, self: people.find(person => person.id === session?.accountId) || emptySelf,
-    posts, feedPosts, hasMoreFeed, loadMoreFeed, conversations, friends, requests, following, saved,
+    posts, feedPosts, hasMoreFeed, loadMoreFeed, conversations, friends, requests, following, saved, hasMoreSaved,
     notifications, preferences, setPreferences, theme, setTheme,
     preview, setPreview, previewFocus, composerDraft, setComposerDraft, messageDrafts, setMessageDrafts,
     storageStatus: "Bản nháp/tùy chọn lưu theo tài khoản trên trình duyệt; dữ liệu nghiệp vụ lưu ở backend.", storageError,
     toast, setToast, shareFlight, clearShareFlight, chatConnected,
     createPost, updatePostVisibility, editPost, deletePost, addComment, loadComments, editComment, deleteComment, reactToPost, toggleSave, reportPost,
-    loadPost, loadProfile, searchPeople, updateProfile, updateAvatar, updateCover, toggleFollow, acceptFriend, declineFriend, requestFriend, removeFriend,
+    loadPost, loadSavedPosts, loadMoreSavedPosts, loadProfile, searchPeople, updateProfile, updateAvatar, updateCover, toggleFollow, acceptFriend, declineFriend, requestFriend, removeFriend,
     openConversation, sendMessage, sharePost, readNotifications,
     uploadMedia, trackObjectURL, releaseObjectURL,
     blocked, relationships, syncRelationship, cancelFriendRequest, blockUser, unblockUser,

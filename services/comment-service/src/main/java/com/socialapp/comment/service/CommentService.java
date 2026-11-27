@@ -58,8 +58,10 @@ public class CommentService {
                 request.targetType(), request.targetId(), authorId);
 
         String parentCommentId = blankToNull(request.parentCommentId());
+        String parentAuthorId = null;
         if (parentCommentId != null) {
             Comment parent = findActiveComment(parentCommentId);
+            parentAuthorId = parent.getAuthorId();
             if (parent.getTargetType() != request.targetType()
                     || !parent.getTargetId().equals(request.targetId())) {
                 throw new BadRequestException("Reply parent must belong to the same content target");
@@ -80,7 +82,7 @@ public class CommentService {
 
         CommentCreatedEvent event = new CommentCreatedEvent(
                 saved.getId(), saved.getTargetType().name(), saved.getTargetId(), saved.getAuthorId(),
-                saved.getTargetOwnerId(), saved.getParentCommentId(), Instant.now());
+                saved.getTargetOwnerId(), saved.getParentCommentId(), Instant.now(), parentAuthorId);
         kafkaTemplate.send(KafkaTopics.COMMENT_CREATED, saved.getId(), event);
 
         return CommentView.of(saved);

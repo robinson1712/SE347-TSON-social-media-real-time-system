@@ -2831,6 +2831,729 @@
         },
         "x-implementation-status": "implemented"
       }
+    },
+    "/api/reviews/{id}/fanpage-reply": {
+      "put": {
+        "tags": [
+          "Fanpage"
+        ],
+        "operationId": "upsertFanpageReviewReply",
+        "summary": "Official Fanpage phản hồi REVIEW đúng chi nhánh",
+        "description": "Tạo hoặc thay phản hồi chính thức (một phản hồi cho mỗi REVIEW PUBLISHED). Chỉ người quản lý Official Fanpage của Place chứa REVIEW; Fanpage của Place khác hoặc tài khoản không quản lý nhận 403 PERMISSION_DENIED; thiếu ngữ cảnh Fanpage nhận 400 FANPAGE_CONTEXT_REQUIRED; Place PERMANENTLY_CLOSED/RELOCATED nhận 409 PLACE_CLOSED. Không sửa nội dung, sao hay thuộc tính của REVIEW. Phản hồi hiển thị trong GET /api/places/{id}/posts dưới khóa officialReply, kể cả bản REVIEW FRIENDS ẩn danh cho người ngoài (không quyền tương tác).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "X-Fanpage-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "description": "Fanpage đang hành động. Backend xác minh caller quản trị Fanpage này và Fanpage là Official Fanpage của đúng Place; có thể gửi qua query actingFanpageId (hai giá trị phải trùng)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "content"
+                ],
+                "properties": {
+                  "content": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000,
+                    "pattern": "\\S"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-srs-references": [
+          "PB-32"
+        ],
+        "responses": {
+          "200": {
+            "description": "Đã lưu phản hồi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "reviewId",
+                        "placeId",
+                        "fanpageId",
+                        "content",
+                        "createdAt",
+                        "updatedAt"
+                      ],
+                      "properties": {
+                        "reviewId": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "placeId": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "fanpageId": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "content": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2000
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "updatedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "description": "Danh tính là Fanpage; không trả tài khoản cá nhân của người quản lý."
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-implementation-status": "implemented"
+      },
+      "delete": {
+        "tags": [
+          "Fanpage"
+        ],
+        "operationId": "deleteFanpageReviewReply",
+        "summary": "Official Fanpage gỡ phản hồi của mình",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "X-Fanpage-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "description": "Fanpage đang hành động. Backend xác minh caller quản trị Fanpage này và Fanpage là Official Fanpage của đúng Place; có thể gửi qua query actingFanpageId (hai giá trị phải trùng)."
+          }
+        ],
+        "x-srs-references": [
+          "PB-32"
+        ],
+        "responses": {
+          "200": {
+            "description": "Đã gỡ phản hồi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "null"
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/api/places/{id}/self-declared": {
+      "get": {
+        "tags": [
+          "Place"
+        ],
+        "operationId": "getPlaceSelfDeclaredInfo",
+        "summary": "Xem thông tin tự khai của Official Fanpage",
+        "description": "Đọc công khai (không bắt buộc đăng nhập). Place không hiển thị trả 404. declared=false khi Fanpage chưa khai.",
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "x-srs-references": [
+          "PB-32"
+        ],
+        "responses": {
+          "200": {
+            "description": "Thành công.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "placeId",
+                        "source",
+                        "declared",
+                        "openingHours",
+                        "menuMediaIds",
+                        "photoMediaIds",
+                        "amenities"
+                      ],
+                      "properties": {
+                        "placeId": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "source": {
+                          "const": "OFFICIAL_FANPAGE"
+                        },
+                        "declared": {
+                          "type": "boolean"
+                        },
+                        "fanpageId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "openingHours": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "day",
+                              "open",
+                              "close"
+                            ],
+                            "properties": {
+                              "day": {
+                                "enum": [
+                                  "MON",
+                                  "TUE",
+                                  "WED",
+                                  "THU",
+                                  "FRI",
+                                  "SAT",
+                                  "SUN"
+                                ]
+                              },
+                              "open": {
+                                "type": "string",
+                                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                              },
+                              "close": {
+                                "type": "string",
+                                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        },
+                        "menuMediaIds": {
+                          "type": "array",
+                          "maxItems": 20,
+                          "uniqueItems": true,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 255
+                          }
+                        },
+                        "photoMediaIds": {
+                          "type": "array",
+                          "maxItems": 20,
+                          "uniqueItems": true,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 255
+                          }
+                        },
+                        "amenities": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "updatedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "description": "Thông tin tự khai lưu riêng, không ghi đè tên/địa chỉ/tọa độ chuẩn và không đổi điểm hay thuộc tính cộng đồng."
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-implementation-status": "implemented"
+      },
+      "put": {
+        "tags": [
+          "Fanpage"
+        ],
+        "operationId": "replacePlaceSelfDeclaredInfo",
+        "summary": "Official Fanpage cập nhật giờ mở cửa, menu/catalog, ảnh và tiện ích",
+        "description": "Thay toàn bộ thông tin tự khai; trường bỏ trống được coi là danh sách rỗng. Gửi trường chuẩn (name, address, latitude, longitude, location, primaryCategoryId, secondaryCategoryIds, businessStatus, recordStatus) hoặc kết quả cộng đồng (rating, averageRating, authorScore, communityRating, attributes) nhận 403 CANONICAL_FIELD_REQUIRES_ADMIN_REVIEW. amenityIds lạ nhận 422 UNKNOWN_AMENITY. Tiện ích được lưu ở nguồn riêng place_declared_amenities để PB-26 lọc amenityIds.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "X-Fanpage-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "description": "Fanpage đang hành động. Backend xác minh caller quản trị Fanpage này và Fanpage là Official Fanpage của đúng Place; có thể gửi qua query actingFanpageId (hai giá trị phải trùng)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "openingHours": {
+                    "type": "array",
+                    "maxItems": 21,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "day",
+                        "open",
+                        "close"
+                      ],
+                      "properties": {
+                        "day": {
+                          "enum": [
+                            "MON",
+                            "TUE",
+                            "WED",
+                            "THU",
+                            "FRI",
+                            "SAT",
+                            "SUN"
+                          ]
+                        },
+                        "open": {
+                          "type": "string",
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                        },
+                        "close": {
+                          "type": "string",
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "menuMediaIds": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255
+                    }
+                  },
+                  "photoMediaIds": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255
+                    }
+                  },
+                  "amenityIds": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-srs-references": [
+          "PB-32"
+        ],
+        "responses": {
+          "200": {
+            "description": "Đã lưu.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "placeId",
+                        "source",
+                        "declared",
+                        "openingHours",
+                        "menuMediaIds",
+                        "photoMediaIds",
+                        "amenities"
+                      ],
+                      "properties": {
+                        "placeId": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "source": {
+                          "const": "OFFICIAL_FANPAGE"
+                        },
+                        "declared": {
+                          "type": "boolean"
+                        },
+                        "fanpageId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "openingHours": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "day",
+                              "open",
+                              "close"
+                            ],
+                            "properties": {
+                              "day": {
+                                "enum": [
+                                  "MON",
+                                  "TUE",
+                                  "WED",
+                                  "THU",
+                                  "FRI",
+                                  "SAT",
+                                  "SUN"
+                                ]
+                              },
+                              "open": {
+                                "type": "string",
+                                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                              },
+                              "close": {
+                                "type": "string",
+                                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        },
+                        "menuMediaIds": {
+                          "type": "array",
+                          "maxItems": 20,
+                          "uniqueItems": true,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 255
+                          }
+                        },
+                        "photoMediaIds": {
+                          "type": "array",
+                          "maxItems": 20,
+                          "uniqueItems": true,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 255
+                          }
+                        },
+                        "amenities": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "updatedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "description": "Thông tin tự khai lưu riêng, không ghi đè tên/địa chỉ/tọa độ chuẩn và không đổi điểm hay thuộc tính cộng đồng."
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/api/places/amenities": {
+      "get": {
+        "tags": [
+          "Place"
+        ],
+        "operationId": "listAmenities",
+        "summary": "Danh mục tiện ích Fanpage có thể khai báo",
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-srs-references": [
+          "PB-32"
+        ],
+        "responses": {
+          "200": {
+            "description": "Thành công.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
     }
   },
   "components": {
