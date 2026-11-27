@@ -17,6 +17,7 @@ import {
   LogOut,
   MapPin,
   BadgeCheck,
+  Store,
   Search,
 } from "lucide-react";
 import { Button } from "./ui/button";
@@ -49,6 +50,7 @@ const destinations = [
   ["places", "Tìm địa điểm", Search],
   ["place-proposals/new", "Đề xuất địa điểm", MapPin],
   ["fanpage-verifications", "Xác minh Fanpage", BadgeCheck],
+  ["fanpage-management", "Quản lý Fanpage", Store],
 ] as const;
 function ShareFlightOverlay({
   flight,
@@ -193,6 +195,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         places: "Địa điểm",
         "place-proposals": "Đề xuất địa điểm",
         "fanpage-verifications": "Xác minh Fanpage",
+        "fanpage-management": "Quản lý Fanpage",
       } as Record<string, string>
     )[section] || "Page not found";
   useEffect(() => {
