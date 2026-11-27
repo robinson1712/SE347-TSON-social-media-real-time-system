@@ -13,6 +13,7 @@ import {
 import { useSocial } from "@/components/social-provider";
 import { canViewPostByRelationship, isAcceptedFriend, isBlockedRelation } from "@/lib/relationships";
 import { savedListErrorMessage, selectVisibleSavedPosts } from "@/lib/saved-posts";
+import { chatRequestSender, pendingRequestFrom, pendingRequestTo, type ChatRequestView } from "@/lib/chat-requests";
 import { motion, useAnimationControls } from "motion/react";
 import { PostCard } from "@/components/post-card";
 import { ChangePasswordForm } from "@/components/change-password-form";
@@ -153,6 +154,74 @@ function Tabs({
   );
 }
 
+function formatRequestTime(value?: string) {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("vi");
+}
+
+/** PB-35: one incoming request. Accept opens the conversation; until then nothing can be sent. */
+function ChatRequestPanel({
+  request,
+  sender,
+  pending,
+  onDecide,
+}: {
+  request: ChatRequestView;
+  sender?: Person;
+  pending: string;
+  onDecide: (decision: "accept" | "reject") => void;
+}) {
+  const name = sender?.name || (request.fanpageId ? "Fanpage" : "Người dùng");
+  return (
+    <div className="chat-request-panel" data-testid="chat-request-panel" data-status={request.status}>
+      <header className="chat-header">
+        <Link href="/messages" className="icon-btn chat-back" aria-label="Back to conversations">
+          ←
+        </Link>
+        {sender && <Avatar person={sender} />}
+        <div>
+          {sender && !request.fanpageId ? (
+            <Link className="text-link" href={path("profile", sender.id)}>{name}</Link>
+          ) : (
+            <strong>{name}</strong>
+          )}
+          <p className="muted">{request.fanpageId ? "Fanpage · message request" : "Message request"}</p>
+        </div>
+      </header>
+      <div className="chat-request-body">
+        <p>
+          <strong>{name}</strong> muốn nhắn tin với bạn. Họ chưa thể gửi tin cho đến khi bạn chấp nhận.
+        </p>
+        <p className="muted">
+          Gửi lúc {formatRequestTime(request.createdAt)} · Trạng thái: <strong data-testid="chat-request-status">Pending</strong>
+        </p>
+        <div className="chat-request-actions">
+          <Button
+            type="button"
+            data-action="accept-chat-request"
+            className="primary-btn h-auto"
+            disabled={!!pending}
+            onClick={() => onDecide("accept")}
+          >
+            Accept
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            data-action="reject-chat-request"
+            className="h-auto"
+            disabled={!!pending}
+            onClick={() => onDecide("reject")}
+          >
+            Decline
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function MessagesScreen({ name = "" }: { name?: string }) {
   const router = useRouter();
   const {
@@ -165,10 +234,24 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
     setMessageDrafts,
     loadProfile,
     searchPeople,
+    chatRequests,
+    chatAccess,
+    pageContacts,
+    sendChatRequest,
+    decideChatRequest,
+    setToast,
   } = useSocial();
   const action = useAsyncAction();
   const { run } = action;
   const [query, setQuery] = useState("");
+  // PB-35: /messages/requests/<id> shows one incoming request; it never opens a composer.
+  const requestId = name.startsWith("requests/") ? name.slice("requests/".length) : "";
+  const request = requestId ? chatRequests.incoming.find((item) => item.id === requestId) : undefined;
+  const contactOf = (id: string) => people.find((item) => item.id === id && item.id !== self.id) || pageContacts[id];
+  const requestSender = (item: ChatRequestView) => {
+    const sender = chatRequestSender(item);
+    return sender ? (sender.kind === "fanpage" ? pageContacts[sender.id] : people.find((item) => item.id === sender.id)) : undefined;
+  };
   const message = messageDrafts[name] ?? "";
   const setMessage = (text: string) => setMessageDrafts((drafts) => ({ ...drafts, [name]: text }));
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -176,18 +259,23 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
   const history = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const pickerTrigger = useRef<HTMLButtonElement>(null);
-  const person = people.find(
-    (person) => person.id === name && person.id !== self.id,
-  );
+  const person = requestId ? undefined : contactOf(name);
+  const isPage = !!person && !!pageContacts[person.id] && !people.some((item) => item.id === person.id);
   const chat = person ? conversations[person.id] : undefined;
+  const access = person ? chatAccess[person.id] : undefined;
+  const outgoingRequest = person ? pendingRequestTo(chatRequests, person.id) : undefined;
+  const incomingRequest = person ? pendingRequestFrom(chatRequests, person.id) : undefined;
+  const locked = access === "request" || access === "blocked";
+  const pageContact = !!pageContacts[name];
 
   useEffect(() => {
-    if (!name || name === self.id) return;
+    if (!name || name === self.id || name.startsWith("requests/")) return;
     void run("conversation", async () => {
-      await loadProfile(name);
+      // A Fanpage is not a user profile; its conversation is already known from the list.
+      if (!pageContact) await loadProfile(name);
       await openConversation(name);
     });
-  }, [name, self.id, loadProfile, openConversation, run]);
+  }, [name, self.id, pageContact, loadProfile, openConversation, run]);
   useEffect(() => {
     if (!pickerOpen || !pickerQuery.trim()) return;
     const timer = setTimeout(() => { void searchPeople(pickerQuery).catch(() => {}); }, 300);
@@ -206,9 +294,19 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
       person.id !== self.id &&
       matches(`${person.name} ${person.location}`, pickerQuery),
   );
+  function decide(item: ChatRequestView, decision: "accept" | "reject") {
+    void run(decision, async () => {
+      const contact = await decideChatRequest(item.id, decision);
+      if (contact) router.push(path("messages", contact));
+      else {
+        setToast("Đã từ chối yêu cầu nhắn tin.", true);
+        router.push("/messages");
+      }
+    });
+  }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!person || !message.trim()) return;
+    if (!person || !message.trim() || locked) return;
     void run("send", async () => {
       await sendMessage(person.id, message.slice(0, 2000));
       setMessage("");
@@ -219,7 +317,7 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
   return (
     <Screen>
       <p className="page-intro">A little closer, wherever you are.</p>
-      <div className={`messenger${person ? " chat-open" : ""}`}>
+      <div className={`messenger${person || requestId ? " chat-open" : ""}`}>
         <section className="conversation-list" aria-label="Conversations">
           <Search
             label="Search conversations"
@@ -260,6 +358,62 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
             );
           })}
           {!visible.length && <NoMatches />}
+          <section className="chat-requests" aria-label="Message requests" data-testid="chat-requests">
+            <h2 className="chat-requests-title">
+              Message requests
+              {chatRequests.incoming.length > 0 && (
+                <span className="count-badge" aria-label={`${chatRequests.incoming.length} pending message requests`}>
+                  {chatRequests.incoming.length}
+                </span>
+              )}
+            </h2>
+            {chatRequests.incoming.map((item) => {
+              const sender = requestSender(item);
+              return (
+                <Link
+                  key={item.id}
+                  data-testid="chat-request"
+                  data-request-id={item.id}
+                  data-status={item.status}
+                  className={`conversation${item.id === requestId ? " selected" : ""}`}
+                  aria-current={item.id === requestId ? "page" : undefined}
+                  href={`/messages/requests/${encodeURIComponent(item.id)}`}
+                >
+                  {sender && <Avatar person={sender} />}
+                  <div className="row-copy">
+                    <strong>{sender?.name || (item.fanpageId ? "Fanpage" : "Người dùng")}</strong>
+                    <p>
+                      {item.fanpageId ? "Fanpage · " : ""}Pending · {formatRequestTime(item.createdAt)}
+                    </p>
+                  </div>
+                </Link>
+              );
+            })}
+            {!chatRequests.incoming.length && <p className="muted chat-requests-empty">No pending requests.</p>}
+            {chatRequests.outgoing.length > 0 && (
+              <>
+                <h3 className="chat-requests-title">Sent requests</h3>
+                {chatRequests.outgoing.map((item) => {
+                  const recipient = contactOf(item.recipientId);
+                  return (
+                    <Link
+                      key={item.id}
+                      data-testid="chat-request-sent"
+                      data-status={item.status}
+                      className={`conversation${item.recipientId === person?.id ? " selected" : ""}`}
+                      href={path("messages", item.recipientId)}
+                    >
+                      {recipient && <Avatar person={recipient} />}
+                      <div className="row-copy">
+                        <strong>{recipient?.name || "Người dùng"}</strong>
+                        <p>Waiting for acceptance</p>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </>
+            )}
+          </section>
           <Button
             type="button"
             data-action="new-chat"
@@ -276,10 +430,26 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
         <section
           className="chat-panel"
           aria-label={
-            person ? `Conversation with ${person.name}` : "Conversation"
+            person ? `Conversation with ${person.name}` : requestId ? "Message request" : "Conversation"
           }
         >
-          {person ? (
+          {requestId ? (
+            request ? (
+              <ChatRequestPanel
+                request={request}
+                sender={requestSender(request)}
+                pending={action.pending}
+                onDecide={(decision) => decide(request, decision)}
+              />
+            ) : (
+              <div className="chat-placeholder" data-testid="chat-request-missing">
+                <Empty title="Request not available">
+                  Yêu cầu này đã được xử lý hoặc không còn tồn tại.
+                </Empty>
+                <Link className="text-link" href="/messages">Back to messages</Link>
+              </div>
+            )
+          ) : person ? (
             <>
               <header className="chat-header">
                 <Link
@@ -291,13 +461,17 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
                 </Link>
                 <Avatar person={person} />
                 <div>
-                  <Link
-                    className="text-link"
-                    href={path("profile", person.id)}
-                  >
-                    {person.name}
-                  </Link>
-                  <p className="muted">Personal conversation</p>
+                  {isPage ? (
+                    <strong>{person.name}</strong>
+                  ) : (
+                    <Link
+                      className="text-link"
+                      href={path("profile", person.id)}
+                    >
+                      {person.name}
+                    </Link>
+                  )}
+                  <p className="muted">{isPage ? "Fanpage conversation" : "Personal conversation"}</p>
                 </div>
               </header>
               <div
@@ -341,8 +515,40 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
                   </Empty>
                 )}
               </div>
+              {locked && (
+                <div className="chat-request-notice" role="status" data-testid="chat-access" data-access={access}>
+                  {access === "blocked" ? (
+                    <p>Không thể nhắn tin với người này vì một trong hai bên đã chặn người kia.</p>
+                  ) : incomingRequest ? (
+                    <>
+                      <p>{person.name} đã gửi cho bạn một yêu cầu nhắn tin. Chấp nhận để bắt đầu trò chuyện.</p>
+                      <Link className="text-link" href={`/messages/requests/${encodeURIComponent(incomingRequest.id)}`}>
+                        View request
+                      </Link>
+                    </>
+                  ) : outgoingRequest ? (
+                    <p data-testid="chat-request-pending">
+                      Đã gửi yêu cầu nhắn tin · <strong>Pending</strong>. Bạn có thể nhắn tin khi {person.name} chấp nhận.
+                    </p>
+                  ) : (
+                    <>
+                      <p>Hai bạn chưa là bạn bè. Gửi yêu cầu nhắn tin và chờ {person.name} chấp nhận trước khi nhắn.</p>
+                      <Button
+                        type="button"
+                        data-action="send-chat-request"
+                        className="primary-btn h-auto"
+                        disabled={!!action.pending}
+                        onClick={() => void run("chat-request", () => sendChatRequest(person.id))}
+                      >
+                        Send message request
+                      </Button>
+                    </>
+                  )}
+                </div>
+              )}
               <form
                 data-form="message"
+                data-locked={locked ? "true" : undefined}
                 className="message-form"
                 onSubmit={submit}
               >
@@ -350,9 +556,9 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
                   ref={input}
                   className="h-auto"
                   name="message"
-                  disabled={!!action.pending}
+                  disabled={!!action.pending || locked}
                   aria-label="Message"
-                  placeholder="Write a message…"
+                  placeholder={locked ? "Bạn chưa thể nhắn tin trong cuộc trò chuyện này" : "Write a message…"}
                   required
                   maxLength={2000}
                   autoComplete="off"
@@ -362,7 +568,7 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
                 <Button
                   type="submit"
                   className="primary-btn h-auto"
-                  disabled={!message.trim() || !!action.pending}
+                  disabled={!message.trim() || !!action.pending || locked}
                 >
                   Send
                 </Button>

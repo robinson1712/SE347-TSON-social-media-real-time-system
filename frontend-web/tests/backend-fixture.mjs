@@ -70,6 +70,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       follows: [{ followerId: own, followeeId: 'user-2' }, { followerId: 'user-2', followeeId: own }], blocks: [], dismissed: [],
       conversations: [{ id: 'conversation-1', type: 'PRIVATE', participantIds: [own, 'user-2'], lastMessagePreview: 'Tin nhắn từ backend', lastMessageAt: now, createdAt: now }],
       messages: [{ id: 'message-1', conversationId: 'conversation-1', senderId: 'user-2', content: 'Tin nhắn từ backend', mediaUrl: null, storyReplyId: null, storyReplyPreviewUrl: null, sentAt: now, readBy: ['user-2'], deleted: false }],
+      chatRequests: [],
       notifications: [{ id: 'notification-1', recipientId: own, actorId: 'user-2', type: 'COMMENT', targetType: 'POST', targetId: 'post-1', message: 'đã bình luận bài viết', read: false, createdAt: now }],
     };
   }
@@ -80,6 +81,17 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
   };
   const friendship = (actor, target) => state.friendships.find(f => [f.requesterId, f.addresseeId].includes(actor) && [f.requesterId, f.addresseeId].includes(target));
   const friends = actor => state.friendships.filter(f => f.status === 'ACCEPTED' && [f.requesterId, f.addresseeId].includes(actor)).map(f => f.requesterId === actor ? f.addresseeId : f.requesterId);
+  // PB-34 contract: strangers need an ACCEPTED chat request; a Block in either direction stops everything.
+  const refuse = (message, code, status = 403) => { throw Object.assign(new Error(message), { status, code }); };
+  const acceptedRequest = (a, b) => state.chatRequests.some(r => r.status === 'ACCEPTED' && !r.fanpageId && [r.senderId, r.recipientId].includes(a) && [r.senderId, r.recipientId].includes(b));
+  const requireDirect = (a, b) => {
+    if (isBlocked(a, b)) refuse('A block exists between these users', 'BLOCKED');
+    if (!friends(a).includes(b) && !acceptedRequest(a, b)) refuse('Send a chat request and wait until it is accepted', 'CHAT_REQUEST_REQUIRED');
+  };
+  const requestView = r => ({ id: r.id, senderId: r.senderId, fanpageId: r.fanpageId, recipientId: r.recipientId, status: r.status, conversationId: r.conversationId, createdAt: r.createdAt, respondedAt: r.respondedAt });
+  const pushTo = (userId, destination, payload) => {
+    for (const client of sockets) if (client.actor === userId) for (const [subscription, subscribed] of client.subscriptions) if (subscribed === destination) frame(client, 'MESSAGE', { subscription, destination, 'content-type': 'application/json' }, JSON.stringify(payload));
+  };
   const isBlocked = (userA, userB) => Boolean(userA && userB && userA !== userB) && state.blocks.some(b => (b.userId === userA && b.targetId === userB) || (b.userId === userB && b.targetId === userA));
   const canReadPost = (p, viewer, { allowLegacyPrivateMetadata = false } = {}) => {
     if (p.publishStatus && p.publishStatus !== 'PUBLISHED') return false;
@@ -376,6 +388,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
     if (path === '/api/chat/conversations' && method === 'GET') return state.conversations.filter(c => c.participantIds.includes(actor));
     if (path === '/api/chat/conversations' && method === 'POST') {
       const participants = [...new Set([...(body.participantIds || []), actor])];
+      if (participants.length === 2) requireDirect(actor, participants.find(p => p !== actor));
       const existing = participants.length === 2 && state.conversations.find(c => c.type === 'PRIVATE' && c.participantIds.length === 2 && participants.every(p => c.participantIds.includes(p)));
       if (existing) return existing;
       const c = { id: id('conversation'), type: participants.length === 2 ? 'PRIVATE' : 'GROUP', participantIds: participants, lastMessagePreview: null, lastMessageAt: null, createdAt: stamp() }; state.conversations.unshift(c); return c;
@@ -384,6 +397,41 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       const c = find('conversations', match[1]); valid(c.participantIds.includes(actor), 'Not a participant', 403);
       if (match[2] === 'messages' && method === 'GET') return page(state.messages.filter(m => m.conversationId === c.id).toSorted((a, b) => b.sentAt.localeCompare(a.sentAt)), query);
       if (match[2] === 'read' && method === 'POST') { for (const m of state.messages.filter(m => m.conversationId === c.id)) if (!m.readBy.includes(actor)) m.readBy.push(actor); return null; }
+    }
+    if (path === '/api/chat/requests' && method === 'GET') {
+      const box = query.get('box') || 'incoming'; valid(['incoming', 'outgoing'].includes(box), 'box must be incoming or outgoing');
+      return state.chatRequests.filter(r => r.status === 'PENDING' && (box === 'incoming' ? r.recipientId === actor : r.senderId === actor)).toSorted((a, b) => b.createdAt.localeCompare(a.createdAt)).map(requestView);
+    }
+    if (path === '/api/chat/requests' && method === 'POST') {
+      const recipientId = body.recipientId; valid(recipientId && recipientId !== actor, 'recipientId is required');
+      if (isBlocked(actor, recipientId)) refuse('A block exists between these users', 'BLOCKED');
+      if (friends(actor).includes(recipientId)) refuse('You are friends already; open the conversation directly', 'ALREADY_FRIENDS', 409);
+      if (acceptedRequest(actor, recipientId)) refuse('A chat request between you was already accepted', 'CHAT_ALREADY_OPEN', 409);
+      const existing = state.chatRequests.find(r => r.status === 'PENDING' && r.senderId === actor && r.recipientId === recipientId && !r.fanpageId);
+      if (existing) return requestView(existing);
+      const r = { id: id('chat-request'), senderId: actor, fanpageId: null, recipientId, status: 'PENDING', conversationId: null, createdAt: stamp(), respondedAt: null };
+      state.chatRequests.unshift(r); pushTo(recipientId, '/user/queue/chat-requests', requestView(r)); return requestView(r);
+    }
+    if ((match = path.match(/^\/api\/chat\/requests\/([^/]+)(?:\/(accept|reject))?$/))) {
+      const r = state.chatRequests.find(item => item.id === match[1] && (match[2] ? item.recipientId === actor : [item.recipientId, item.senderId].includes(actor)));
+      if (!r) refuse('Chat request not found: ' + match[1], 'RESOURCE_NOT_FOUND', 404);
+      if (!match[2] && method === 'GET') return requestView(r);
+      if (match[2] === 'accept' && method === 'POST') {
+        if (r.status === 'REJECTED') refuse('This chat request was rejected', 'CHAT_REQUEST_REJECTED', 409);
+        if (isBlocked(r.senderId, actor)) refuse('A block exists between these users', 'BLOCKED');
+        const decidedNow = r.status === 'PENDING';
+        if (decidedNow) { r.status = 'ACCEPTED'; r.respondedAt = stamp(); }
+        let c = state.conversations.find(item => item.type === 'PRIVATE' && item.participantIds.length === 2 && [r.senderId, actor].every(p => item.participantIds.includes(p)));
+        if (!c) { c = { id: id('conversation'), type: 'PRIVATE', participantIds: [r.senderId, actor], lastMessagePreview: null, lastMessageAt: null, createdAt: stamp() }; state.conversations.unshift(c); }
+        r.conversationId = c.id;
+        if (decidedNow) pushTo(r.senderId, '/user/queue/chat-requests', requestView(r));
+        return requestView(r);
+      }
+      if (match[2] === 'reject' && method === 'POST') {
+        if (r.status === 'ACCEPTED') refuse('This chat request was already accepted', 'CHAT_REQUEST_ACCEPTED', 409);
+        if (r.status === 'PENDING') { r.status = 'REJECTED'; r.respondedAt = stamp(); }
+        return requestView(r);
+      }
     }
     if ((match = path.match(/^\/api\/chat\/messages\/([^/]+)$/)) && method === 'DELETE') { const m = find('messages', match[1]); valid(m.senderId === actor, 'Only sender can delete', 403); m.deleted = true; m.content = null; m.mediaUrl = null; return m; }
     if (path === '/api/chat/presence/batch' && method === 'POST') return Object.fromEntries((body.userIds || []).map(uid => [uid, [...sockets].some(s => s.actor === uid)]));
@@ -887,7 +935,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         state.wsEvents.push({ event: 'frame', actor: socket.actor, endpoint: socket.endpoint, command, destination: headers.destination, at: stamp() });
         try {
           if (command === 'CONNECT' || command === 'STOMP') frame(socket, 'CONNECTED', { version: '1.2', 'heart-beat': '0,0', session: id('session') });
-          else if (command === 'SUBSCRIBE') { valid(headers.destination === (socket.endpoint.startsWith('/ws-notifications') ? '/user/queue/notifications' : '/user/queue/messages'), 'Unsupported subscription'); socket.subscriptions.set(headers.id, headers.destination); }
+          else if (command === 'SUBSCRIBE') { valid(socket.endpoint.startsWith('/ws-notifications') ? headers.destination === '/user/queue/notifications' : ['/user/queue/messages', '/user/queue/chat-requests', '/user/queue/errors'].includes(headers.destination), 'Unsupported subscription'); socket.subscriptions.set(headers.id, headers.destination); }
           else if (command === 'UNSUBSCRIBE') socket.subscriptions.delete(headers.id);
           else if (command === 'DISCONNECT') { if (headers.receipt) frame(socket, 'RECEIPT', { 'receipt-id': headers.receipt }); socket.close(); continue; }
           else if (command === 'SEND') {
@@ -896,6 +944,17 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
             const failIndex = failures.findIndex(f => ['STOMP', 'SEND'].includes(f.method) && f.path === headers.destination);
             if (failIndex !== -1) { const failure = failures.splice(failIndex, 1)[0]; entry.status = failure.status || 500; throw new Error(failure.message || 'Lỗi gửi tin kiểm thử'); }
             const conversation = find('conversations', body.conversationId); valid(conversation.participantIds.includes(socket.actor), 'Not a participant'); valid(body.content?.trim() || body.mediaUrl, 'Text or attachment required');
+            // Like ChatStompController: a refused message is neither stored nor broadcast; the sender
+            // learns why on /user/queue/errors and the connection stays open.
+            if (conversation.type === 'PRIVATE' && conversation.participantIds.length === 2) {
+              try { requireDirect(socket.actor, conversation.participantIds.find(p => p !== socket.actor)); }
+              catch (refused) {
+                entry.status = refused.status;
+                state.wsEvents.push({ event: 'refused', actor: socket.actor, code: refused.code, at: stamp() });
+                pushTo(socket.actor, '/user/queue/errors', { conversationId: conversation.id, clientMessageId: body.clientMessageId || null, status: refused.status, code: refused.code, message: refused.message });
+                continue;
+              }
+            }
             const message = { id: id('message'), conversationId: conversation.id, senderId: socket.actor, content: body.content || null, mediaUrl: body.mediaUrl || null, storyReplyId: null, storyReplyPreviewUrl: null, sentAt: stamp(), readBy: [], deleted: false };
             state.messages.push(message); conversation.lastMessagePreview = message.content?.slice(0, 100) || 'Đã gửi tệp đính kèm'; conversation.lastMessageAt = message.sentAt;
             for (const client of sockets) if (conversation.participantIds.includes(client.actor)) for (const [subscription, destination] of client.subscriptions) if (destination === '/user/queue/messages') frame(client, 'MESSAGE', { subscription, destination, 'message-id': message.id, 'content-type': 'application/json' }, JSON.stringify(message));
