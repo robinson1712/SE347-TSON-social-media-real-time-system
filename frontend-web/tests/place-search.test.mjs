@@ -40,3 +40,40 @@ test('closed branches are labelled and empty states are explicit', () => {
   assert.match(emptyResultMessage('yên tĩnh'), /yên tĩnh/);
   assert.equal(emptyResultMessage(''), 'Chưa có địa điểm nào.');
 });
+
+test('PB-26 filters are sent to the API combined and kept in the shareable URL', async () => {
+  const { placeSearchApiPath: apiPath, placeSearchHref: href } = await import('../src/lib/place-search.ts');
+  const filters = { categoryId: 'cafe', minRating: 4, amenityIds: ['parking', 'wifi'], attributeIds: ['study-work-friendly'] };
+  assert.equal(apiPath('', 0, filters),
+    '/api/places?page=0&size=10&categoryId=cafe&minRating=4&amenityIds=parking&amenityIds=wifi&attributeIds=study-work-friendly');
+  assert.equal(href('Sóc', 2, filters),
+    '/places?q=S%C3%B3c&categoryId=cafe&minRating=4&amenityIds=parking&amenityIds=wifi&attributeIds=study-work-friendly&page=2');
+  // Attributes without a category are never sent.
+  assert.equal(apiPath('', 0, { ...filters, categoryId: '' }), '/api/places?page=0&size=10&minRating=4&amenityIds=parking&amenityIds=wifi');
+});
+
+test('PB-26 URL filters are parsed defensively and price/area are never part of the state', async () => {
+  const { parseFilters, hasActiveFilters, EMPTY_PLACE_FILTERS } = await import('../src/lib/place-search.ts');
+  assert.deepEqual(parseFilters({}), { categoryId: '', minRating: null, amenityIds: [], attributeIds: [] });
+  assert.equal(hasActiveFilters(EMPTY_PLACE_FILTERS), false);
+  assert.deepEqual(parseFilters({ categoryId: 'cafe', minRating: '4.5', amenityIds: ['wifi,parking', 'wifi', 'bad id'],
+    attributeIds: 'quiet-space', priceLevel: '2', area: 'q1' }),
+  { categoryId: 'cafe', minRating: 4.5, amenityIds: ['parking', 'wifi'], attributeIds: ['quiet-space'] });
+  for (const minRating of ['0', '6', 'abc', '', 'NaN']) assert.equal(parseFilters({ minRating }).minRating, null);
+  assert.deepEqual(parseFilters({ attributeIds: 'quiet-space' }).attributeIds, []);
+});
+
+test('PB-26 changing category drops foreign attributes and toggling keeps the other choices', async () => {
+  const { withCategory, toggleId } = await import('../src/lib/place-search.ts');
+  const filters = { categoryId: 'cafe', minRating: 4, amenityIds: ['wifi'], attributeIds: ['quiet-space', 'staff-attitude'] };
+  assert.deepEqual(withCategory(filters, 'fashion-store', ['staff-attitude', 'style-variety']),
+    { categoryId: 'fashion-store', minRating: 4, amenityIds: ['wifi'], attributeIds: ['staff-attitude'] });
+  assert.deepEqual(withCategory(filters, '').attributeIds, []);
+  assert.deepEqual(toggleId(['wifi'], 'parking'), ['parking', 'wifi']);
+  assert.deepEqual(toggleId(['parking', 'wifi'], 'wifi'), ['parking']);
+});
+
+test('PB-26 empty state explains that the filters exclude everything', async () => {
+  const { emptyResultMessage: message } = await import('../src/lib/place-search.ts');
+  assert.match(message('', true), /bộ lọc/);
+});

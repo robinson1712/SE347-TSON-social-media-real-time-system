@@ -19,12 +19,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.socialapp.post.dto.PlaceFilter;
+
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
 public class PlaceQueryService {
+    static final int MAX_FILTER_IDS = 20;
     private final PlaceReadRepository places;
 
     public List<CategoryResponse> categories() {
@@ -64,15 +68,36 @@ public class PlaceQueryService {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public PageResponse<PlaceResponse> search(String query, String categoryId, int page, int size) {
+    public PageResponse<PlaceResponse> search(String query, PlaceFilter filter, int page, int size) {
         if (page < 0 || size < 1 || size > 100 || (query != null && query.codePointCount(0, query.length()) > 200)) {
             throw new BadRequestException("Invalid Place search parameters");
         }
+        if (filter == null) filter = PlaceFilter.category(null);
+        String categoryId = filter.categoryId();
         if (categoryId != null && (categoryId.isBlank() || categoryId.length() > 255)) {
             throw new BadRequestException("Invalid category ID");
         }
-        return PageResponse.from(places.searchVisible(query == null ? null : query.strip(), categoryId,
+        Double minRating = filter.minRating();
+        if (minRating != null && (!Double.isFinite(minRating) || minRating < 1 || minRating > 5)) {
+            throw new BadRequestException("minRating must be between 1 and 5");
+        }
+        validateIds("attributeIds", filter.attributeIds(), 255);
+        validateIds("amenityIds", filter.amenityIds(), 64);
+        if (!places.unknownAttributes(filter.attributeIds()).isEmpty()) {
+            throw new BadRequestException("Unknown attribute ID");
+        }
+        if (!places.unknownAmenities(filter.amenityIds()).isEmpty()) {
+            throw new BadRequestException("Unknown amenity ID");
+        }
+        return PageResponse.from(places.searchVisible(query == null ? null : query.strip(), filter,
                 PageRequest.of(page, size)));
+    }
+
+    private static void validateIds(String name, List<String> ids, int maxLength) {
+        if (ids.size() > MAX_FILTER_IDS || new HashSet<>(ids).size() != ids.size()
+                || ids.stream().anyMatch(id -> id == null || id.isBlank() || id.length() > maxLength)) {
+            throw new BadRequestException("Invalid " + name);
+        }
     }
 
     public void requireAdmin() {
