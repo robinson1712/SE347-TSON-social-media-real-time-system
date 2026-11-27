@@ -237,7 +237,7 @@
         ],
         "operationId": "listPlaces",
         "summary": "Tìm và lọc Place",
-        "description": "Khách hoặc User. Chỉ tìm theo tên/địa chỉ, lọc category, tiện ích, Rating và thuộc tính. Không áp bộ lọc giá/khu vực trong P0.",
+        "description": "Khách hoặc User. Chỉ tìm theo tên/địa chỉ, lọc category, tiện ích, Rating và thuộc tính; mọi điều kiện kết hợp giao hội (AND), totalElements/phân trang tính trên tập đã lọc. Không áp bộ lọc giá/khu vực trong P0 (PB-67); tham số không hỗ trợ → 400.",
         "security": [
           {},
           {
@@ -265,7 +265,8 @@
             "in": "query",
             "schema": {
               "$ref": "#/components/schemas/Id"
-            }
+            },
+            "description": "Danh mục chính hoặc phụ của Place."
           },
           {
             "name": "minRating",
@@ -274,7 +275,8 @@
               "type": "number",
               "minimum": 1,
               "maximum": 5
-            }
+            },
+            "description": "PB-26: ngưỡng điểm tổng hợp R của Place (place_rating_summary), không dùng điểm từng REVIEW. Place chưa có R không khớp. Ngoài khoảng 1–5, không phải số hoặc gửi lặp → 400."
           },
           {
             "name": "attributeIds",
@@ -286,7 +288,9 @@
               },
               "uniqueItems": true
             },
-            "description": "Lọc theo thuộc tính đã phân loại theo logic nghiệp vụ."
+            "description": "PB-26: mỗi thuộc tính phải là Ưu điểm (>50% người phản hồi chấm 4–5) trong place_attribute_summary — cùng thống kê với GET /api/places/{id}/attributes — và thuộc một danh mục của Place. Không có phản hồi = không khớp. Nhận tham số lặp hoặc phân tách bằng dấu phẩy; tối đa 20, không trùng; ID không tồn tại → 400.",
+            "style": "form",
+            "explode": true
           },
           {
             "name": "amenityIds",
@@ -298,7 +302,9 @@
               },
               "uniqueItems": true
             },
-            "description": "Tiện ích lấy từ nguồn khai báo, tách nguồn khỏi Review Attribute."
+            "description": "PB-26: tiện ích do Fanpage khai báo (place_declared_amenities, xem GET /api/places/amenities), tách nguồn khỏi thuộc tính REVIEW. Place phải có đủ mọi tiện ích đã chọn. Nhận tham số lặp hoặc phân tách bằng dấu phẩy; tối đa 20, không trùng; ID không tồn tại → 400.",
+            "style": "form",
+            "explode": true
           }
         ],
         "x-srs-references": [

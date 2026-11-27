@@ -29,6 +29,10 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.socialapp.post.dto.PlaceFilter;
+
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -44,17 +48,34 @@ public class PlaceController {
     public ApiResponse<PageResponse<PlaceResponse>> listPlaces(@RequestParam MultiValueMap<String, String> params) {
         Set<String> supported = Set.of("q", "categoryId", "page", "size", "minRating", "attributeIds", "amenityIds");
         if (!supported.containsAll(params.keySet())) throw new BadRequestException("Unsupported Place filter");
-        // ponytail: fail explicitly until the dependent filter data sources are integrated.
-        for (String filter : new String[]{"minRating", "attributeIds", "amenityIds"}) {
-            if (params.containsKey(filter)) throw new BadRequestException("Place filter not yet supported: " + filter);
-        }
-        for (String single : new String[]{"q", "categoryId", "page", "size"}) {
-            if (params.getOrDefault(single, java.util.List.of()).size() > 1) {
+        for (String single : new String[]{"q", "categoryId", "page", "size", "minRating"}) {
+            if (params.getOrDefault(single, List.of()).size() > 1) {
                 throw new BadRequestException("Duplicate Place parameter: " + single);
             }
         }
-        return ApiResponse.success(places.search(params.getFirst("q"), params.getFirst("categoryId"),
+        var filter = new PlaceFilter(params.getFirst("categoryId"), ratingParam(params),
+                listParam(params, "attributeIds"), listParam(params, "amenityIds"));
+        return ApiResponse.success(places.search(params.getFirst("q"), filter,
                 integerParam(params, "page", 0), integerParam(params, "size", 20)));
+    }
+
+    private static Double ratingParam(MultiValueMap<String, String> params) {
+        if (!params.containsKey("minRating")) return null;
+        try {
+            return Double.parseDouble(params.getFirst("minRating"));
+        } catch (NumberFormatException | NullPointerException ex) {
+            throw new BadRequestException("Invalid minRating");
+        }
+    }
+
+    /** Accepts both repeated parameters (?ids=a&ids=b) and comma separated values (?ids=a,b). */
+    private static List<String> listParam(MultiValueMap<String, String> params, String name) {
+        List<String> values = new ArrayList<>();
+        for (String raw : params.getOrDefault(name, List.of())) {
+            if (raw == null) throw new BadRequestException("Invalid " + name);
+            for (String value : raw.split(",", -1)) values.add(value.strip());
+        }
+        return values;
     }
 
     private static int integerParam(MultiValueMap<String, String> params, String name, int fallback) {

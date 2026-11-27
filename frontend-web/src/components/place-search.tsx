@@ -3,42 +3,94 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
-import { MapPin, Search } from "lucide-react";
+import { MapPin, Search, X } from "lucide-react";
 import { api } from "@/lib/api-client";
 import {
-  businessStatusLabel, cleanKeyword, emptyResultMessage, placeSearchApiPath, placeSearchHref,
-  PLACE_SEARCH_MAX_LENGTH, uniquePlaces, type PlaceSearchPage,
+  businessStatusLabel, cleanKeyword, EMPTY_PLACE_FILTERS, emptyResultMessage, hasActiveFilters, MIN_RATING_OPTIONS,
+  placeSearchApiPath, placeSearchHref, PLACE_SEARCH_MAX_LENGTH, toggleId, uniquePlaces, withCategory,
+  type PlaceFilters, type PlaceSearchPage,
 } from "@/lib/place-search";
 import { useSocial } from "./social-provider";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 
 type Result = { key: string; page?: PlaceSearchPage; failed?: boolean };
+type Option = { id: string; name: string };
+type Catalog = { categories: Option[]; amenities: Option[]; failed?: boolean };
 
-export function PlaceSearch({ keyword, page }: { keyword: string; page: number }) {
+const selectClass = "h-9 rounded-md border border-border bg-background px-2 text-sm";
+
+export function PlaceSearch({ keyword, page, filters = EMPTY_PLACE_FILTERS }: {
+  keyword: string; page: number; filters?: PlaceFilters;
+}) {
   const { session } = useSocial();
   const router = useRouter();
   const [draft, setDraft] = useState(keyword);
   const [result, setResult] = useState<Result | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const requestKey = `${keyword}\u0000${page}\u0000${attempt}`;
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [attributeCatalogs, setAttributeCatalogs] = useState<Record<string, Option[]>>({});
+  const apiPath = placeSearchApiPath(keyword, page, filters);
+  const requestKey = `${apiPath}\u0000${attempt}`;
+  const filtered = hasActiveFilters(filters);
 
   useEffect(() => {
     const controller = new AbortController();
-    void api.request<PlaceSearchPage>(placeSearchApiPath(keyword, page), { anonymous: !session, signal: controller.signal })
+    void api.request<PlaceSearchPage>(apiPath, { anonymous: !session, signal: controller.signal })
       .then(value => { if (!controller.signal.aborted) setResult({ key: requestKey, page: value }); })
       .catch(() => { if (!controller.signal.aborted) setResult({ key: requestKey, failed: true }); });
     return () => controller.abort();
-  }, [keyword, page, session, requestKey]);
+  }, [apiPath, session, requestKey]);
+
+  // Filter options come from the backend so the UI never offers an unsupported filter.
+  useEffect(() => {
+    const controller = new AbortController();
+    const options = { anonymous: !session, signal: controller.signal };
+    void Promise.all([
+      api.request<Option[]>("/api/categories", options),
+      api.request<Option[]>("/api/places/amenities", options),
+    ]).then(([categories, amenities]) => {
+      if (!controller.signal.aborted) setCatalog({ categories, amenities });
+    }).catch(() => {
+      if (!controller.signal.aborted) setCatalog({ categories: [], amenities: [], failed: true });
+    });
+    return () => controller.abort();
+  }, [session]);
+
+  const categoryId = filters.categoryId;
+  useEffect(() => {
+    if (!categoryId || attributeCatalogs[categoryId]) return;
+    const controller = new AbortController();
+    void api.request<Option[]>(`/api/categories/${encodeURIComponent(categoryId)}/attributes`,
+      { anonymous: !session, signal: controller.signal })
+      .then(items => { if (!controller.signal.aborted) setAttributeCatalogs(prev => ({ ...prev, [categoryId]: items })); })
+      .catch(() => { if (!controller.signal.aborted) setAttributeCatalogs(prev => ({ ...prev, [categoryId]: [] })); });
+    return () => controller.abort();
+  }, [categoryId, attributeCatalogs, session]);
+
+  /** Any filter change restarts at the first page; the URL is the single source of truth. */
+  function applyFilters(next: PlaceFilters) {
+    router.push(placeSearchHref(keyword, 0, next));
+  }
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    router.push(placeSearchHref(cleanKeyword(draft)));
+    router.push(placeSearchHref(cleanKeyword(draft), 0, filters));
+  }
+
+  async function changeCategory(next: string) {
+    let allowed: Option[] = [];
+    if (next) {
+      allowed = attributeCatalogs[next] ?? await api.request<Option[]>(
+        `/api/categories/${encodeURIComponent(next)}/attributes`, { anonymous: !session }).catch(() => []);
+    }
+    applyFilters(withCategory(filters, next, allowed.map(item => item.id)));
   }
 
   const current = result?.key === requestKey ? result : null;
   const items = current?.page ? uniquePlaces(current.page.content) : [];
   const totalPages = current?.page?.totalPages ?? 0;
+  const attributes = categoryId ? attributeCatalogs[categoryId] : undefined;
 
   return (
     <section lang="vi" className="mx-auto grid w-full max-w-2xl gap-5" aria-labelledby="place-search-title">
@@ -54,6 +106,77 @@ export function PlaceSearch({ keyword, page }: { keyword: string; page: number }
         <p className="text-sm text-muted-foreground">Chỉ tìm theo tên và địa chỉ của từng chi nhánh, không phân biệt dấu và chữ hoa.</p>
       </header>
 
+      <fieldset id="place-filters" className="grid gap-3 rounded-md border border-border p-3">
+        <legend className="px-1 text-sm font-medium">Bộ lọc</legend>
+        {catalog?.failed && <p role="alert" className="text-sm text-destructive">Không tải được danh sách bộ lọc.</p>}
+        <div className="flex flex-wrap gap-3">
+          <label className="grid gap-1 text-sm">
+            <span>Danh mục</span>
+            <select id="place-filter-category" className={selectClass} value={categoryId}
+              onChange={event => void changeCategory(event.target.value)}>
+              <option value="">Tất cả danh mục</option>
+              {catalog?.categories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              {categoryId && catalog && !catalog.categories.some(item => item.id === categoryId) && (
+                <option value={categoryId}>{categoryId}</option>
+              )}
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm">
+            <span>Điểm địa điểm</span>
+            <select id="place-filter-rating" className={selectClass}
+              value={filters.minRating === null ? "" : String(filters.minRating)}
+              onChange={event => applyFilters({ ...filters, minRating: event.target.value ? Number(event.target.value) : null })}>
+              <option value="">Mọi mức điểm</option>
+              {MIN_RATING_OPTIONS.map(value => (
+                <option key={value} value={String(value)}>Từ {value.toLocaleString("vi-VN")}★ trở lên</option>
+              ))}
+              {filters.minRating !== null && !(MIN_RATING_OPTIONS as readonly number[]).includes(filters.minRating) && (
+                <option value={String(filters.minRating)}>Từ {filters.minRating.toLocaleString("vi-VN")}★ trở lên</option>
+              )}
+            </select>
+          </label>
+        </div>
+
+        <div className="grid gap-1">
+          <span className="text-sm">Tiện ích <span className="text-muted-foreground">(do địa điểm khai báo)</span></span>
+          <div id="place-filter-amenities" className="flex flex-wrap gap-x-4 gap-y-1">
+            {catalog?.amenities.map(item => (
+              <label key={item.id} className="flex items-center gap-1.5 text-sm">
+                <input type="checkbox" value={item.id} checked={filters.amenityIds.includes(item.id)}
+                  onChange={() => applyFilters({ ...filters, amenityIds: toggleId(filters.amenityIds, item.id) })} />
+                {item.name}
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid gap-1">
+          <span className="text-sm">Ưu điểm <span className="text-muted-foreground">(theo đánh giá của cộng đồng)</span></span>
+          {!categoryId && <p className="text-sm text-muted-foreground">Chọn một danh mục để lọc theo ưu điểm.</p>}
+          {categoryId && !attributes && <p className="text-sm text-muted-foreground">Đang tải thuộc tính…</p>}
+          {attributes && (
+            <div id="place-filter-attributes" className="flex flex-wrap gap-x-4 gap-y-1">
+              {attributes.map(item => (
+                <label key={item.id} className="flex items-center gap-1.5 text-sm">
+                  <input type="checkbox" value={item.id} checked={filters.attributeIds.includes(item.id)}
+                    onChange={() => applyFilters({ ...filters, attributeIds: toggleId(filters.attributeIds, item.id) })} />
+                  {item.name}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {filtered && (
+          <div>
+            <Button id="place-filter-reset" type="button" variant="outline" size="sm"
+              onClick={() => applyFilters(EMPTY_PLACE_FILTERS)}>
+              <X size={14} aria-hidden="true" /> Xóa bộ lọc
+            </Button>
+          </div>
+        )}
+      </fieldset>
+
       {!current && <p id="place-search-status" role="status">Đang tìm địa điểm…</p>}
       {current?.failed && (
         <div id="place-search-error" role="alert" className="grid justify-items-start gap-2">
@@ -63,13 +186,14 @@ export function PlaceSearch({ keyword, page }: { keyword: string; page: number }
       )}
       {current?.page && items.length === 0 && (
         <p id="place-search-empty" role="status" className="text-muted-foreground">
-          {page > 0 && current.page.totalElements > 0 ? "Trang này không còn kết quả." : emptyResultMessage(keyword)}
+          {page > 0 && current.page.totalElements > 0 ? "Trang này không còn kết quả." : emptyResultMessage(keyword, filtered)}
         </p>
       )}
       {items.length > 0 && (
         <>
           <p id="place-search-summary" role="status" className="text-sm text-muted-foreground">
             {current?.page?.totalElements.toLocaleString("vi-VN")} địa điểm{keyword ? ` khớp “${keyword}”` : ""}
+            {filtered ? " theo bộ lọc đã chọn" : ""}
           </p>
           <ul id="place-search-results" className="grid gap-3">
             {items.map(place => {
@@ -94,10 +218,10 @@ export function PlaceSearch({ keyword, page }: { keyword: string; page: number }
       {current?.page && totalPages > 1 && (
         <nav aria-label="Phân trang kết quả" className="flex items-center justify-between gap-3">
           <Button id="place-search-prev" type="button" variant="outline" disabled={page === 0}
-            onClick={() => router.push(placeSearchHref(keyword, page - 1))}>Trang trước</Button>
+            onClick={() => router.push(placeSearchHref(keyword, page - 1, filters))}>Trang trước</Button>
           <span id="place-search-page" className="text-sm">Trang {Math.min(page + 1, totalPages)}/{totalPages}</span>
           <Button id="place-search-next" type="button" variant="outline" disabled={current.page.last}
-            onClick={() => router.push(placeSearchHref(keyword, page + 1))}>Trang sau</Button>
+            onClick={() => router.push(placeSearchHref(keyword, page + 1, filters))}>Trang sau</Button>
         </nav>
       )}
     </section>

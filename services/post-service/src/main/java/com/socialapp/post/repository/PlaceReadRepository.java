@@ -22,9 +22,13 @@ import org.springframework.stereotype.Repository;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import com.socialapp.post.dto.PlaceFilter;
+
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 @Repository
 public class PlaceReadRepository {
@@ -39,6 +43,10 @@ public class PlaceReadRepository {
     private final String attributesTable;
     private final String categoryAttributesTable;
     private final String placesTable;
+    private final String ratingSummaryTable;
+    private final String attributeSummaryTable;
+    private final String amenitiesTable;
+    private final String amenityDefinitionsTable;
     private final PlaceSummaryRepository summaries;
     private final NamedParameterJdbcTemplate namedJdbc;
 
@@ -51,6 +59,10 @@ public class PlaceReadRepository {
         categoryAttributesTable = quotedSchema + ".category_attributes";
         placesTable = quotedSchema + ".places";
         secondaryCategories = quotedSchema + ".place_secondary_categories";
+        ratingSummaryTable = quotedSchema + ".place_rating_summary";
+        attributeSummaryTable = quotedSchema + ".place_attribute_summary";
+        amenitiesTable = quotedSchema + ".place_declared_amenities";
+        amenityDefinitionsTable = quotedSchema + ".amenity_definitions";
         projection = """
                 select p.id, p.name, p.primary_category_id, p.business_status, p.record_status,
                        p.address, p.latitude, p.longitude,
@@ -76,6 +88,23 @@ public class PlaceReadRepository {
         return jdbc.query("select a.id, a.name from " + categoryAttributesTable + " ca join " + attributesTable
                         + " a on a.id = ca.attribute_id where ca.category_id = ? order by a.id",
                 (rs, row) -> new AttributeResponse(rs.getString("id"), rs.getString("name")), categoryId);
+    }
+
+    public Set<String> unknownAttributes(Collection<String> ids) {
+        return unknownIds(attributesTable, ids);
+    }
+
+    public Set<String> unknownAmenities(Collection<String> ids) {
+        return unknownIds(amenityDefinitionsTable, ids);
+    }
+
+    private Set<String> unknownIds(String table, Collection<String> ids) {
+        if (ids.isEmpty()) return Set.of();
+        var known = namedJdbc.queryForList("select id from " + table + " where id in (:ids)",
+                new MapSqlParameterSource("ids", ids), String.class);
+        var unknown = new java.util.TreeSet<>(ids);
+        known.forEach(unknown::remove);
+        return unknown;
     }
 
     public Optional<PlaceResponse> findVisibleById(String id) {
@@ -185,7 +214,8 @@ public class PlaceReadRepository {
      * another table. Order is deterministic so pages never repeat an ID: name
      * matches first, then normalised name, then ID.
      */
-    public Page<PlaceResponse> searchVisible(String query, String categoryId, PageRequest page) {
+    public Page<PlaceResponse> searchVisible(String query, PlaceFilter filter, PageRequest page) {
+        String categoryId = filter.categoryId();
         var parameters = new MapSqlParameterSource().addValue("limit", page.getPageSize())
                 .addValue("offset", page.getOffset());
         var where = new StringBuilder(visiblePlaces);
@@ -204,6 +234,32 @@ public class PlaceReadRepository {
                     .append(secondaryCategories)
                     .append(" pc where pc.place_id = p.id and pc.category_id = :categoryId))");
             parameters.addValue("categoryId", categoryId);
+        }
+        if (filter.minRating() != null) {
+            // PB-26 AC1: the aggregated Place R, never an individual REVIEW score.
+            where.append(" and exists (select 1 from ").append(ratingSummaryTable)
+                    .append(" rs where rs.place_id = p.id and rs.rating is not null and rs.rating >= :minRating)");
+            parameters.addValue("minRating", BigDecimal.valueOf(filter.minRating()));
+        }
+        if (!filter.amenityIds().isEmpty()) {
+            // PB-26 AC2/AC7: declared amenities only; attribute scores and REVIEW text are never consulted.
+            where.append(" and (select count(*) from ").append(amenitiesTable)
+                    .append(" da where da.place_id = p.id and da.amenity_id in (:amenityIds)) = :amenityCount");
+            parameters.addValue("amenityIds", filter.amenityIds()).addValue("amenityCount", filter.amenityIds().size());
+        }
+        if (!filter.attributeIds().isEmpty()) {
+            // PB-26 AC3/AC8: an attribute matches when it is an advantage (Ưu, >50% scores 4-5) in the persisted
+            // place_attribute_summary, i.e. the same statistic as GET /api/places/{id}/attributes, and the attribute
+            // belongs to one of the Place's own categories. No answer means no match.
+            where.append(" and (select count(*) from ").append(attributeSummaryTable)
+                    .append(" s where s.place_id = p.id and s.attribute_id in (:attributeIds)")
+                    .append(" and s.respondents > 0 and s.positive_count * 2 > s.respondents")
+                    .append(" and exists (select 1 from ").append(categoryAttributesTable)
+                    .append(" ca where ca.attribute_id = s.attribute_id and (ca.category_id = p.primary_category_id")
+                    .append(" or ca.category_id in (select sc.category_id from ").append(secondaryCategories)
+                    .append(" sc where sc.place_id = p.id)))) = :attributeCount");
+            parameters.addValue("attributeIds", filter.attributeIds())
+                    .addValue("attributeCount", filter.attributeIds().size());
         }
         long total = namedJdbc.queryForObject("select count(*)" + where, parameters, Long.class);
         var content = namedJdbc.query(projection + where + order + " limit :limit offset :offset",
