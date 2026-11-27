@@ -240,6 +240,7 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
     sendChatRequest,
     decideChatRequest,
     setToast,
+    loading,
   } = useSocial();
   const action = useAsyncAction();
   const { run } = action;
@@ -270,12 +271,14 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
 
   useEffect(() => {
     if (!name || name === self.id || name.startsWith("requests/")) return;
+    // Wait for the first data load: until pageContacts is filled, a Fanpage id looks like a user id.
+    if (loading) return;
     void run("conversation", async () => {
       // A Fanpage is not a user profile; its conversation is already known from the list.
       if (!pageContact) await loadProfile(name);
       await openConversation(name);
     });
-  }, [name, self.id, pageContact, loadProfile, openConversation, run]);
+  }, [name, self.id, loading, pageContact, loadProfile, openConversation, run]);
   useEffect(() => {
     if (!pickerOpen || !pickerQuery.trim()) return;
     const timer = setTimeout(() => { void searchPeople(pickerQuery).catch(() => {}); }, 300);
@@ -287,7 +290,7 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
   }, [name, chat?.messages.length]);
 
   const visible = Object.entries(conversations).filter(([id, conversation]) =>
-    matches(`${people.find((person) => person.id === id)?.name || ""} ${conversation.messages.at(-1)?.text || ""}`, query),
+    matches(`${contactOf(id)?.name || ""} ${conversation.messages.at(-1)?.text || ""}`, query),
   );
   const choices = people.filter(
     (person) =>
@@ -325,7 +328,7 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
             onChange={setQuery}
           />
           {visible.map(([name, conversation]) => {
-            const contact = people.find((person) => person.id === name);
+            const contact = contactOf(name);
             return (
               <Link
                 key={name}
