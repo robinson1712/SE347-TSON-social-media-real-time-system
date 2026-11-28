@@ -1,8 +1,11 @@
-# PB-37 — Biên bản đối soát kiểm thử Fanpage và nhắn tin (phần Backend API & Live STOMP)
+# PB-37 — Biên bản đối soát kiểm thử Fanpage và nhắn tin
 
-Tài liệu ghi nhận kết quả kiểm thử tích hợp Backend API và Live WebSocket STOMP cho **Issue #81 (PB-37)** trên nhánh `pb-37-kiem-thu-fanpage-va-nhan-tin` (xuất phát từ `origin/main` commit `04ec7c0`).
+Tài liệu ghi nhận kết quả kiểm thử tích hợp Backend API, Live WebSocket STOMP và giao diện người dùng (UI) live cho **Issue #81 (PB-37)**, thực hiện theo hai đợt tương ứng với tiến độ hợp nhất các hạng mục phụ thuộc trên `origin/main`:
 
-> **Trạng thái phạm vi (Refs #81):** 100% các ca kiểm thử **Backend API & Live WebSocket STOMP** của AC1–AC4 đã thực thi trên hệ thống backend chạy thật với PostgreSQL 16.2, MongoDB 7.0.14 và Kafka 3.7.0 (`26/26` ca Live **PASS**; bộ kiểm thử JUnit tự động mới & hiện có **PASS 100%**). Riêng 2 nhóm kiểm thử giao diện người dùng (UI) thuộc hạng mục phụ thuộc là **`#76 PB-33` (Giao diện quản lý Fanpage — `@lildiem1105`)** và **`#78 PB-35` (Giao diện nhắn tin & hộp yêu cầu tin nhắn — `@robinson1712`)** chưa mở PR / chưa merge vào `main` nên được đánh dấu trung thực là **`Blocked`** theo đúng AC5; Issue `#81` được giữ mở (`Refs #81`) để bổ sung kiểm thử UI live ngay sau khi 2 PR đó hợp nhất.
+- **Đợt 1 (`04ec7c0`, PR `#109`, đã merge tại `9b9f010`):** Kiểm thử tích hợp Backend API & Live WebSocket STOMP (`26/26` ca Live **PASS**; bộ kiểm thử JUnit tự động mới & hiện có **PASS 100%**).
+- **Đợt 2 (`691270b`, nhánh `pb-37-kiem-thu-ui-nhan-tin-pb35`):** Sau khi **`#78 PB-35` (PR `#111`)** được merge vào `origin/main` tại `691270b` (bao gồm commit `a98dd8f`), hoàn tất kiểm thử giao diện **UI Live thật** cho hạng mục **`UI-2`** (**`6/6` ca Live PASS**: `UI2-1`..`UI2-6`) bằng trình duyệt Google Chrome thật chạy Next.js production build nối trực tiếp vào hệ thống backend Spring Boot thật + PostgreSQL `16.2` + MongoDB `7.0.14` + Kafka `3.7.0` + Redis `8.10.3` + WebSocket STOMP thật, cùng bộ hồi quy Unit/Fixture `frontend-web` ghi tách bạch riêng.
+
+> **Trạng thái phạm vi (`Refs #81`):** Toàn bộ **Backend API & Live STOMP (`26/26` PASS)** và **UI Live nhắn tin & hộp yêu cầu tin nhắn `UI-2` (`6/6` PASS)** đã hoàn tất với bằng chứng live thật. Riêng hạng mục **`UI-1` (`#76 PB-33` — Giao diện quản lý Fanpage của `@lildiem1105`)** hiện vẫn **`Blocked`** do **PR `#114` đang ở trạng thái `OPEN`** (chờ chỉnh sửa theo 3 điểm review và chưa merge vào `main`). Tuân thủ AC5, Issue `#81` tiếp tục được giữ mở (`Refs #81`) để hoàn tất phần đối soát `UI-1` ngay sau khi PR `#114` hợp nhất.
 
 ---
 
@@ -12,17 +15,18 @@ Tài liệu ghi nhận kết quả kiểm thử tích hợp Backend API và Live
 
 | Thành phần | Issue / PR | Commit SHA | Trạng thái trên `origin/main` | Vai trò trong PB-37 |
 |---|---|---|---|---|
-| Nhánh cơ sở | `origin/main` | `04ec7c0` | Đã hợp nhất | Toàn bộ nền tảng Sprint 1–3 backend |
+| Nhánh cơ sở Đợt 1 | `origin/main` | `04ec7c0` | Đã hợp nhất | Nền tảng backend Sprint 1–3 cho phiên Backend/STOMP live (PR `#109`, merge `9b9f010`) |
+| Nhánh cơ sở Đợt 2 | `origin/main` | `691270b` | Đã hợp nhất | Bao gồm PR `#111` (`PB-35`) và commit `a98dd8f` cho phiên UI Live `UI-2` |
 | PB-31 | `#43` / PR `#68` | Đã merge trước `04ec7c0` | Đã hợp nhất | Xác minh Fanpage theo chi nhánh (`fanpage-service`, `post-service`, UI `/fanpage-verifications`) |
 | PB-32 | `#75` / PR `#107` | `7037e56` | Đã hợp nhất | Fanpage phản hồi REVIEW, thông tin tự khai và phân quyền `OWNER`/`ADMIN`/`EDITOR` |
 | PB-34 | `#77` / PR `#104` | `5a3a2d5` | Đã hợp nhất | Yêu cầu nhắn tin người lạ/Fanpage chờ chấp nhận, STOMP guard, hội thoại gắn `fanpageId` |
-| PB-54 | `#47` / PR `#66` | Đã merge trước `04ec7c0` | Đã hợp nhất | Thực thi Block xuyên module (Post, Chat, Comment, Reaction) |
-| PB-33 | `#76` (`@lildiem1105`) | Chưa có PR | **Chưa merge** | Giao diện quản lý Fanpage → **Blocked (`UI-1`)** |
-| PB-35 | `#78` (`@robinson1712`) | Chưa có PR | **Chưa merge** | Giao diện nhắn tin & hộp yêu cầu tin nhắn → **Blocked (`UI-2`)** |
+| PB-54 | `#47` / PR `#66` | Đã merge trước `04ec7c0` | Đã hợp nhất | Thực thi Block xuyên module (Post, Chat, Comment, Reaction, Profile) |
+| PB-35 | `#78` / PR `#111` | `691270b` (`a98dd8f`) | **Đã hợp nhất** | Giao diện nhắn tin & hộp yêu cầu tin nhắn → **Đã gỡ chặn & hoàn tất `UI-2` (`6/6` Live PASS)** |
+| PB-33 | `#76` / PR `#114` (`@lildiem1105`) | PR `#114` đang `OPEN` | **Chưa merge** | Giao diện quản lý Fanpage → **Vẫn `Blocked` (`UI-1`)** (chờ sửa theo 3 điểm review) |
 
-### 1.2. Môi trường thực thi phiên đối soát Live thật
+### 1.2. Môi trường thực thi phiên đối soát Live thật — Đợt 1 (`04ec7c0`, Backend & STOMP)
 
-- **Thời điểm thực thi phiên live:** `2026-11-27 14:13:19–14:13:27 +07:00` (`2026-11-27T07:13:19Z–07:13:27Z`).
+- **Thời điểm thực thi phiên live Đợt 1:** `2026-11-27 14:13:19–14:13:27 +07:00` (`2026-11-27T07:13:19Z–07:13:27Z`).
 - **Runtime:** Windows x64, OpenJDK `21.0.10`, Apache Maven `3.9.15`, Spring Boot `3.3.4`.
 - **Cơ sở dữ liệu & broker thật:**
   - **PostgreSQL `16.2`** (`127.0.0.1:55437`): `pb37_fanpage_live` (schema `fanpage-service`), `pb37_post_live` (Flyway `V1`–`V8` + Hibernate `ddl-auto: validate`), `post_migration_test` (cho bộ JUnit PostgreSQL).
@@ -33,36 +37,53 @@ Tài liệu ghi nhận kết quả kiểm thử tích hợp Backend API và Live
   - `fanpage-service` (`127.0.0.1:18090`, Tomcat): kết nối PostgreSQL `pb37_fanpage_live`; gọi HTTP thật sang `post-service:18084` (`GET /api/places/{id}`) khi nộp hồ sơ xác minh; phục vụ `/internal/fanpages/{id}/place-access`, `/chat-access`, `/chat-managers` cho `post-service` và `chat-service`.
   - `post-service` (`127.0.0.1:18084`, Tomcat): kết nối PostgreSQL `pb37_post_live`; gọi HTTP thật sang `fanpage-service:18090` khi đọc `GET /api/places/{id}/posts` với `X-Fanpage-Id` và khi lưu `PUT /api/reviews/{id}/fanpage-reply` hoặc `PUT /api/places/{id}/self-declared`.
   - `chat-service` (`127.0.0.1:18092`, Tomcat + Spring STOMP): kết nối MongoDB `pb37_chat_live` và Kafka `19092`; gọi HTTP thật sang `fanpage-service:18090` để kiểm tra quyền Official Fanpage và danh sách quản trị nhận tin trực tiếp.
-- **Thành phần giả lập phạm vi hẹp ngoài 4 dịch vụ mục tiêu (ghi rõ để minh bạch):**
+- **Thành phần giả lập phạm vi hẹp ngoài 4 dịch vụ mục tiêu ở Đợt 1 (ghi rõ để minh bạch):**
   - Dịch vụ lân cận `auth-service` (`/api/auth/me`), `user-service` (`/internal/users/relationship`, `/api/users/{id}/friends/ids`), `media-service` (`/api/media/{id}`) chạy qua HTTP stub điều khiển được (`127.0.0.1:18099`) nhằm bật/tắt động quan hệ `friends` và `blocked` trong kịch bản `AC1-3`, `AC3-1`, `AC4-1`.
   - Presence Redis của `chat-service` dùng RESP server cục bộ (`127.0.0.1:16379`) cho sự kiện `SessionConnectedEvent`/`SessionDisconnectEvent`.
 
-### 1.3. Phân tách loại hình kiểm thử (tuân thủ AC5)
+### 1.3. Môi trường thực thi phiên đối soát UI Live thật — Đợt 2 (`691270b`, `UI-2 / PB-35`)
+
+- **Thời điểm thực thi phiên UI live Đợt 2:** `2026-11-28 08:27:23–08:27:43 +07:00` (`2026-11-28T01:27:23Z–01:27:43Z`).
+- **Runtime & Trình duyệt thật:** Windows x64, OpenJDK `21.0.10`, Apache Maven `3.9.15`, Spring Boot `3.3.4`, Node.js `24`, Next.js `16.4.3` (production build `next build --webpack` + `next start` tại `http://127.0.0.1:3410`), Google Chrome headless thật điều khiển qua CDP (hồ sơ cô lập độc lập cho từng tài khoản, bật `Network.enable` để ghi trực tiếp HTTP response và STOMP wire frame).
+- **Cấu hình nối thẳng Backend thật (KHÔNG dùng `backend-fixture.mjs` hay bất kỳ HTTP stub nào):**
+  - `GATEWAY_UPSTREAM=http://127.0.0.1:18180` (Next.js rewrite `/api/*` tới `api-gateway` thật).
+  - `NEXT_PUBLIC_WS_BASE_URL=http://127.0.0.1:18180` (Chrome mở WebSocket trực tiếp tới `ws://127.0.0.1:18180/ws/websocket` và `/ws-notifications/websocket` với `Origin: http://127.0.0.1:3410`).
+- **Hạ tầng CSDL, Cache & Broker thật:**
+  - **PostgreSQL `16.2`** (`127.0.0.1:55438`): 5 CSDL thật `auth_db` (Flyway `V1`–`V3`), `user_db`, `post_db` (Flyway `V1`–`V8`), `fanpage_db`, `reaction_db`.
+  - **MongoDB `7.0.14`** (`127.0.0.1:27138`): `chat_db` (`auto-index-creation=true`) và `notification_db`.
+  - **Apache Kafka `3.7.0` (KRaft mode)** (`127.0.0.1:19093`): đồng bộ thật sự kiện `user-registered` (`auth-service` → `user-service`), `message-events`, `chat-request-events`, `page-events`.
+  - **Redis `8.10.3`** (`127.0.0.1:16380`): dùng trực tiếp bởi `api-gateway` (`RedisRateLimiter`), `auth-service`, `chat-service` (presence), `feed-service`.
+- **9 microservice Spring Boot thật chạy đồng thời (`127.0.0.1:18180..18194`):**
+  - `api-gateway` (`18180`), `auth-service` (`18181`), `user-service` (`18182`), `post-service` (`18184`), `reaction-service` (`18186`), `fanpage-service` (`18190`), `chat-service` (`18192`), `notification-service` (`18193`), `feed-service` (`18194`).
+  - Toàn bộ đăng ký/đăng nhập tài khoản, tạo quan hệ kết bạn, duyệt Official Fanpage, mở hội thoại, gửi/nhận/chấp nhận/từ chối `ChatRequest`, nhắn tin STOMP 2 chiều, Block trên trang `/profile/{id}` và từ chối JWT hết hạn đều đi qua dịch vụ thật 100%. (Duy nhất bản ghi `Place A` chuẩn trong `post_db.places` được seed trước để `fanpage-service` gọi thật `GET /api/places/{placeA}` khi xác minh & duyệt Official Fanpage.)
+
+### 1.4. Phân tách loại hình kiểm thử (tuân thủ AC5)
 
 | Nhóm kiểm thử | Loại thực thi | Phạm vi chứng minh | Lưu ý trung thực |
 |---|---|---|---|
-| Phiên E2E 4 dịch vụ thật (`AC1-1`..`AC4-5`, 26 ca) | **Live thật** (Real Gateway + Real Services + Real Postgres 16.2 + Real MongoDB 7.0.14 + Real Kafka 3.7.0 + Real STOMP 1.2) | Bằng chứng live chính cho AC1–AC4 | Không dùng mock cho 4 dịch vụ mục tiêu, không dùng fixture UI |
-| Bộ JUnit DB/STOMP mới (`Pb37FanpageVerificationAndRolePostgresTest`, `Pb37FanpageAcceptancePostgresTest`, `Pb37ChatStompLiveAcceptanceTest`, `Pb37GatewayWebSocketSecurityTest`) | **Tích hợp thật** (Real PostgreSQL 16.2 / Real MongoDB 7.0.14 / Real Netty Gateway + Real Tomcat STOMP) | Kiểm thử hồi quy tự động chạy lặp được | Các ca MongoDB gắn `@EnabledIfEnvironmentVariable(RUN_NATIVE_MONGO_TESTS=true)` để CI GitHub Actions xanh 100% |
-| `Pb37ChatWebSocketSecurityGuardTest` & unit test sẵn có | **Unit / Guard** (chạy luôn trên CI không cần MongoDB) | Kiểm tra chốt chặn tầng `UserHandshakeInterceptor`, `ChatStompInboundGuard`, `ChatStompController` | Ghi rõ là ca Unit, **không dùng thay cho bằng chứng live** |
-| Ca giao diện `UI-1` (`#76 PB-33`) & `UI-2` (`#78 PB-35`) | **UI Live (chưa có mã trên `main`)** | Chờ hợp nhất PR UI tương ứng | Đánh dấu **`Blocked`**, không lấy fixture browser test (`frontend-web/tests/run_connected.py`) làm bằng chứng live |
+| Đợt 1 — Phiên E2E Backend & STOMP (`AC1-1`..`AC4-5`, 26 ca) | **Backend/STOMP Live thật** (Real Gateway + Real Services + Postgres 16.2 + MongoDB 7.0.14 + Kafka 3.7.0 + STOMP 1.2) | Bằng chứng live Backend cho AC1–AC4 | Không dùng mock cho 4 dịch vụ mục tiêu, không dùng fixture UI |
+| Đợt 2 — Phiên E2E Giao diện `UI-2` (`UI2-1`..`UI2-6`, 6 ca) | **UI Live thật** (Real Chrome + Real Next.js build + Real Gateway + 9 Real Spring Boot services + Postgres 16.2 + MongoDB 7.0.14 + Kafka 3.7.0 + Redis 8.10.3 + STOMP 1.2) | Bằng chứng UI live cho `#78 PB-35` (AC3, AC4, AC5) và xác minh commit `a98dd8f` | 0 fixture, 0 mock service; ghi nhận trung thực cả 1 phát hiện UX sau `F5` ở `UI2-5` |
+| Bộ JUnit DB/STOMP mới (Đợt 1) | **Tích hợp thật** (Real PostgreSQL 16.2 / Real MongoDB 7.0.14 / Real Netty Gateway + Real Tomcat STOMP) | Hồi quy tự động Backend chạy lặp được | Các ca MongoDB gắn `@EnabledIfEnvironmentVariable(RUN_NATIVE_MONGO_TESTS=true)` để CI xanh 100% |
+| `Pb37ChatWebSocketSecurityGuardTest` & Unit/Fixture `frontend-web` (`lint`, `typecheck`, `test:unit`, `build`, `run_connected.py`) | **Unit / Fixture (`live_java: false`)** | Kiểm tra hợp đồng giao diện & chốt chặn tầng guard | Ghi tách bạch riêng tại Mục 5; **tuyệt đối không dùng làm bằng chứng live** |
+| Ca giao diện `UI-1` (`#76 PB-33`) | **UI Live (chưa merge vào `main`)** | Chờ hợp nhất PR `#114` (`@lildiem1105`) | Đánh dấu **`Blocked`**, giữ mở Issue `#81` (`Refs #81`) |
 
 ---
 
 ## 2. Bảng tổng hợp kết quả theo tiêu chí chấp nhận (AC1–AC5)
 
-| AC | Nội dung tiêu chí | Ca Live thật | Ca Tự động (JUnit) | Ca UI | Trạng thái tổng |
+| AC | Nội dung tiêu chí | Ca Backend/STOMP Live (Đợt 1) | Ca UI Live thật (Đợt 2 — `691270b`) | Ca Tự động (JUnit / Unit / Fixture) | Trạng thái tổng |
 |---|---|---|---|---|---|
-| **AC1** | Xác minh Fanpage đúng Place (chưa duyệt, đúng Place A, sai Place B, user thường) | `9/9` **PASS** (`AC1-1`..`AC1-9`) | **PASS** (`Pb37FanpageVerificationAndRolePostgresTest`, `Pb37FanpageAcceptancePostgresTest`) | N/A (UI `/fanpage-verifications` của PB-31 đã có trên `main`, không tính thay live PB-33) | **PASS (Backend Live)** |
-| **AC2** | Bảo vệ quyền sở hữu (`OWNER` vs `ADMIN`/`EDITOR` vs User thường, cấm sửa REVIEW khách hàng & trường chuẩn Place) | `6/6` **PASS** (`AC2-1`..`AC2-6`, gồm ma trận 16/16 lệnh thử sửa REVIEW) | **PASS** (`Pb37FanpageVerificationAndRolePostgresTest`, `Pb37FanpageAcceptancePostgresTest`) | **`Blocked` (`UI-1`)** — chờ `#76 PB-33` | **PASS (Backend Live)** / UI `Blocked` |
-| **AC3** | Chat live smoke trên WebSocket STOMP thật (Friend, người lạ Reject/Accept, Fanpage Official, reconnect không lặp) | `6/6` **PASS** (`AC3-1`..`AC3-6`) | **PASS** (`Pb37ChatStompLiveAcceptanceTest`, `ChatRequestStompSmokeTest`) | **`Blocked` (`UI-2`)** — chờ `#78 PB-35` | **PASS (Backend Live)** / UI `Blocked` |
-| **AC4** | Block & token WebSocket không hợp lệ / hết hạn / giả mạo & chặn STOMP vượt quyền | `5/5` **PASS** (`AC4-1`..`AC4-5`) | **PASS** (`Pb37GatewayWebSocketSecurityTest`, `Pb37ChatStompLiveAcceptanceTest`, `Pb37ChatWebSocketSecurityGuardTest`) | **`Blocked` (`UI-2`)** — chờ `#78 PB-35` | **PASS (Backend Live)** / UI `Blocked` |
-| **AC5** | Biên bản đối soát Pass/Fail/Blocked theo actor, tách bạch Live vs Unit/Fixture, kèm response & log STOMP | `26/26` **PASS**, `0` FAIL, `2` UI **Blocked** | `512/512` **PASS** (full Postgres + Mongo) · CI mode `0` FAIL | Ghi nhận trung thực `UI-1`, `UI-2` là `Blocked` | **PASS (phần Backend, `Refs #81`)** |
+| **AC1** | Xác minh Fanpage đúng Place (chưa duyệt, đúng Place A, sai Place B, user thường) | `9/9` **PASS** (`AC1-1`..`AC1-9`) | Đã xác minh thêm tạo & duyệt Official Fanpage thật cho `UI2-4` | JUnit Postgres **PASS** | **PASS (Backend Live)** |
+| **AC2** | Bảo vệ quyền sở hữu (`OWNER` vs `ADMIN`/`EDITOR` vs User thường, cấm sửa REVIEW khách hàng & trường chuẩn Place) | `6/6` **PASS** (`AC2-1`..`AC2-6`, gồm 16/16 lệnh thử sửa REVIEW) | **`Blocked` (`UI-1`)** — PR `#114` (`#76 PB-33`) đang `OPEN` chờ sửa theo 3 điểm review | JUnit Postgres **PASS** | **PASS (Backend Live)** / UI `Blocked` |
+| **AC3** | Chat live smoke trên WebSocket STOMP thật (Friend, người lạ Reject/Accept, Fanpage Official, reconnect không lặp) | `6/6` **PASS** (`AC3-1`..`AC3-6`) | `4/4` **PASS** (`UI2-1`, `UI2-2`, `UI2-3`, `UI2-4` — gồm xác minh `a98dd8f`) | JUnit Live STOMP **PASS**; `frontend-web` Unit `116/116` & Fixture `13/13` **PASS** | **PASS (Backend Live + UI-2 Live)** |
+| **AC4** | Block & token WebSocket không hợp lệ / hết hạn / giả mạo & chặn STOMP vượt quyền | `5/5` **PASS** (`AC4-1`..`AC4-5`) | `2/2` **PASS** (`UI2-5` *(kèm 1 ghi nhận UX không chặn sau F5)*, `UI2-6`) | JUnit Gateway/STOMP Guard **PASS**; `frontend-web` Unit & Fixture **PASS** | **PASS (Backend Live + UI-2 Live)** |
+| **AC5** | Biên bản đối soát Pass/Fail/Blocked theo actor, tách bạch Live vs Unit/Fixture, kèm response & log STOMP | `26/26` **PASS**, `0` FAIL | `6/6` **PASS** (`UI-2`), `0` FAIL, `1` UI **`Blocked`** (`UI-1`) | Backend JUnit `512/512` (full) · Frontend Unit `116/116` · Fixture `13/13` (tách bạch) | **PASS (Backend + UI-2, `Refs #81`)** |
 
 ---
 
-## 3. Chi tiết kết quả thực thi theo từng actor & tình huống
+## 3. Chi tiết kết quả thực thi Đợt 1 — Backend API & Live STOMP (`04ec7c0`)
 
-Dữ liệu thực thể tạo ra trong phiên live (PostgreSQL `16.2` trên `127.0.0.1:55437`):
+Dữ liệu thực thể tạo ra trong phiên live Đợt 1 (PostgreSQL `16.2` trên `127.0.0.1:55437`):
 - **Place A (`ACTIVE`):** `4afec511-8a33-4cc5-9d32-f409cd1555fa` (*Cafe PB-37 Chi Nhánh A*)
 - **Place B (`ACTIVE`):** `2e4078b2-2d79-443d-b59d-95a2db1c2144` (*Cafe PB-37 Chi Nhánh B*)
 - **REVIEW khách hàng (`customer-1`, `FRIENDS`, `authorScore=4`):** `cecf2a73-abf1-4934-8520-1726ea986c6a`
@@ -222,7 +243,7 @@ Dữ liệu thực thể tạo ra trong phiên live (PostgreSQL `16.2` trên `12
 | `AC3-5` | `owner-a` / `admin-a` / `editor-a` (Official A) vs `owner-pending` (PENDING) | Trang PENDING gửi `ChatRequest`; Trang Official A gửi `ChatRequest` → `customer-chat` Accept → `owner-a` nhắn tin STOMP | **Live** | PENDING bị `403 FANPAGE_CHAT_NOT_ALLOWED`; Official mở `dm-page:{pageA}:customer-chat`, push `PENDING` có `senderId=null`, tin nhắn gửi đi có `senderId=pageA` (không lộ `actingUserId`), `admin-a` & `editor-a` đều nhận live | `unverified=403/FANPAGE_CHAT_NOT_ALLOWED`, `convId="dm-page:456e027a...:customer-chat"`, `push.senderId=null`, `msg.senderId="456e027a..."`, không chứa `actingUserId`, cả 3 phía nhận đúng | **PASS** |
 | `AC3-6` | `editor-a` (sau khi bị `OWNER` gỡ quyền trên `fanpage-service`) | `DELETE /api/pages/{pageA}/admins/editor-a` → `editor-a` gửi STOMP `/app/chat.send` & gọi `GET /messages` | **Live** | STOMP trả lỗi `403` trên `/user/queue/errors`, khách hàng nhận 0 tin, REST đọc lịch sử trả `403` | STOMP lỗi `status=403` (`clientMessageId="live-ed-revoked"`), `customerLeak=None`, REST `HTTP 403` | **PASS** |
 
-**Trích xuất STOMP wire frame thật từ phiên live (`AC3-1`, `AC3-4`, `AC3-5`):**
+**Trích xuất STOMP wire frame thật từ phiên live Đợt 1 (`AC3-1`, `AC3-4`, `AC3-5`):**
 
 ```text
 // AC3-1: STOMP CONNECTED & MESSAGE thật qua api-gateway:18080 -> chat-service:18092
@@ -276,7 +297,7 @@ content-length:360
 | `AC4-4` | `attacker` (JWT sai chữ ký / Refresh token / giả mạo `X-User-Id`) | 3 lần handshake `GET /ws/websocket`: (a) `auth.tampered.jwt.token`, (b) `auth.<refresh-jwt>`, (c) không có JWT nhưng gửi `X-User-Id: friend-alice`, `X-User-Roles: ADMIN` | **Live** | Cả 3 nhận `HTTP/1.1 401 Unauthorized` (`UNAUTHENTICATED`), không mở được phiên | Cả 3 đều nhận `HTTP/1.1 401 Unauthorized` với `code="UNAUTHENTICATED"` | **PASS** |
 | `AC4-5` | `owner-a` | Gọi trực tiếp `GET /internal/fanpages/{pageA}/place-access` qua `api-gateway` | **Live** | `404 Not Found` (gateway không lộ `/internal/**`) | `HTTP 404`, `code="NOT_FOUND"` | **PASS** |
 
-**Trích xuất STOMP error frame & HTTP 401 handshake thật (`AC4-1`, `AC4-2`, `AC4-3`):**
+**Trích xuất STOMP error frame & HTTP 401 handshake thật Đợt 1 (`AC4-1`, `AC4-2`, `AC4-3`):**
 
 ```text
 // AC4-1: STOMP /user/queue/errors khi gửi tin trong hội thoại bị Block
@@ -303,9 +324,9 @@ HTTP/1.1 401 Unauthorized
 
 ---
 
-### 3.5. Kiểm chứng trạng thái CSDL PostgreSQL 16.2 sau phiên live
+### 3.5. Kiểm chứng trạng thái CSDL PostgreSQL 16.2 sau phiên live Đợt 1
 
-Truy vấn trực tiếp trên PostgreSQL `16.2` (`127.0.0.1:55437`) ngay sau khi kết thúc 26 ca live:
+Truy vấn trực tiếp trên PostgreSQL `16.2` (`127.0.0.1:55437`) ngay sau khi kết thúc 26 ca live Đợt 1:
 
 ```text
 -- Database pb37_post_live
@@ -323,16 +344,106 @@ VERIFICATION:   fanpage=4c953e26-78ff-442e-a3f5-cd0ad985becc place=4afec511-8a33
 
 ---
 
-### 3.6. Các hạng mục kiểm thử giao diện (UI) — Đánh dấu trung thực `Blocked`
+## 4. Chi tiết kết quả thực thi Đợt 2 — Kiểm thử giao diện Live thật `UI-2` (`691270b`, `PB-35`)
+
+### 4.1. Thực thể & tài khoản thử tạo thật trên hệ thống backend Đợt 2
+
+Toàn bộ tài khoản được đăng ký qua `POST /api/auth/register` (`auth-service` → Kafka `user-registered` → `user-service` tạo hồ sơ trên `user_db`), kết bạn qua `/api/users/{id}/friend-request` & `/accept`, và Fanpage Official được tạo + xác minh + Admin phê duyệt qua `/api/pages` + `/api/pages/{id}/verifications` + `/approve`:
+
+- **Platform Admin:** `29507912-ca9e-477d-a500-1c0d5a9a9aad` (`admin@pb37.test`, bootstrap qua `/internal/auth/bootstrap-admin`)
+- **User A (Friend):** `b0b76079-914f-493e-8b84-83cc03d72d97` (`usera@pb37.test`, *Nguyễn Minh Anh*) — đã kết bạn thật với User B (`friendshipId=62b56087-de57-4743-8480-ae257670bf74`)
+- **User B (Người nhận chính):** `e0c9fc4f-55a7-4609-91be-12a594d59202` (`userb@pb37.test`, *Trần Bảo Bình*)
+- **Stranger C (Người lạ — Reject):** `6e95246f-9450-4581-a8ec-7a1f72e189e5` (`strangerc@pb37.test`, *Lê Văn Cường*)
+- **Stranger D (Người lạ — Accept → Block):** `962d8d3d-b9d9-4351-9071-714abd169bd2` (`strangerd@pb37.test`, *Phạm Thị Dung*)
+- **Fanpage Owner (Quản trị viên ẩn danh):** `dd2070a9-5f1e-42ba-a6be-e9b15c8f9dd5` (`ownerpage@pb37.test`, *Quản Trị Viên Ẩn Danh*)
+- **Place A (`ACTIVE`, `cafe`):** `27fa3542-70ad-4839-9a26-effe42494941` (*Quán Cà Phê Phố Cổ Chi Nhánh 1*)
+- **Official Fanpage Place A (`APPROVED`):** `1846b150-216e-4a35-894c-f7cc6e301a34` (*Quán Cà Phê Phố Cổ Official*, `verificationId=19b2f302-d171-4e6e-9924-38e7ed8f9dbd`)
+
+### 4.2. Bảng đối soát chi tiết `UI2-1`..`UI2-6` (Trình duyệt Chrome thật + Backend & STOMP thật)
+
+| Case ID | Actor | Kịch bản / Hành động UI | Loại thực thi | Expected | Actual (HTTP / STOMP / DOM thực tế) | Trạng thái |
+|---|---|---|---|---|---|---|
+| `UI2-1` | `User A` ↔ `User B` (Friend) | Đăng nhập thật qua `/login` trên 2 profile Chrome độc lập → mở `/messages/{id}` → A gửi tin M1, B trả lời M2 qua STOMP live → B tải lại trang (`F5`) để STOMP reconnect → A gửi tiếp M3 | **UI Live thật** | Cả hai kết nối STOMP `1.2` (`CONNECTED` + `SUBSCRIBE` 3 queue); M1/M2 hiện realtime không cần tải lại; sau `F5` giữ nguyên `2` tin không lặp; M3 sau reconnect chỉ nhận đúng `1` STOMP frame và hiện đúng `1` bong bóng (tổng `3`), `0` lỗi JS | A & B đều nhận `CONNECTED user-name:<id>`; M1 & M2 hiện realtime trên cả 2 trình duyệt; sau `F5` trên B `total=2 (m1=1, m2=1)`; sau reconnect B nhận đúng `1` frame STOMP cho M3 (`total=3, m1=1, m2=1, m3=1`); `exceptionsA=[]`, `exceptionsB=[]` | **PASS** |
+| `UI2-2` | `Stranger C` → `User B` | C mở `/messages/{userB}` → xác minh composer khóa & REST từ chối → bấm `Send message request` → B đang mở `/messages` thấy yêu cầu đến live → mở chi tiết yêu cầu → bấm `Decline` | **UI Live thật** | Composer C khóa (`disabled=true`, `data-locked="true"`), REST `POST /api/chat/conversations` trả `403 CHAT_REQUEST_REQUIRED`; B nhận push STOMP `PENDING`, hiện đúng trong hộp *Message requests* với badge `1`, tách biệt khỏi danh sách hội thoại chính; trang chi tiết không có composer; sau `Decline` yêu cầu biến mất, không tạo hội thoại, C vẫn bị `403` và khóa composer | `dmBefore=403/CHAT_REQUEST_REQUIRED`; C thấy `[data-testid="chat-request-pending"]` & `[data-testid="chat-request-sent"]`; B nhận STOMP `PENDING` (`id=c9dc86be...`), badge=`"1"`, `inMainList=false`, detail `hasComposer=false`; sau `Decline`: `reqCount=0`, `badge=null`, `inMainList=false`, `dmAfter=403/CHAT_REQUEST_REQUIRED`, C vẫn khóa | **PASS** |
+| `UI2-3` | `Stranger D` ↔ `User B` | D gửi yêu cầu từ `/messages/{userB}` → B nhận live trong hộp yêu cầu, mở chi tiết và bấm `Accept` → D & B nhắn tin 2 chiều qua STOMP | **UI Live thật** | B chuyển sang `/messages/{strangerD}`, yêu cầu rời hộp yêu cầu và xuất hiện trong danh sách hội thoại chính; D nhận push STOMP `ACCEPTED` và tự mở khóa composer không cần `F5`; tin nhắn 2 chiều đến realtime | Request `599f5afe...` rời inbox (`reqRemaining=0`), `inMainList=true`; D nhận frame `ACCEPTED` (`conversationId="dm:962d8d3d...:e0c9fc4f..."`) và composer mở khóa live; tin D→B và B→D đều hiện `1` bong bóng realtime trên cả hai màn hình | **PASS** |
+| `UI2-4` | `Official Fanpage` (`ownerPage`) ↔ `User B` *(xác minh commit `a98dd8f`)* | Official Fanpage gửi `ChatRequest` tới B → B kiểm tra danh tính trong hộp yêu cầu & chi tiết → bấm `Accept` → kiểm tra danh sách hội thoại, ô tìm kiếm theo tên Fanpage, tải lại (`F5`) trực tiếp trên `/messages/{fanpageId}` → trao đổi STOMP 2 chiều | **UI Live thật** | STOMP push `PENDING` có `senderId=null`, `fanpageId=1846b150...`; toàn bộ UI B chỉ hiện `"Quán Cà Phê Phố Cổ Official"` (tuyệt đối không lộ tên `"Quản Trị Viên Ẩn Danh"` hay userId manager); danh sách hội thoại + bộ lọc tìm kiếm `"Phố Cổ"` khớp đúng tên Fanpage; `F5` trên `/messages/{fanpageId}` không gọi `/api/users/{fanpageId}` (`0` lỗi `404` / toast giả — xác minh `a98dd8f`); STOMP 2 chiều chạy chuẩn với `senderId=fanpageId` | `requestPushBody.senderId=null`, `leaksManagerName=false`, `leaksManagerId=false`; header & sidebar đều hiện `"Quán Cà Phê Phố Cổ Official"` + `"Fanpage conversation"`; tìm `"Phố Cổ"` khớp `1/1`; sau `F5` `reloadBadUserProfileCalls=[]`, `reloadToasts=[]`; tin từ Fanpage hiện nhãn `"Quán Cà Phê Phố Cổ Official"` (không có `actingUserId`), tin B gửi tới manager nhận realtime qua STOMP | **PASS** |
+| `UI2-5` | `User B` Block `Stranger D` | B mở `/profile/{strangerD}` bấm nút `Block` trên UI → D (đang mở sẵn `/messages/{userB}`) thử gửi tin STOMP → kiểm chứng REST `POST /api/chat/conversations` → D tải lại trang (`F5`) trên `/messages/{userB}` | **UI Live thật** | Backend từ chối STOMP qua `/user/queue/errors` (`403 BLOCKED`) và REST (`403 BLOCKED`); UI D giữ nguyên bản nháp, hiện cảnh báo chặn, chuyển sang trạng thái bị chặn và khóa composer, không hiện bong bóng đã gửi ở cả D lẫn B; sau `F5` backend vẫn chặn `403` và không mở composer cho gửi tin | STOMP `/user/queue/errors` trả `status=403, code="BLOCKED"`; D giữ nguyên draft, alert `"Không thể nhắn tin vì một trong hai bên đã chặn người kia. Tin chưa được gửi."`, `[data-access="blocked"]`, `refusedBubbleCount=0` trên cả D & B; REST trả `403 BLOCKED`; sau `F5`: `GET /api/users/{userB}` trả `403` (`"This profile is not accessible due to block settings"`), UI báo lỗi block, `hasComposer=false`, `0` tin gửi/lọt *(xem Ghi nhận UX #3 ở Mục 6 về màn hình fallback `"Conversation not found"` sau F5)* | **PASS** *(AC4 đạt; ghi nhận 1 điểm UX không chặn)* |
+| `UI2-6` | Token JWT hết hạn / bị sửa sai (`User A` / ẩn danh) | (a) Handshake WS `ws://127.0.0.1:18180/ws/websocket` với JWT hết hạn 120s & JWT sửa chữ ký (cả probe trực tiếp & `new WebSocket()` trong Chrome); (b) Nạp JWT hết hạn + refresh token sai vào `sessionStorage` rồi vào `/messages/{userB}`; (c) Phiên đang mở của A bị hết hạn token + `F5` | **UI Live thật** | `api-gateway` từ chối handshake WS bằng `HTTP 401 UNAUTHENTICATED`, Chrome đóng socket ngay (`opened=false`); API trả `401`, UI xóa phiên và điều hướng về `/login`, `0` phiên STOMP `CONNECTED`, không rò rỉ bất kỳ tin nhắn nào | `expired_jwt` & `tampered_jwt` đều bị `api-gateway` chặn `HTTP 401` (`code="UNAUTHENTICATED"`), Chrome WS `opened=false, code=1006`; cả 2 kịch bản UI (seed mới & phiên đang đăng nhập) đều nhận `HTTP 401`, `sessionCleared=true`, chuyển sạch về `/login`, `expiredStompConnectedCount=0`, `leaksMsg=false`, `bubbleCount=0` | **PASS** |
+
+### 4.3. Trích xuất STOMP wire frame & HTTP response thật thu trực tiếp từ Chrome CDP (Đợt 2)
+
+```text
+// UI2-1: Frame CONNECTED, SEND và MESSAGE thật ghi nhận qua Chrome CDP trên ws://127.0.0.1:18180/ws/websocket
+CONNECTED
+version:1.2
+heart-beat:0,0
+user-name:b0b76079-914f-493e-8b84-83cc03d72d97
+
+^@
+
+SEND
+destination:/app/chat.send
+content-type:application/json
+content-length:202
+
+{"conversationId":"dm:b0b76079-914f-493e-8b84-83cc03d72d97:e0c9fc4f-55a7-4609-91be-12a594d59202","content":"Xin chào Bình qua STOMP thật #1","clientMessageId":"f6d66d1a-deb3-4dd9-b037-dd861c2036b1"}^@
+
+MESSAGE
+destination:/user/queue/messages
+content-type:application/json
+subscription:user-events
+message-id:301cdd15-8e78-d0f8-de89-fec7a21a2044-3
+content-length:373
+
+{"id":"952be4d5-9c69-4e22-8952-b0112c5b4740","conversationId":"dm:b0b76079-914f-493e-8b84-83cc03d72d97:e0c9fc4f-55a7-4609-91be-12a594d59202","senderId":"b0b76079-914f-493e-8b84-83cc03d72d97","content":"Xin chào Bình qua STOMP thật #1","mediaUrl":null,"storyReplyId":null,"storyReplyPreviewUrl":null,"sentAt":"2026-11-28T01:27:30.561619100Z","readBy":[],"deleted":false}^@
+```
+
+```text
+// UI2-4: STOMP push PENDING (senderId=null) & tin nhắn Official Fanpage (senderId=fanpageId, không có actingUserId)
+MESSAGE
+destination:/user/queue/chat-requests
+content-type:application/json
+subscription:user-events-1
+
+{"id":"67bc7bab-766f-4787-9fb5-b8bf38fee386","senderId":null,"fanpageId":"1846b150-216e-4a35-894c-f7cc6e301a34","recipientId":"e0c9fc4f-55a7-4609-91be-12a594d59202","status":"PENDING","conversationId":null,"createdAt":"2026-11-28T01:27:37.049351200Z","respondedAt":null}^@
+
+MESSAGE
+destination:/user/queue/messages
+content-type:application/json
+subscription:user-events
+message-id:63d547d4-d98f-23a2-a781-6f5d32287a02-29
+content-length:400
+
+{"id":"73a27253-f676-4c33-8212-a52b7b8b9b31","conversationId":"dm-page:1846b150-216e-4a35-894c-f7cc6e301a34:e0c9fc4f-55a7-4609-91be-12a594d59202","senderId":"1846b150-216e-4a35-894c-f7cc6e301a34","content":"Quán Cà Phê Phố Cổ Official xin chào quý khách!","mediaUrl":null,"storyReplyId":null,"storyReplyPreviewUrl":null,"sentAt":"2026-11-28T01:27:38.345895300Z","readBy":[],"deleted":false}^@
+```
+
+```text
+// UI2-5: STOMP /user/queue/errors trả 403 BLOCKED cho trình duyệt Stranger D sau khi User B bấm Block
+MESSAGE
+destination:/user/queue/errors
+content-type:application/json
+subscription:user-events-2
+message-id:75a88f18-3458-3606-bbd7-29133cddb6dd-33
+content-length:231
+
+{"conversationId":"dm:962d8d3d-b9d9-4351-9071-714abd169bd2:e0c9fc4f-55a7-4609-91be-12a594d59202","clientMessageId":"0032145f-c550-4a47-a3c4-53583309004f","status":403,"code":"BLOCKED","message":"A block exists between these users"}^@
+
+// UI2-6: HTTP 401 từ api-gateway khi trình duyệt mở WebSocket bằng JWT hết hạn / bị sửa
+HTTP/1.1 401 Unauthorized
+{"success":false,"code":"UNAUTHENTICATED","message":"Missing or invalid access token","traceId":"e931c4cd-0676-4585-a648-c6048ba8df0a","timestamp":"2026-11-28T01:27:40.812785900Z"}
+```
+
+### 4.4. Hạng mục kiểm thử giao diện còn lại — Đánh dấu trung thực `Blocked`
 
 | Case ID | Actor | Kịch bản / Màn hình UI | Loại thực thi | Lý do `Blocked` | Trạng thái |
 |---|---|---|---|---|---|
-| `UI-1` | `OWNER`, `ADMIN`, `EDITOR`, `User thường` | Kiểm thử UI quản lý Fanpage: chuyển ngữ cảnh Fanpage, đăng phản hồi REVIEW, quản lý phân quyền quản trị, cập nhật thông tin tự khai | UI Live (phụ thuộc `#76 PB-33`) | Issue `#76` (*PB-33 — Giao diện quản lý Fanpage*, `@lildiem1105`) chưa mở PR và chưa merge vào `main`. Màn hình `/fanpage-verifications` của `PB-31` đã có trên `main` nhưng chưa đủ luồng quản trị & phản hồi của `PB-33`. | **Blocked** |
-| `UI-2` | `Friend`, `Stranger`, `Fanpage Manager`, `Blocked User` | Kiểm thử UI nhắn tin & hộp yêu cầu tin nhắn: gửi/chấp nhận/từ chối `ChatRequest`, hiển thị lỗi draft khi bị Block, reconnect STOMP trên trình duyệt | UI Live (phụ thuộc `#78 PB-35`) | Issue `#78` (*PB-35 — Giao diện nhắn tin và hộp yêu cầu tin nhắn*, `@robinson1712`) chưa mở PR và chưa merge vào `main`. Không sử dụng bộ kiểm tra fixture (`frontend-web/tests/run_connected.py`) để báo cáo là bằng chứng UI live. | **Blocked** |
+| `UI-1` | `OWNER`, `ADMIN`, `EDITOR`, `User thường` | Kiểm thử UI quản lý Fanpage: chuyển ngữ cảnh Fanpage, đăng phản hồi REVIEW, quản lý phân quyền quản trị, cập nhật thông tin tự khai | UI Live (phụ thuộc `#76 PB-33`) | PR `#114` (*PB-33 — Giao diện quản lý Fanpage chính thức*, `@lildiem1105`) hiện đang ở trạng thái **`OPEN`**, chờ chỉnh sửa theo 3 điểm review và chưa merge vào `main`. Màn hình `/fanpage-verifications` của `PB-31` trên `main` chưa bao gồm luồng quản trị & phản hồi của `PB-33`. Giữ mở Issue `#81` (`Refs #81`) để hoàn tất ngay sau khi PR `#114` hợp nhất. | **Blocked** |
 
 ---
 
-## 4. Kết quả bộ kiểm thử tự động Maven (JUnit 5)
+## 5. Kết quả bộ kiểm thử tự động (Tách bạch rõ khỏi Live thật)
+
+### 5.1. Bộ kiểm thử tự động Maven Backend (JUnit 5 — Đợt 1)
 
 | Module | File kiểm thử mới thêm cho PB-37 | Chế độ thực thi | Tổng test | Pass | Fail | Skip | Kết luận |
 |---|---|---|---|---|---|---|---|
@@ -343,11 +454,26 @@ VERIFICATION:   fanpage=4c953e26-78ff-442e-a3f5-cd0ad985becc place=4afec511-8a33
 | `chat-service` (Live Mongo) | `Pb37ChatStompLiveAcceptanceTest` (3 test) + `Pb37ChatWebSocketSecurityGuardTest` (4 test) | Live Tomcat STOMP + MongoDB 7.0.14 (`RUN_NATIVE_MONGO_TESTS=true`) | 70 | 70 | 0 | 0 | **PASS** |
 | `chat-service` (CI mode) | `Pb37ChatWebSocketSecurityGuardTest` (4 test chạy trên CI; 9 test Mongo skip an toàn) | Không đặt `RUN_NATIVE_MONGO_TESTS` (mô phỏng GitHub Actions CI) | 70 | 61 | 0 | 9 | **PASS** |
 
+### 5.2. Bộ kiểm thử tự động `frontend-web` (Unit / Fixture — Đợt 2 trên `691270b`)
+
+> **Lưu ý tách bạch (AC5):** Bảng dưới đây là kết quả kiểm tra tĩnh, Unit test và hồi quy trình duyệt chạy trên `tests/backend-fixture.mjs` (`live_java: false`), chỉ phục vụ kiểm soát hồi quy giao diện và **không được dùng làm bằng chứng live** (bằng chứng live nằm riêng ở Mục 3 và Mục 4).
+
+| Lệnh kiểm tra | Loại thực thi | Phạm vi / Ghi chú | Kết quả |
+|---|---|---|---|
+| `npm run lint` | Static analysis (`eslint src`) | Toàn bộ mã nguồn `frontend-web/src` | **PASS** (0 lỗi) |
+| `npm run typecheck` | TypeScript (`tsc --noEmit`) | Kiểm tra kiểu toàn dự án Next.js | **PASS** (0 lỗi) |
+| `npm run test:unit` | **Unit** (`node --experimental-strip-types --test tests/*.test.mjs`) | Gồm `chat-requests.test.mjs`, `realtime.test.mjs` và toàn bộ hợp đồng UI | **PASS** (`116/116` test, 0 fail, 0 skip) |
+| `npm run build` | Production build (`next build --webpack`) | Biên dịch production Next.js `16.4.3` (10 trang tĩnh + các route động) | **PASS** |
+| `python tests/run_connected.py` | **Fixture browser regression** (`backend-fixture.mjs`, `live_java: false`) | Chạy đủ 13 nhóm hồi quy trình duyệt (gồm `test_connected_chat` 7.80s, `test_connected_chat_requests` 3.58s, `test_connected_relationships` 4.31s, `test_connected_places` 5.22s, `test_connected_sprint2_flow` 5.45s...) | **PASS** (`13/13` nhóm) |
+
 ---
 
-## 5. Ghi nhận kỹ thuật không chặn merge (ngoài phạm vi P0)
+## 6. Ghi nhận kỹ thuật & phát hiện UX không chặn merge (ngoài phạm vi P0)
 
-Các nhận xét dưới đây không ảnh hưởng đến tiêu chí chấp nhận đã chốt của AC1–AC5 và được ghi riêng để đội ngũ lưu ý khi hoàn thiện phần UI / mở rộng sau MVP:
+Các nhận xét dưới đây không vi phạm tiêu chí chấp nhận đã chốt của AC1–AC5 và được ghi riêng để đội ngũ lưu ý khi tối ưu sau MVP:
 
-1. **Idempotency theo `clientMessageId` phía server khi client chủ động gửi lặp STOMP `/app/chat.send`:** Hiện `ChatStompController` dùng `clientMessageId` để phản hồi định danh bản nháp bị từ chối trên `/user/queue/errors`, chưa lưu chỉ mục chống trùng `clientMessageId` trong collection `messages`. Kịch bản reconnect không bị lặp hiện được bảo đảm bởi giải phóng phiên STOMP sạch (`ChatStompInboundGuard` + `SimpUserRegistry`) và tải bù lịch sử đối chiếu theo `message.id` duy nhất (đã chứng minh PASS ở `AC3-2` và `Pb37ChatStompLiveAcceptanceTest`). Nếu về sau cần chống client tự phát lại cùng 1 frame `/app/chat.send` khi mất mạng giữa chừng, có thể bổ sung unique partial index `(conversationId, senderId, clientMessageId)` ở bước tối ưu sau.
-2. **CORS header `X-Fanpage-Id` tại `api-gateway`:** `GatewayConfig.corsWebFilter` hiện liệt kê `Authorization, Content-Type, Accept, Origin, X-Requested-With, Idempotency-Key, X-Request-Id`. Với kiến trúc Next.js proxy cùng origin (hoặc dùng query param `actingFanpageId` mà `PlaceController`/`FanpagePlaceController` đã hỗ trợ), luồng demo không bị ảnh hưởng; nếu PR `#76 PB-33` gọi cross-origin trực tiếp từ trình duyệt bằng header `X-Fanpage-Id` thì cần bổ sung header này vào `GatewayConfig`.
+1. **Idempotency theo `clientMessageId` phía server khi client chủ động gửi lặp STOMP `/app/chat.send` (Đợt 1):** Hiện `ChatStompController` dùng `clientMessageId` để phản hồi định danh bản nháp bị từ chối trên `/user/queue/errors`, chưa lưu chỉ mục chống trùng `clientMessageId` trong collection `messages`. Kịch bản reconnect không bị lặp hiện được bảo đảm bởi giải phóng phiên STOMP sạch (`ChatStompInboundGuard` + `SimpUserRegistry`) và tải bù lịch sử đối chiếu theo `message.id` duy nhất (đã chứng minh PASS ở `AC3-2`, `Pb37ChatStompLiveAcceptanceTest` và `UI2-1`). Nếu về sau cần chống client tự phát lại cùng 1 frame `/app/chat.send` khi mất mạng giữa chừng, có thể bổ sung unique partial index `(conversationId, senderId, clientMessageId)` ở bước tối ưu sau.
+2. **CORS header `X-Fanpage-Id` tại `api-gateway` (Đợt 1):** `GatewayConfig.corsWebFilter` hiện liệt kê `Authorization, Content-Type, Accept, Origin, X-Requested-With, Idempotency-Key, X-Request-Id`. Với kiến trúc Next.js proxy cùng origin (hoặc dùng query param `actingFanpageId` mà `PlaceController`/`FanpagePlaceController` đã hỗ trợ), luồng demo không bị ảnh hưởng; nếu PR `#114` (`#76 PB-33`) gọi cross-origin trực tiếp từ trình duyệt bằng header `X-Fanpage-Id` thì cần bổ sung header này vào `GatewayConfig`.
+3. **Trải nghiệm sau khi tải lại trang (`F5`) trên `/messages/{blockedUserId}` khi đối phương đã Block (phát hiện từ phiên UI Live Đợt 2 — `UI2-5`):**
+   - **Hiện tượng ghi nhận trực tiếp trên backend thật:** Khi User B chặn Stranger D, `user-service` thực thi đúng PB-63 AC6 trả `HTTP 403` (`"This profile is not accessible due to block settings"`) cho `GET /api/users/{userB}`. Trên `frontend-web`, `MessagesScreen` (`frontend-web/src/components/screens.tsx#L278`) gọi `await loadProfile(name)` trước `openConversation(name)` và hàm `contactOf(name)` phụ thuộc `profileCache`. Vì vậy, khi người bị chặn tải lại trang `/messages/{userB}`, `loadProfile` ném lỗi `403`, khiến khung chat bên phải rơi vào màn hình placeholder `"Conversation not found"` kèm toast `"This profile is not accessible due to block settings"` (trong khi cột trái vẫn hiển thị mục `"Conversation"` của lịch sử cũ từ `GET /api/chat/conversations`), thay vì hiển thị lịch sử cũ ở chế độ chỉ đọc kèm banner `[data-testid="chat-access"][data-access="blocked"]` như lúc chưa `F5`.
+   - **Đánh giá không chặn AC4:** Quyền bảo mật và AC4 được thực thi chặt 100% — backend chặn cả STOMP (`403 BLOCKED`) lẫn REST (`403 BLOCKED` và `403` ẩn hồ sơ), giao diện báo rõ lý do bị chặn, không mở ô soạn tin và không gửi/rò rỉ tin nhắn hay hồ sơ của bên chặn. Ghi nhận riêng để cải thiện trải nghiệm đọc lại lịch sử hội thoại sau Block (cho phép mở lịch sử `conversations[name]` với nhãn ẩn danh + banner `blocked` khi `loadProfile` trả `403`) ở lượt tinh chỉnh UI tiếp theo.
