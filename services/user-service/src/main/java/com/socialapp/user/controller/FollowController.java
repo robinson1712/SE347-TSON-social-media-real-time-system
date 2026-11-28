@@ -1,6 +1,7 @@
 package com.socialapp.user.controller;
 
 import com.socialapp.common.dto.ApiResponse;
+import com.socialapp.common.exception.UnauthorizedException;
 import com.socialapp.common.security.CurrentUserContext;
 import com.socialapp.user.dto.FollowStatusResponse;
 import com.socialapp.user.service.FollowService;
@@ -34,6 +35,10 @@ public class FollowController {
 
     @GetMapping("/{targetId}/follow-status")
     public ResponseEntity<ApiResponse<FollowStatusResponse>> status(@PathVariable String targetId) {
-        return ResponseEntity.ok(ApiResponse.success(followService.status(CurrentUserContext.getUserId(), targetId)));
+        String viewer = CurrentUserContext.getUserId();
+        if (viewer == null || viewer.isBlank()) {
+            throw new UnauthorizedException("Authentication required");
+        }
+        return ResponseEntity.ok(ApiResponse.success(followService.status(viewer, targetId)));
     }
 }

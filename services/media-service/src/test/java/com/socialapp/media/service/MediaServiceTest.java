@@ -290,7 +290,7 @@ class MediaServiceTest {
         MediaFile file = mediaFile("media-1", "user-1", "AVATAR/user-1/abc-photo.png");
         when(mediaFileRepository.findById("media-1")).thenReturn(Optional.of(file));
 
-        MediaFileResponse response = mediaService.get("media-1");
+        MediaFileResponse response = mediaService.getInternal("media-1");
 
         assertThat(response.id()).isEqualTo("media-1");
         assertThat(response.ownerId()).isEqualTo("user-1");
@@ -301,7 +301,7 @@ class MediaServiceTest {
     void get_notFound_throwsResourceNotFound() {
         when(mediaFileRepository.findById("missing")).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> mediaService.get("missing"))
+        assertThatThrownBy(() -> mediaService.getInternal("missing"))
                 .isInstanceOf(ResourceNotFoundException.class);
     }
 }
