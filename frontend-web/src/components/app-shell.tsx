@@ -18,12 +18,14 @@ import {
   MapPin,
   BadgeCheck,
   Search,
+  ShieldCheck,
 } from "lucide-react";
 import { Button } from "./ui/button";
 import { useSocial } from "./social-provider";
 import { Composer } from "./composer";
 import { Viewers } from "./viewers";
 import { decodeRoute } from "@/lib/route";
+import { rolesFromToken } from "@/lib/admin-dashboard";
 import { assetUrl } from "@/lib/adapters";
 import { isBlockedRelation } from "@/lib/relationships";
 function internalPath(path: string | null | undefined) {
@@ -173,6 +175,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (section === "messages" && pathname !== "/messages") return "/messages";
     return null;
   })();
+  const navItems: ReadonlyArray<readonly [string, string, typeof Compass]> = rolesFromToken(session?.accessToken).includes("ADMIN")
+    ? [...destinations, ["admin/dashboard", "Bảng điều khiển", ShieldCheck] as const]
+    : destinations;
   const active = isSelf
     ? null
     : section === "post"
@@ -330,7 +335,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 aria-label="Main navigation"
                 id="navMenu"
               >
-                {destinations.map(([path, label, Icon]) => (
+                {navItems.map(([path, label, Icon]) => (
                   <Link
                     key={path}
                     className={`nav-item ${active === path ? "active" : ""}`}
