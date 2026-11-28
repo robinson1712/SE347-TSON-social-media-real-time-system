@@ -77,6 +77,43 @@ export function replyRequest(content: string): { content: string } {
   return { content: clean };
 }
 
+/** AC3: reply stored by the backend; names the Fanpage only, never the manager account. */
+export type OfficialReply = { fanpageId?: string | null; content: string; createdAt?: string | null; updatedAt?: string | null };
+export type ManagedReview = {
+  id?: string; postId?: string; content?: string | null;
+  accessMode?: string; authorDisplay?: string | null; authorId?: string | null;
+  author?: { id?: string | null; displayName?: string | null } | null;
+  permissions?: { canViewAuthor?: boolean } | null;
+  officialReply?: OfficialReply | null;
+};
+
+export const ANONYMOUS_AUTHOR = "Người dùng ẩn danh";
+
+/**
+ * AC3: a REVIEW is anonymous only when the backend sends the anonymous projection
+ * (ANONYMOUS_READ_ONLY / canViewAuthor=false / author=null). A FULL projection carries author.id/authorId
+ * without authorDisplay, so the author is shown by name when present, otherwise by id with a profile link.
+ */
+export function reviewAuthor(review: ManagedReview): { anonymous: boolean; id?: string; label: string } {
+  const id = review.author?.id || review.authorId || undefined;
+  const anonymous = review.accessMode === "ANONYMOUS_READ_ONLY"
+    || review.permissions?.canViewAuthor === false
+    || review.author === null
+    || !id;
+  if (anonymous) return { anonymous: true, label: review.authorDisplay || ANONYMOUS_AUTHOR };
+  return { anonymous: false, id, label: review.authorDisplay || review.author?.displayName || id };
+}
+
+/** AC3: puts the reply returned by PUT /api/reviews/{id}/fanpage-reply on that REVIEW only. */
+export function withOfficialReply<T extends ManagedReview>(reviews: readonly T[], reviewId: string, reply: OfficialReply): T[] {
+  return reviews.map(review => ((review.id ?? review.postId) === reviewId ? { ...review, officialReply: reply } : review));
+}
+
+/** AC1: requests that do not grant management (PENDING, REJECTED, CONFLICT) are still listed with their status. */
+export function nonOfficialVerifications(items: readonly VerificationDto[]): VerificationDto[] {
+  return items.filter(item => item.status !== "APPROVED");
+}
+
 /** AC5: map a failed save to a message; a failure never reads as success. */
 export function saveFailureMessage(status: number | undefined, code: string | undefined, fallback: string): string {
   if (status === 403 || code === "CANONICAL_FIELD_REQUIRES_ADMIN_REVIEW") return "Bạn không có quyền sửa mục này cho chi nhánh.";

@@ -1,12 +1,14 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, SessionChangedError } from "@/lib/api-client";
 import type { PageDto } from "@/lib/backend";
-import type { VerificationDto } from "@/lib/fanpage-verification";
+import { statusLabels, type VerificationDto } from "@/lib/fanpage-verification";
 import {
-  buildSelfDeclaredRequest, dayLabels, days, officialPlacesOf, replyRequest, saveFailureMessage,
-  type Amenity, type Day, type ManagedPlace, type OpeningSlot, type SelfDeclaredDto,
+  buildSelfDeclaredRequest, dayLabels, days, nonOfficialVerifications, officialPlacesOf, replyRequest, reviewAuthor,
+  saveFailureMessage, withOfficialReply,
+  type Amenity, type Day, type ManagedPlace, type ManagedReview, type OfficialReply, type OpeningSlot, type SelfDeclaredDto,
 } from "@/lib/fanpage-management";
 import { proposalImageTypes } from "@/lib/place-proposal";
 import { useSocial } from "./social-provider";
@@ -15,19 +17,20 @@ import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
 
 type Fanpage = { id: string; name: string };
-type Review = { id?: string; postId?: string; content?: string | null; authorDisplay?: string };
+type Review = ManagedReview;
 type ReviewPage = { content: Review[]; last: boolean };
 type Draft = { openingHours: OpeningSlot[]; amenityIds: string[]; menuMediaIds: string[]; photoMediaIds: string[] };
 
 const emptyDraft: Draft = { openingHours: [], amenityIds: [], menuMediaIds: [], photoMediaIds: [] };
 const key = (place: ManagedPlace) => `${place.pageId}:${place.placeId}`;
+const reviewId = (review: Review) => review.id ?? review.postId;
 
 /** PB-33: Official Fanpage console. Shows only APPROVED branches (AC1), edits declared info (AC2),
  *  replies to REVIEWs (AC3); the backend stays the authority and answers 403 for anything else (AC4). */
 export function FanpageManagementScreen() {
   const { uploadMedia, reportSessionInterruption } = useSocial();
   const [places, setPlaces] = useState<ManagedPlace[] | null>(null);
-  const [pending, setPending] = useState<VerificationDto[]>([]);
+  const [requests, setRequests] = useState<VerificationDto[]>([]);
   const [selectedKey, setSelectedKey] = useState("");
   const [declared, setDeclared] = useState<SelfDeclaredDto | null>(null);
   const [amenityDefs, setAmenityDefs] = useState<Amenity[]>([]);
@@ -38,6 +41,8 @@ export function FanpageManagementScreen() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const inFlight = useRef(false);
+  /** Bumped on every branch switch so a late response of the previous branch is ignored. */
+  const loadSeq = useRef(0);
 
   const selected = places?.find(place => key(place) === selectedKey) ?? null;
 
@@ -50,16 +55,16 @@ export function FanpageManagementScreen() {
           api.request<Amenity[]>("/api/places/amenities").catch(() => [] as Amenity[]),
         ]);
         const byPage: Record<string, VerificationDto[]> = {};
-        const pendingItems: VerificationDto[] = [];
+        const requestItems: VerificationDto[] = [];
         await Promise.all(managed.content.map(async page => {
           const result = await api.request<PageDto<VerificationDto>>(`/api/pages/${encodeURIComponent(page.id)}/verifications`)
             .catch(() => ({ content: [] as VerificationDto[] }));
           byPage[page.id] = result.content;
-          pendingItems.push(...result.content.filter(item => item.status === "PENDING"));
+          requestItems.push(...nonOfficialVerifications(result.content));
         }));
         if (cancelled) return;
         setPlaces(officialPlacesOf(managed.content, byPage));
-        setPending(pendingItems);
+        setRequests(requestItems);
         setAmenityDefs(amenities);
       } catch (failure) {
         if (!cancelled) setError(failure instanceof Error ? failure.message : "Không tải được danh sách Fanpage.");
@@ -68,12 +73,13 @@ export function FanpageManagementScreen() {
     return () => { cancelled = true; };
   }, []);
 
-  const loadPlace = useCallback(async (place: ManagedPlace) => {
+  const loadPlace = useCallback(async (place: ManagedPlace, seq: number) => {
     const fanpageHeader = { "X-Fanpage-Id": place.pageId };
     const [info, page] = await Promise.all([
       api.request<SelfDeclaredDto>(`/api/places/${encodeURIComponent(place.placeId)}/self-declared`),
       api.request<ReviewPage>(`/api/places/${encodeURIComponent(place.placeId)}/posts?postType=REVIEW&size=20&page=0`, { headers: fanpageHeader }),
     ]);
+    if (seq !== loadSeq.current) return;
     setDeclared(info);
     setDraft({
       openingHours: info.openingHours,
@@ -87,12 +93,19 @@ export function FanpageManagementScreen() {
 
   /** Loads one branch when the manager picks it (event handler, not an effect). */
   function selectPlace(nextKey: string) {
-    setSelectedKey(nextKey); setDeclared(null); setMessage(""); setError("");
+    const seq = ++loadSeq.current;
+    setSelectedKey(nextKey); setDeclared(null); setReviews([]); setReplies({}); setMessage(""); setError("");
     const next = places?.find(place => key(place) === nextKey);
     if (!next) return;
-    loadPlace(next).catch(failure => {
-      setError(failure instanceof Error ? failure.message : "Không tải được chi nhánh.");
+    loadPlace(next, seq).catch(failure => {
+      if (seq !== loadSeq.current) return;
+      if (isSessionFailure(failure)) reportSessionInterruption();
+      else setError(failure instanceof Error ? failure.message : "Không tải được chi nhánh.");
     });
+  }
+
+  function isSessionFailure(failure: unknown) {
+    return failure instanceof SessionChangedError || (failure instanceof ApiError && failure.status === 401);
   }
 
   async function uploadInto(field: "menuMediaIds" | "photoMediaIds", files: FileList | null) {
@@ -108,7 +121,7 @@ export function FanpageManagementScreen() {
       }
       setDraft(current => ({ ...current, [field]: [...current[field], ...ids] }));
     } catch (failure) {
-      if (failure instanceof SessionChangedError) reportSessionInterruption();
+      if (isSessionFailure(failure)) reportSessionInterruption();
       else setError(failure instanceof Error ? failure.message : "Không tải được ảnh.");
     }
   }
@@ -118,6 +131,10 @@ export function FanpageManagementScreen() {
       ...current,
       openingHours: current.openingHours.map((slot, i) => (i === index ? { ...slot, ...patch } : slot)),
     }));
+  }
+
+  function removeMedia(field: "menuMediaIds" | "photoMediaIds", index: number) {
+    setDraft(current => ({ ...current, [field]: current[field].filter((_, i) => i !== index) }));
   }
 
   function toggleAmenity(id: string) {
@@ -141,7 +158,7 @@ export function FanpageManagementScreen() {
       setDeclared(saved);
       setMessage("Đã lưu thông tin chi nhánh.");
     } catch (failure) {
-      if (failure instanceof SessionChangedError) reportSessionInterruption();
+      if (isSessionFailure(failure)) reportSessionInterruption();
       else if (failure instanceof ApiError) setError(saveFailureMessage(failure.status, failure.code, failure.message));
       else setError(failure instanceof Error ? failure.message : "Chưa lưu được. Dữ liệu vẫn được giữ, hãy thử lại.");
     } finally {
@@ -151,7 +168,7 @@ export function FanpageManagementScreen() {
 
   /** AC3: official reply as the Fanpage; the REVIEW and its rating/attributes are never touched. */
   async function reply(review: Review) {
-    const id = review.id ?? review.postId;
+    const id = reviewId(review);
     if (!id || !selected || inFlight.current) return;
     setError(""); setMessage("");
     let body: { content: string };
@@ -162,13 +179,14 @@ export function FanpageManagementScreen() {
     }
     inFlight.current = true; setBusy(true);
     try {
-      await api.request(`/api/reviews/${encodeURIComponent(id)}/fanpage-reply`, {
+      const saved = await api.request<OfficialReply>(`/api/reviews/${encodeURIComponent(id)}/fanpage-reply`, {
         method: "PUT", body, headers: { "X-Fanpage-Id": selected.pageId },
       });
+      setReviews(current => withOfficialReply(current, id, saved ?? body));
       setMessage("Đã gửi phản hồi chính thức.");
       setReplies(current => ({ ...current, [id]: "" }));
     } catch (failure) {
-      if (failure instanceof SessionChangedError) reportSessionInterruption();
+      if (isSessionFailure(failure)) reportSessionInterruption();
       else if (failure instanceof ApiError) setError(saveFailureMessage(failure.status, failure.code, failure.message));
       else setError("Chưa gửi được phản hồi. Nội dung vẫn được giữ, hãy thử lại.");
     } finally {
@@ -186,9 +204,17 @@ export function FanpageManagementScreen() {
         </p>
       )}
 
-      {pending.length > 0 && (
-        <div className="grid gap-1 text-sm text-muted-foreground" data-testid="pending-verifications">
-          {pending.map(item => <p key={item.id}>Hồ sơ chi nhánh <code>{item.placeId}</code> đang chờ duyệt, chưa có quyền Official.</p>)}
+      {requests.length > 0 && (
+        <div className="grid gap-2 text-sm" data-testid="verification-requests">
+          <h2 className="text-base font-semibold">Hồ sơ chưa có quyền quản lý</h2>
+          <ul className="grid gap-1 text-muted-foreground">
+            {requests.map(item => (
+              <li key={item.id} data-status={item.status}>
+                Chi nhánh <code>{item.placeId}</code>: {statusLabels[item.status] ?? item.status}
+                {item.status !== "PENDING" && item.decisionReason ? ` — Lý do: ${item.decisionReason}` : ""}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -253,11 +279,13 @@ export function FanpageManagementScreen() {
               <Input id="manage-photos" type="file" multiple accept={proposalImageTypes.join(",")}
                 onChange={event => { void uploadInto("photoMediaIds", event.currentTarget.files); event.currentTarget.value = ""; }} />
             </label>
+            <MediaList label="Ảnh không gian" ids={draft.photoMediaIds} onRemove={index => removeMedia("photoMediaIds", index)} />
             <label className="grid gap-2 font-medium" htmlFor="manage-menu">
               Thêm ảnh menu / catalog ({draft.menuMediaIds.length} ảnh)
               <Input id="manage-menu" type="file" multiple accept={proposalImageTypes.join(",")}
                 onChange={event => { void uploadInto("menuMediaIds", event.currentTarget.files); event.currentTarget.value = ""; }} />
             </label>
+            <MediaList label="Ảnh menu / catalog" ids={draft.menuMediaIds} onRemove={index => removeMedia("menuMediaIds", index)} />
           </fieldset>
           <Button className="w-full sm:w-fit" type="submit" disabled={busy}>{busy ? "Đang lưu…" : "Lưu thông tin"}</Button>
         </form>
@@ -270,16 +298,31 @@ export function FanpageManagementScreen() {
           {reviews.length === 0 && <p className="text-muted-foreground">Chưa có đánh giá.</p>}
           <ul className="grid gap-3">
             {reviews.map((review, index) => {
-              const id = review.id ?? review.postId ?? String(index);
+              const id = reviewId(review) ?? String(index);
+              const author = reviewAuthor(review);
               return (
-                <li key={id} className="grid gap-2 rounded-md border border-border p-3 text-sm">
-                  <p className="font-medium">{review.authorDisplay || "Người dùng ẩn danh"}</p>
+                <li key={id} className="grid gap-2 rounded-md border border-border p-3 text-sm"
+                  data-access-mode={author.anonymous ? "ANONYMOUS_READ_ONLY" : "FULL"}>
+                  {author.anonymous || !author.id ? (
+                    <p className="font-medium">{author.label}</p>
+                  ) : (
+                    <Link className="w-fit font-medium underline-offset-4 hover:underline" href={`/profile/${encodeURIComponent(author.id)}`}>
+                      {author.label}
+                    </Link>
+                  )}
                   <p className="whitespace-pre-wrap break-words">{review.content?.trim() || "Đánh giá có ảnh."}</p>
-                  <Textarea aria-label="Phản hồi chính thức" placeholder="Phản hồi chính thức của Fanpage"
+                  {review.officialReply?.content && (
+                    <div className="grid gap-1 rounded-md border-l-4 border-primary bg-muted/40 p-2" data-testid="official-reply">
+                      <p className="text-xs font-semibold">Phản hồi chính thức từ {selected.pageName}</p>
+                      <p className="whitespace-pre-wrap break-words">{review.officialReply.content}</p>
+                    </div>
+                  )}
+                  <Textarea aria-label="Phản hồi chính thức"
+                    placeholder={review.officialReply ? "Nhập nội dung mới để thay phản hồi đã gửi" : "Phản hồi chính thức của Fanpage"}
                     maxLength={2000} value={replies[id] ?? ""} disabled={busy}
                     onChange={event => { const value = event.target.value; setReplies(current => ({ ...current, [id]: value })); }} />
                   <Button type="button" className="w-fit" disabled={busy || !(replies[id] ?? "").trim()} onClick={() => reply(review)}>
-                    Gửi phản hồi
+                    {review.officialReply ? "Cập nhật phản hồi" : "Gửi phản hồi"}
                   </Button>
                 </li>
               );
@@ -288,5 +331,21 @@ export function FanpageManagementScreen() {
         </div>
       )}
     </section>
+  );
+}
+
+function MediaList({ label, ids, onRemove }: { label: string; ids: readonly string[]; onRemove: (index: number) => void }) {
+  if (ids.length === 0) return null;
+  return (
+    <ul className="flex flex-wrap gap-2 text-sm" aria-label={label}>
+      {ids.map((id, index) => (
+        <li key={id} className="flex items-center gap-1 rounded-md border border-border px-2 py-1">
+          <span>{label} {index + 1}</span>
+          <Button type="button" variant="ghost" aria-label={`Gỡ ${label.toLowerCase()} ${index + 1}`} onClick={() => onRemove(index)}>
+            Gỡ
+          </Button>
+        </li>
+      ))}
+    </ul>
   );
 }

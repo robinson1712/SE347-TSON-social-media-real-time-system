@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  buildSelfDeclaredRequest, normalizeOpeningHours, officialPlacesOf, replyRequest, saveFailureMessage,
+  ANONYMOUS_AUTHOR, buildSelfDeclaredRequest, nonOfficialVerifications, normalizeOpeningHours, officialPlacesOf,
+  replyRequest, reviewAuthor, saveFailureMessage, withOfficialReply,
 } from '../src/lib/fanpage-management.ts';
 
 const verification = (placeId, status) => ({ id: `${placeId}-${status}`, placeId, status, fanpageId: 'page-a' });
@@ -42,4 +43,29 @@ test('PB-33 AC4/AC5: forbidden and failed saves never read as success', () => {
   assert.match(saveFailureMessage(403, 'PERMISSION_DENIED', 'x'), /không có quyền/);
   assert.match(saveFailureMessage(409, 'PLACE_CLOSED', 'x'), /đóng cửa vĩnh viễn/);
   assert.equal(saveFailureMessage(500, undefined, 'Lỗi máy chủ'), 'Lỗi máy chủ');
+});
+
+test('PB-33 AC3: FULL REVIEW projection shows the author; only the anonymous projection hides it', () => {
+  const full = { postId: 'r1', accessMode: 'FULL', author: { id: 'user-1' }, authorId: 'user-1', permissions: { canViewAuthor: true } };
+  assert.deepEqual(reviewAuthor(full), { anonymous: false, id: 'user-1', label: 'user-1' });
+  assert.equal(reviewAuthor({ ...full, author: { id: 'user-1', displayName: 'Lan' } }).label, 'Lan');
+  assert.equal(reviewAuthor({ postId: 'r2', authorId: 'user-2' }).anonymous, false);
+  const anonymous = { postId: 'r3', accessMode: 'ANONYMOUS_READ_ONLY', author: null, authorDisplay: ANONYMOUS_AUTHOR,
+    permissions: { canViewAuthor: false } };
+  assert.deepEqual(reviewAuthor(anonymous), { anonymous: true, label: ANONYMOUS_AUTHOR });
+  assert.equal(reviewAuthor({ ...full, permissions: { canViewAuthor: false } }).anonymous, true);
+});
+
+test('PB-33 AC3: saved official reply is attached to that REVIEW only', () => {
+  const reply = { fanpageId: 'page-a', content: 'Cảm ơn bạn', createdAt: '2026-11-28T00:00:00Z', updatedAt: '2026-11-28T00:00:00Z' };
+  const reviews = [{ postId: 'r1' }, { id: 'r2', postId: 'r2', officialReply: { content: 'cũ' } }];
+  const next = withOfficialReply(reviews, 'r2', reply);
+  assert.equal(next[0].officialReply, undefined);
+  assert.deepEqual(next[1].officialReply, reply);
+  assert.equal(reviews[1].officialReply.content, 'cũ');
+});
+
+test('PB-33 AC1: PENDING, REJECTED and CONFLICT requests are listed, APPROVED ones are managed instead', () => {
+  const items = [verification('p1', 'APPROVED'), verification('p2', 'PENDING'), verification('p3', 'REJECTED'), verification('p4', 'CONFLICT')];
+  assert.deepEqual(nonOfficialVerifications(items).map(item => item.status), ['PENDING', 'REJECTED', 'CONFLICT']);
 });
