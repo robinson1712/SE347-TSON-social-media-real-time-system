@@ -12,6 +12,7 @@
   <a href="#luồng-place-và-bài-viết">Luồng sử dụng</a> ·
   <a href="#chạy-thử-trên-windows">Chạy thử</a> ·
   <a href="#kiểm-thử">Kiểm thử</a> ·
+  <a href="#phát-hành">Phát hành</a> ·
   <a href="#tài-liệu">Tài liệu</a>
 </p>
 
@@ -157,6 +158,27 @@ Invoke-RestMethod "$api/api/places?q=$query" | ConvertTo-Json -Depth 6
 
 Mở Swagger UI để xem request và response đầy đủ trong [OpenAPI PB-02](docs/sprint0/PB-02_OpenAPI.json).
 
+### 4. Smoke đăng nhập → Place → Post
+
+Đăng nhập bằng một tài khoản đã kích hoạt, tìm một Place có sẵn rồi đăng một SHARE công khai:
+
+~~~powershell
+$api = 'http://localhost:8080'
+$account = Get-Credential -Message 'Email và mật khẩu tài khoản demo'
+$loginBody = @{ email = $account.UserName; password = $account.GetNetworkCredential().Password } | ConvertTo-Json
+$login = Invoke-RestMethod "$api/api/auth/login" -Method Post -ContentType 'application/json' -Body $loginBody
+
+$query = [uri]::EscapeDataString((Read-Host 'Tên hoặc địa chỉ Place'))
+(Invoke-RestMethod "$api/api/places?q=$query").data.content | Format-Table id, name
+$placeId = Read-Host 'ID Place'
+
+$headers = @{ Authorization = "Bearer $($login.data.accessToken)"; 'Idempotency-Key' = [guid]::NewGuid().ToString() }
+$postBody = @{ postType = 'SHARE'; placeId = $placeId; visibility = 'PUBLIC'; content = 'Smoke test sau khi cài đặt.' } | ConvertTo-Json
+Invoke-RestMethod "$api/api/posts" -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $postBody
+~~~
+
+Smoke đạt khi cả ba lời gọi thành công và bài vừa đăng hiện trên `http://localhost:3000/places/<id>`.
+
 ## Kiểm thử
 
 Các lệnh frontend được cấu hình trong workflow CI:
@@ -171,6 +193,20 @@ Pop-Location
 ~~~
 
 Backend chạy Maven tests bằng <code>mvn -B clean install</code>. Workflow CI chuẩn bị PostgreSQL và các biến môi trường backend trước khi chạy lệnh này. Workflow cũng chạy kiểm tra frontend bằng browser fixture.
+
+## Phát hành
+
+Ghi chú phát hành, yêu cầu môi trường, thay đổi dữ liệu và phương án rollback của bản `v1.0` nằm trong [docs/release/RELEASE_NOTES_v1.0.md](docs/release/RELEASE_NOTES_v1.0.md). Để chạy đúng bản đã phát hành, checkout tag thay cho `main`:
+
+~~~powershell
+git checkout v1.0
+~~~
+
+Trước khi gắn tag, kiểm tra điều kiện phát hành bằng script chỉ đọc. Script không tự tạo tag; khi đủ điều kiện, nó in lệnh gắn tag để chạy thủ công:
+
+~~~powershell
+python infra/azure/release_readiness.py --tag v1.0 --allow-issue 87 --allow-issue 89 --allow-issue 91
+~~~
 
 ## Tài liệu
 
