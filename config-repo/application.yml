@@ -12,6 +12,12 @@ management:
     health:
       show-details: when-authorized
 
+app:
+  security:
+    # Reject X-User-Id / X-User-Roles that api-gateway did not sign (direct calls
+    # to a service port). The Java default stays false for MockMvc tests.
+    require-gateway-auth: true
+
 logging:
   level:
     com.socialapp: INFO
