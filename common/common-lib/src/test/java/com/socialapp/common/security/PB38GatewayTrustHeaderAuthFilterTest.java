@@ -2,9 +2,13 @@ package com.socialapp.common.security;
 
 import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -96,6 +100,27 @@ class PB38GatewayTrustHeaderAuthFilterTest {
     }
 
     @Test
+    void springBeanWithoutConfigurationRefusesUnsignedIdentity() throws Exception {
+        // A service that starts without Config Server has no app.security.* properties at all.
+        try (var context = springContext(Map.of())) {
+            Result result = run(context.getBean(HeaderAuthFilter.class), identity("admin", "ADMIN"));
+
+            assertThat(result.status).isEqualTo(401);
+            assertThat(result.chainCalled).isFalse();
+        }
+    }
+
+    @Test
+    void springBeanAcceptsUnsignedIdentityOnlyWhenATestOptsOut() throws Exception {
+        try (var context = springContext(Map.of("app.security.require-gateway-auth", "false"))) {
+            Result result = run(context.getBean(HeaderAuthFilter.class), identity("alice", "USER"));
+
+            assertThat(result.status).isEqualTo(200);
+            assertThat(result.userId).isEqualTo("alice");
+        }
+    }
+
+    @Test
     void contextIsClearedAfterTheRequest() throws Exception {
         MockHttpServletRequest request = identity("alice", "USER");
         sign(request, "alice", "USER", NOW);
@@ -103,6 +128,14 @@ class PB38GatewayTrustHeaderAuthFilterTest {
         run(strict(), request);
 
         assertThat(CurrentUserContext.getUserId()).isNull();
+    }
+
+    private static AnnotationConfigApplicationContext springContext(Map<String, Object> properties) {
+        var context = new AnnotationConfigApplicationContext();
+        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", properties));
+        context.register(PropertySourcesPlaceholderConfigurer.class, HeaderAuthFilter.class);
+        context.refresh();
+        return context;
     }
 
     private HeaderAuthFilter strict() {

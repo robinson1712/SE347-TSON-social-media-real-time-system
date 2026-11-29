@@ -24,11 +24,14 @@ import java.util.function.LongSupplier;
  * duration of the request.
  *
  * <p>api-gateway signs those headers ({@link GatewayTrustSignature}). A request
- * that carries a signature which does not match is always refused with 401. With
- * {@code app.security.require-gateway-auth=true} (set for every deployed service)
- * identity headers without a valid signature are refused as well, so a caller who
- * reaches a service port directly cannot pick whose identity to use. Requests
- * without identity headers (internal Feign calls, health checks) pass unchanged.</p>
+ * that carries a signature which does not match is always refused with 401.
+ * Identity headers without a valid signature are refused as well, so a caller who
+ * reaches a service port directly cannot pick whose identity to use. This is the
+ * default of {@code app.security.require-gateway-auth}, so a service that starts
+ * without Config Server (optional import) still fails closed. Only tests opt out
+ * with {@code app.security.require-gateway-auth=false} or the no-arg constructor.
+ * Requests without identity headers (internal Feign calls, health checks) pass
+ * unchanged.</p>
  */
 @Component
 @Order(1)
@@ -53,7 +56,7 @@ public class HeaderAuthFilter extends OncePerRequestFilter {
     @Autowired
     public HeaderAuthFilter(
             @Value("${jwt.secret:" + DEFAULT_SECRET + "}") String jwtSecret,
-            @Value("${app.security.require-gateway-auth:false}") boolean requireGatewayAuth) {
+            @Value("${app.security.require-gateway-auth:true}") boolean requireGatewayAuth) {
         this(new GatewayTrustSignature(jwtSecret), requireGatewayAuth, () -> Instant.now().getEpochSecond());
     }
 
