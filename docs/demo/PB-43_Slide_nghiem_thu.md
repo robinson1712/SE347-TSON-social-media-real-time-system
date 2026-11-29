@@ -15,9 +15,9 @@ style: |
 ---
 
 <!--
-Slide nghiệm thu PB-43 (#87). Viết bằng Marp để sửa được như văn bản và xuất được ra PDF/PPTX:
-  npx @marp-team/marp-cli docs/demo/PB-43_Slide_nghiem_thu.md --pdf
-  npx @marp-team/marp-cli docs/demo/PB-43_Slide_nghiem_thu.md --pptx
+Slide nghiệm thu PB-43 (#87). Viết bằng Marp để sửa được như văn bản và xuất được ra PDF/PPTX (cần --html để các nhãn <span class="ok|wip|no"> không bị escape):
+  npx @marp-team/marp-cli docs/demo/PB-43_Slide_nghiem_thu.md --html --pdf
+  npx @marp-team/marp-cli docs/demo/PB-43_Slide_nghiem_thu.md --html --pptx
 Kịch bản nói và các bước demo nằm trong PB-43_Kich_ban_demo_nghiem_thu.md.
 Trước buổi demo: cập nhật slide "Trạng thái tính năng" theo main và điền SHA ở slide cuối.
 -->
@@ -126,9 +126,9 @@ Môi trường: Spring Boot thật + PostgreSQL 16 + MongoDB 7 + Kafka 3.7.
 2. Đăng ký và đăng nhập.
 3. Đề xuất Place kèm ảnh và ghim.
 4. Viết REVIEW gắn đề xuất → chờ duyệt.
-5. Admin duyệt (Swagger UI) → Place xuất hiện, REVIEW được xuất bản.
-6. Người dùng khác đăng SHARE và chấm điểm REVIEW.
-7. Guest xem trang Place: bài, điểm, bản đồ, chỉ đường.
+5. Admin duyệt (lệnh API có token và Idempotency-Key) → Place xuất hiện, REVIEW được xuất bản.
+6. Người dùng khác đăng SHARE từ composer (xác nhận qua API) và chấm điểm REVIEW: P = 4,5.
+7. Guest xem trang Place: REVIEW, điểm cộng đồng của Place, bản đồ, chỉ đường.
 
 Nếu còn thời gian: nhắn tin qua hộp yêu cầu tin nhắn.
 

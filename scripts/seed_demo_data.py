@@ -119,6 +119,19 @@ def items(value) -> list:
     return []
 
 
+def post_id(response: dict, step: str) -> str:
+    """POST /api/posts trả `data.postId`; dừng sớm nếu phản hồi không có ID để không gọi tiếp với None."""
+    value = response.get("postId") or response.get("id") if isinstance(response, dict) else None
+    if not value:
+        raise StepFailed(f"{step}: phản hồi không có postId — {response}")
+    return str(value)
+
+
+def listed_ids(posts: list) -> set[str]:
+    """ID bài trong danh sách /api/places/{id}/posts (projection có `postId`, bản cũ có `id`)."""
+    return {str(p.get("postId") or p.get("id")) for p in posts if isinstance(p, dict)}
+
+
 def new_account(api: Api, tag: str, slug: str, full_name: str) -> dict:
     password = "Demo-" + secrets.token_urlsafe(12)
     account = {
@@ -178,7 +191,7 @@ def run(args) -> dict:
         "content": "Không gian yên tĩnh, ổ cắm đủ dùng, phù hợp học nhóm buổi tối.",
         "review": {"authorScore": 4},
     }, expect=(201,))
-    result["reviewId"] = review.get("id")
+    result["reviewId"] = post_id(review, "REVIEW chờ duyệt")
     result["reviewStatusBeforeApproval"] = review.get("publishStatus")
 
     print("5. Admin duyệt đề xuất và xác nhận vị trí")
@@ -192,8 +205,9 @@ def run(args) -> dict:
 
     print("6. Kiểm tra Place và REVIEW đã xuất bản")
     place = api.call("Chi tiết Place", "GET", f"/api/places/{place_id}")
-    posts = items(api.call("Bài tại Place", "GET", f"/api/places/{place_id}/posts"))
-    if not any(isinstance(p, dict) and p.get("id") == result["reviewId"] for p in posts):
+    # Trang Place trên web chỉ tải postType=REVIEW, nên kiểm tra đúng danh sách đó.
+    reviews = items(api.call("REVIEW tại Place", "GET", f"/api/places/{place_id}/posts?postType=REVIEW"))
+    if result["reviewId"] not in listed_ids(reviews):
         raise StepFailed("REVIEW chờ duyệt chưa xuất hiện trên trang Place sau khi Admin duyệt.")
 
     print("7. Lan đăng SHARE và chấm điểm cộng đồng cho REVIEW của Minh")
@@ -201,8 +215,12 @@ def run(args) -> dict:
         "postType": "SHARE", "placeId": place_id, "visibility": "PUBLIC",
         "content": "Ghé thử theo review của Minh, quán mở đến 22h.",
     }, expect=(201,))
-    result["shareId"] = share.get("id")
-    api.call("Chấm điểm cộng đồng 5", "PUT", f"/api/reviews/{result['reviewId']}/community-rating",
+    result["shareId"] = post_id(share, "SHARE công khai")
+    # SHARE không hiện trên trang Place (UI chỉ tải REVIEW): xác nhận qua API bằng postId vừa tạo.
+    shares = items(api.call("SHARE tại Place", "GET", f"/api/places/{place_id}/posts?postType=SHARE"))
+    if result["shareId"] not in listed_ids(shares):
+        raise StepFailed("SHARE vừa đăng chưa có trong GET /api/places/{id}/posts?postType=SHARE.")
+    result["communityRating"] = api.call("Chấm điểm cộng đồng 5", "PUT", f"/api/reviews/{result['reviewId']}/community-rating",
              token=rater["token"], body={"score": 5})
     rating = api.call("Điểm Place", "GET", f"/api/places/{place_id}/rating")
 
