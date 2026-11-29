@@ -185,9 +185,14 @@ public class PostService {
             officialFanpage = access.officialForPlace();
             placeInteractive = false;
         }
+        // PB40-02: what a viewer may read depends on Block and friendship, so it cannot be filtered in SQL.
+        // Like visiblePage(), project up to VISIBLE_SCAN_LIMIT candidates in the requested order, then page
+        // and count only the projections actually returned: totalElements never includes a Blocked post or
+        // a FRIENDS SHARE the viewer cannot read (an anonymous FRIENDS REVIEW is still returned and counted).
+        Pageable scan = org.springframework.data.domain.PageRequest.of(0, VISIBLE_SCAN_LIMIT, pageable.getSort());
         Page<Post> page = postType == null
-                ? postRepository.findByPlaceIdAndPublishStatus(placeId, "PUBLISHED", pageable)
-                : postRepository.findByPlaceIdAndPublishStatusAndPostType(placeId, "PUBLISHED", postType, pageable);
+                ? postRepository.findByPlaceIdAndPublishStatus(placeId, "PUBLISHED", scan)
+                : postRepository.findByPlaceIdAndPublishStatusAndPostType(placeId, "PUBLISHED", postType, scan);
         String viewer = blankToNull(viewerId);
         Map<String, Optional<com.socialapp.post.client.PostRelationshipClient.Relationship>> relCache = new HashMap<>();
         List<Map<String, Object>> projected = new ArrayList<>();
@@ -236,8 +241,14 @@ public class PostService {
                 projected.add(toAnonymousReviewProjection(post));
             }
         }
-        attachOfficialReplies(projected);
-        return new PageImpl<>(projected, page.getPageable(), page.getTotalElements());
+        List<Map<String, Object>> content = projected;
+        if (pageable.isPaged()) {
+            int from = (int) Math.min(pageable.getOffset(), projected.size());
+            int to = Math.min(from + pageable.getPageSize(), projected.size());
+            content = new ArrayList<>(projected.subList(from, to));
+        }
+        attachOfficialReplies(content);
+        return new PageImpl<>(content, pageable, projected.size());
     }
 
     /**

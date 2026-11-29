@@ -89,6 +89,38 @@ class PB40SearchAndVisibleTotalsTest {
         assertThat(second.getContent()).extracting(Post::getId).containsExactly("a4");
     }
 
+    @Test
+    void placePostTotalCountsOnlyTheProjectionsTheViewerGets() {
+        List<Post> atPlace = List.of(placePost("r1", "blocker", Privacy.PUBLIC, "REVIEW"),
+                placePost("s1", "other", Privacy.FRIENDS, "SHARE"),
+                placePost("r2", "other", Privacy.FRIENDS, "REVIEW"),
+                placePost("s2", "other", Privacy.PUBLIC, "SHARE"));
+        when(posts.findByPlaceIdAndPublishStatus(eq("place-1"), eq("PUBLISHED"), any(Pageable.class)))
+                .thenAnswer(call -> page(atPlace, call.getArgument(2)));
+
+        Page<java.util.Map<String, Object>> first =
+                service.getPublishedPlacePostProjections("place-1", "viewer", null, true, PageRequest.of(0, 1));
+        Page<java.util.Map<String, Object>> second =
+                service.getPublishedPlacePostProjections("place-1", "viewer", null, true, PageRequest.of(1, 1));
+
+        // Blocked author's REVIEW and the FRIENDS SHARE are left out of both the page and the total;
+        // the FRIENDS REVIEW is still returned (anonymously) and counted.
+        assertThat(first.getTotalElements()).isEqualTo(2);
+        assertThat(first.getTotalPages()).isEqualTo(2);
+        assertThat(first.getContent()).extracting(item -> item.get("postId")).containsExactly("r2");
+        assertThat(first.getContent().get(0).get("accessMode")).isEqualTo("ANONYMOUS_READ_ONLY");
+        assertThat(first.getContent().get(0)).doesNotContainKey("authorId");
+        assertThat(second.getContent()).extracting(item -> item.get("postId")).containsExactly("s2");
+        assertThat(second.getTotalElements()).isEqualTo(2);
+    }
+
+    private static Post placePost(String id, String author, Privacy privacy, String type) {
+        Post post = post(id, author, privacy);
+        post.setPostType(type);
+        post.setPlaceId("place-1");
+        return post;
+    }
+
     private static Post post(String id, String author, Privacy privacy) {
         return Post.builder().id(id).authorId(author).content("pho " + id).privacy(privacy).build();
     }
