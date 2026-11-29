@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { label, rangeQuery, rolesFromToken, rows } from "../src/lib/admin-dashboard.ts";
+import { label, lastDayOf, rangeQuery, rolesFromToken, rows } from "../src/lib/admin-dashboard.ts";
 
 const VIETNAM = -420; // getTimezoneOffset() for UTC+7
 
@@ -41,4 +41,9 @@ test("PB-49 AC1: Admin navigation reads roles from the token and ignores malform
   assert.deepEqual(rolesFromToken(`h.${encode({ sub: "u1" })}.s`), []);
   assert.deepEqual(rolesFromToken("not-a-jwt"), []);
   assert.deepEqual(rolesFromToken(undefined), []);
+});
+
+test("PB-49 AC3: the running-total note names the last day inside the half-open range", () => {
+  assert.equal(lastDayOf("2026-12-01T00:00:00Z", "UTC"), "30/11/2026");
+  assert.equal(lastDayOf("2026-11-30T17:00:00.000Z", "Asia/Ho_Chi_Minh"), "30/11/2026");
 });

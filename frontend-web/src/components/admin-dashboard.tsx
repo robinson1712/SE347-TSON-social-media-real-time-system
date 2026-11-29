@@ -5,6 +5,7 @@ import { RefreshCw, ShieldAlert } from "lucide-react";
 import { api, ApiError, SessionChangedError } from "@/lib/api-client";
 import {
   label,
+  lastDayOf,
   rangeQuery,
   rows,
   type AccountStats,
@@ -119,12 +120,17 @@ function AdminDashboardContent() {
       </form>
 
       <Block title="Địa điểm, đề xuất & bài viết" section={content} empty={data =>
-        data.places.total + data.proposals.total + data.posts.publishedTotal + data.posts.pending + data.posts.discarded + data.posts.removed === 0}>
+        data.places.cumulative.total + data.proposals.total + data.posts.publishedTotal + data.posts.pending + data.posts.discarded + data.posts.removed === 0}>
         {data => (
           <div className="grid gap-4 md:grid-cols-2">
-            <Card title={`Địa điểm (${data.places.total})`} note={`Mới trong kỳ: ${data.places.createdInRange}`}>
+            <Card title={`Địa điểm tạo trong kỳ (${data.places.total})`} note="Trạng thái hiện tại của các địa điểm tạo trong khoảng đã chọn">
               <Counts map={data.places.byRecordStatus} />
               <Counts map={data.places.byBusinessStatus} />
+            </Card>
+            <Card title={`Địa điểm lũy kế (${data.places.cumulative.total})`}
+              note={`Không theo ngày bắt đầu: trạng thái hiện tại của mọi địa điểm tạo đến hết ${lastDayOf(data.to)}`}>
+              <Counts map={data.places.cumulative.byRecordStatus} />
+              <Counts map={data.places.cumulative.byBusinessStatus} />
             </Card>
             <Card title={`Đề xuất địa điểm (${data.proposals.total})`}><Counts map={data.proposals.byStatus} /></Card>
             <Card title={`Bài đã xuất bản (${data.posts.publishedTotal})`}><Counts map={data.posts.published} /></Card>
@@ -145,11 +151,17 @@ function AdminDashboardContent() {
         )}
       </Block>
 
-      <Block title="Tài khoản" section={accounts} empty={data => data.total === 0 && data.registered === 0}>
+      <Block title="Tài khoản" section={accounts} empty={data => data.cumulative.total === 0}>
         {data => (
-          <Card title={`Tài khoản (${data.total})`} note={`Đăng ký mới trong kỳ: ${data.registered}`}>
-            <Counts map={data.byStatus} />
-          </Card>
+          <div className="grid gap-4 md:grid-cols-2">
+            <Card title={`Đăng ký trong kỳ (${data.total})`} note="Trạng thái hiện tại của các tài khoản đăng ký trong khoảng đã chọn">
+              <Counts map={data.byStatus} />
+            </Card>
+            <Card title={`Tài khoản lũy kế (${data.cumulative.total})`}
+              note={`Không theo ngày bắt đầu: trạng thái hiện tại của mọi tài khoản đăng ký đến hết ${lastDayOf(data.to)}`}>
+              <Counts map={data.cumulative.byStatus} />
+            </Card>
+          </div>
         )}
       </Block>
     </div>

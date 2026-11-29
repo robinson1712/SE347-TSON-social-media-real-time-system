@@ -51,7 +51,7 @@ public interface AccountRepository extends JpaRepository<Account, String> {
     @Query("select a.status, count(a) from Account a where a.createdAt < :to group by a.status")
     List<Object[]> countByStatusCreatedBefore(@Param("to") java.time.Instant to);
 
-    /** PB-49: registrations in [from, to). */
-    @Query("select count(a) from Account a where a.createdAt >= :from and a.createdAt < :to")
-    long countCreatedBetween(@Param("from") java.time.Instant from, @Param("to") java.time.Instant to);
+    /** PB-49: accounts registered in [from, to), per current status. */
+    @Query("select a.status, count(a) from Account a where a.createdAt >= :from and a.createdAt < :to group by a.status")
+    List<Object[]> countByStatusCreatedBetween(@Param("from") java.time.Instant from, @Param("to") java.time.Instant to);
 }

@@ -103,10 +103,21 @@ class AdminContentStatsPostgresTest {
         var november = service.stats(Instant.parse("2026-11-01T00:00:00Z"), Instant.parse("2026-12-01T00:00:00Z"), null, NOW);
 
         assertThat(november.posts().published()).containsEntry("REVIEW", 1L).containsEntry("SHARE", 1L).containsEntry("LEGACY", 0L);
-        assertThat(november.places().createdInRange()).isEqualTo(1);
         assertThat(november.proposals().total()).isEqualTo(2);
-        // Places that already existed are still part of the snapshot at the end of the window.
-        assertThat(november.places().total()).isEqualTo(4);
+        // Total and status breakdown cover only Places created in the window (place-food).
+        assertThat(november.places().total()).isEqualTo(1);
+        assertThat(november.places().byRecordStatus()).containsEntry("ACTIVE", 1L).containsEntry("ARCHIVED", 0L);
+        assertThat(november.places().byBusinessStatus()).containsEntry("ACTIVE", 1L).containsEntry("PERMANENTLY_CLOSED", 0L);
+        // Places created earlier only appear in the separately labelled running total.
+        assertThat(november.places().cumulative().total()).isEqualTo(4);
+        assertThat(november.places().cumulative().byRecordStatus()).containsEntry("ARCHIVED", 1L);
+        assertThat(november.places().cumulative().byBusinessStatus()).containsEntry("PERMANENTLY_CLOSED", 1L);
+
+        // A window starting after place-cafe-1 and place-old leaves them out of the status breakdown.
+        var fromOct2 = service.stats(Instant.parse("2026-10-02T00:00:00Z"), Instant.parse("2026-12-01T00:00:00Z"), null, NOW);
+        assertThat(fromOct2.places().total()).isEqualTo(2);
+        assertThat(fromOct2.places().byRecordStatus()).containsEntry("ACTIVE", 2L).containsEntry("ARCHIVED", 0L);
+        assertThat(fromOct2.places().byBusinessStatus()).containsEntry("ACTIVE", 1L).containsEntry("PERMANENTLY_CLOSED", 1L);
     }
 
     @Test
@@ -136,6 +147,7 @@ class AdminContentStatsPostgresTest {
 
         var empty = service.stats(null, null, null, NOW);
         assertThat(empty.places().total()).isZero();
+        assertThat(empty.places().cumulative().total()).isZero();
         assertThat(empty.posts().publishedTotal()).isZero();
 
         mvc.perform(get("/api/posts/admin/stats").param("from", "2026-12-02T00:00:00Z").param("to", "2026-12-01T00:00:00Z"))

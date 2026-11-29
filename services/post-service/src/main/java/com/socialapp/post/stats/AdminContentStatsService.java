@@ -23,8 +23,9 @@ import java.util.Map;
  * content, so neither a FRIENDS REVIEW nor its author can be learned from the dashboard.
  *
  * <ul>
- *   <li>Places: every Place created before {@code to}, per record status and business status, plus
- *       how many were created inside the window.</li>
+ *   <li>Places: created inside the window, per current record status and business status. A separate
+ *       {@code cumulative} block holds the current status of every Place created before {@code to},
+ *       so the dashboard can label it as a running total rather than mixing it with the window.</li>
  *   <li>Proposals: created inside the window, per status.</li>
  *   <li>Posts: SHARE/REVIEW counted as published only when {@code publish_status = 'PUBLISHED'} and
  *       published inside the window; waiting, discarded and removed posts are separate buckets keyed
@@ -51,7 +52,17 @@ public class AdminContentStatsService {
         this.schema = PlaceSummaryRepository.schemaPrefix(schema);
     }
 
-    public record PlaceStats(long total, long createdInRange, Map<String, Long> byRecordStatus, Map<String, Long> byBusinessStatus) {}
+    /** Current record/business status of a set of Places. */
+    public record PlaceBreakdown(long total, Map<String, Long> byRecordStatus, Map<String, Long> byBusinessStatus) {}
+
+    /**
+     * @param total            Places created in [from, to)
+     * @param byRecordStatus   current record status of those Places
+     * @param byBusinessStatus current business status of those Places
+     * @param cumulative       current status of every Place created before {@code to}
+     */
+    public record PlaceStats(long total, Map<String, Long> byRecordStatus, Map<String, Long> byBusinessStatus,
+                             PlaceBreakdown cumulative) {}
 
     public record ProposalStats(long total, Map<String, Long> byStatus) {}
 
@@ -83,8 +94,21 @@ public class AdminContentStatsService {
     }
 
     private PlaceStats places(Timestamp start, Timestamp end, String category) {
-        List<Object> args = new ArrayList<>(List.of(end));
-        String where = " where p.created_at < ?" + categoryFilter("p.primary_category_id", category, args);
+        PlaceBreakdown inRange = placeBreakdown(start, end, category);
+        return new PlaceStats(inRange.total(), inRange.byRecordStatus(), inRange.byBusinessStatus(),
+                placeBreakdown(null, end, category));
+    }
+
+    /** Places created in [start, end), or before {@code end} when {@code start} is null. */
+    private PlaceBreakdown placeBreakdown(Timestamp start, Timestamp end, String category) {
+        List<Object> args = new ArrayList<>();
+        String where = " where p.created_at < ?";
+        args.add(end);
+        if (start != null) {
+            where += " and p.created_at >= ?";
+            args.add(start);
+        }
+        where += categoryFilter("p.primary_category_id", category, args);
         Map<String, Long> byRecord = zeroes(RECORD_STATUSES);
         Map<String, Long> byBusiness = zeroes(BUSINESS_STATUSES);
         long total = 0;
@@ -95,10 +119,7 @@ public class AdminContentStatsService {
             byRecord.merge((String) row.get("record_status"), n, Long::sum);
             byBusiness.merge((String) row.get("business_status"), n, Long::sum);
         }
-        List<Object> createdArgs = new ArrayList<>(List.of(start, end));
-        Long created = jdbc.queryForObject("select count(*) from " + schema + "places p where p.created_at >= ? and p.created_at < ?"
-                + categoryFilter("p.primary_category_id", category, createdArgs), Long.class, createdArgs.toArray());
-        return new PlaceStats(total, created == null ? 0 : created, byRecord, byBusiness);
+        return new PlaceBreakdown(total, byRecord, byBusiness);
     }
 
     private ProposalStats proposals(Timestamp start, Timestamp end, String category) {

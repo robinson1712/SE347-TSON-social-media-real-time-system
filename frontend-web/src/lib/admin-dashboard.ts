@@ -6,7 +6,13 @@ export type ContentStats = {
   from: string;
   to: string;
   categoryId: string | null;
-  places: { total: number; createdInRange: number; byRecordStatus: CountMap; byBusinessStatus: CountMap };
+  /** total/by*: Places created in the window. cumulative: current status of all Places created before `to`. */
+  places: {
+    total: number;
+    byRecordStatus: CountMap;
+    byBusinessStatus: CountMap;
+    cumulative: { total: number; byRecordStatus: CountMap; byBusinessStatus: CountMap };
+  };
   proposals: { total: number; byStatus: CountMap };
   posts: { publishedTotal: number; published: CountMap; pending: number; discarded: number; removed: number };
 };
@@ -20,7 +26,14 @@ export type ReportStats = {
   byTargetType: CountMap;
 };
 
-export type AccountStats = { from: string; to: string; total: number; byStatus: CountMap; registered: number };
+/** total/byStatus: accounts registered in the window. cumulative: current status of all accounts registered before `to`. */
+export type AccountStats = {
+  from: string;
+  to: string;
+  total: number;
+  byStatus: CountMap;
+  cumulative: { total: number; byStatus: CountMap };
+};
 
 export type DashboardFilters = { fromDate: string; toDate: string; categoryId: string };
 
@@ -53,6 +66,11 @@ export function rangeQuery(filters: DashboardFilters, timeZoneOffsetMinutes = ne
 function localMidnight(day: string, offsetMinutes: number): number {
   const [y, m, d] = day.split("-").map(Number);
   return Date.UTC(y, m - 1, d) + offsetMinutes * 60 * 1000;
+}
+
+/** Last day covered by the half-open range ending at `to`, as the dashboard shows it (dd/mm/yyyy). */
+export function lastDayOf(to: string, timeZone?: string): string {
+  return new Date(Date.parse(to) - 1).toLocaleDateString("vi-VN", timeZone ? { timeZone } : undefined);
 }
 
 export const LABELS: Record<string, string> = {

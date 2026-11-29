@@ -27,11 +27,15 @@ public class AccountStatsService {
 
     private final AccountRepository accounts;
 
+    /** Current status of a set of accounts. */
+    public record StatusCounts(long total, Map<String, Long> byStatus) {}
+
     /**
-     * @param byStatus     accounts registered before {@code to}, per current status
-     * @param registered   accounts registered in [from, to)
+     * @param total      accounts registered in [from, to)
+     * @param byStatus   current status of those accounts
+     * @param cumulative current status of every account registered before {@code to}
      */
-    public record AccountStats(Instant from, Instant to, long total, Map<String, Long> byStatus, long registered) {}
+    public record AccountStats(Instant from, Instant to, long total, Map<String, Long> byStatus, StatusCounts cumulative) {}
 
     @Transactional(readOnly = true)
     public AccountStats stats(Instant from, Instant to, Instant now) {
@@ -41,15 +45,21 @@ public class AccountStatsService {
         Instant end = to != null ? to : now;
         if (!start.isBefore(end)) throw new BadRequestException("'from' must be before 'to'");
 
+        StatusCounts inRange = counts(accounts.countByStatusCreatedBetween(start, end));
+        return new AccountStats(start, end, inRange.total(), inRange.byStatus(),
+                counts(accounts.countByStatusCreatedBefore(end)));
+    }
+
+    private static StatusCounts counts(List<Object[]> rows) {
         Map<String, Long> byStatus = new LinkedHashMap<>();
         for (AccountStatus status : AccountStatus.values()) byStatus.put(status.name(), 0L);
         long total = 0;
-        for (Object[] row : accounts.countByStatusCreatedBefore(end)) {
+        for (Object[] row : rows) {
             long count = ((Number) row[1]).longValue();
             total += count;
             byStatus.merge(String.valueOf(row[0]), count, Long::sum);
         }
-        return new AccountStats(start, end, total, byStatus, accounts.countCreatedBetween(start, end));
+        return new StatusCounts(total, byStatus);
     }
 
     private static boolean isAdmin() {
