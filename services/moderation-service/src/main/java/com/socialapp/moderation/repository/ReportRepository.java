@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.List;
 
 public interface ReportRepository extends JpaRepository<Report, String> {
 
@@ -37,4 +38,12 @@ public interface ReportRepository extends JpaRepository<Report, String> {
                          @Param("reviewedBy") String reviewedBy,
                          @Param("reviewedAt") Instant reviewedAt,
                          @Param("note") String note);
+
+    /** PB-49: report counts per (status, reason, target type) created in [from, to). */
+    @Query("""
+            select r.status, r.reason, r.targetType, count(r) from Report r
+            where r.createdAt >= :from and r.createdAt < :to
+            group by r.status, r.reason, r.targetType
+            """)
+    List<Object[]> countGroupedCreatedBetween(@Param("from") Instant from, @Param("to") Instant to);
 }
