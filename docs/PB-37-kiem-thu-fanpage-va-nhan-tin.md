@@ -7,7 +7,7 @@ Tài liệu ghi nhận kết quả kiểm thử tích hợp Backend API, Live We
 
 - **Đợt 3 (`21b34bb`, PR #114):** Kiểm thử giao diện quản lý Fanpage `UI-1`, đạt **5/5** ca đã chạy trên Chrome và backend Spring Boot cục bộ. Xem Mục 4.4.
 
-> **Trạng thái phạm vi (`Refs #81`).** Kết quả Backend/STOMP và `UI-2` đã lên `main` qua PR #109 và #115. `UI-1` đã có kết quả trên commit ứng viên của PB-33. Issue #81 giữ mở để đối chiếu `UI-1` trên bản tích hợp cuối của `main` và nhận review chéo.
+> **Trạng thái phạm vi (`Refs #81`).** Kết quả Backend/STOMP và `UI-2` đã lên `main` qua PR #109 và #115. `UI-1` đã có kết quả trên commit ứng viên của PB-33. Biên bản có thể review chéo ngay theo các commit và môi trường được ghi ở từng đợt. Issue #81 dùng `Refs #81` trong lúc chờ review chéo.
 
 ---
 
