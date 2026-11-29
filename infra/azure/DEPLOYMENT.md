@@ -1,5 +1,7 @@
 # Azure Students + Cloudflare Workers
 
+Production deployment, verification and rollback for PB-42: [PRODUCTION_VI.md](PRODUCTION_VI.md).
+
 Current owner-requested state: VM deallocated on 06/10/2026 to save compute credit. See [Vietnamese start/stop guide](VM_CONTROL_VI.md). The Maven parameter-metadata fix and automatic backend updater have been deployed and verified; see [automatic deployment](AUTO_DEPLOY_VI.md) and its [verification report](AUTO_DEPLOY_VERIFICATION_2026-10-06.md).
 
 ## Resources created on 06/10/2026
