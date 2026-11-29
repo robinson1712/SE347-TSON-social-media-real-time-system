@@ -82,7 +82,7 @@ function useSocialState(session: Session | null) {
   const chatSocket = useRef<StompConnection | null>(null), notificationSocket = useRef<StompConnection | null>(null);
   const pendingSends = useRef(new Map<string, PendingSend>()), objectURLs = useRef(new Map<string, Blob>());
   const uploadedFiles = useRef(new WeakMap<File, Map<string, Attachment>>());
-  const placeNames = useRef(new Map<string, Promise<string | undefined>>());
+  const placeInfos = useRef(new Map<string, Promise<{ name?: string; businessStatus?: string } | undefined>>());
   const createAttempt = useRef<{ signature: string; key: string } | null>(null);
   const visibilityAttempts = useRef(new Map<string, { signature: string; key: string }>());
   const editAttempts = useRef(new Map<string, { signature: string; key: string }>());
@@ -136,38 +136,55 @@ function useSocialState(session: Session | null) {
     if (version !== api.getVersion()) throw new SessionChangedError();
     syncPeople(); return [...profileCache.current.values()];
   }, [syncPeople]);
-  const placeName = useCallback((id: string) => {
-    let pending = placeNames.current.get(id);
+  const placeInfo = useCallback((id: string) => {
+    let pending = placeInfos.current.get(id);
     if (!pending) {
-      pending = api.request<PlaceDto>(`/api/places/${encodeURIComponent(id)}`, { retryRateLimit: true }).then(place => place.name, failure => {
-        placeNames.current.delete(id); if (failure instanceof SessionChangedError) throw failure; return undefined;
-      });
-      placeNames.current.set(id, pending);
+      pending = api.request<PlaceDto>(`/api/places/${encodeURIComponent(id)}`, { retryRateLimit: true }).then(
+        place => ({ name: place.name, businessStatus: place.businessStatus }),
+        failure => {
+          placeInfos.current.delete(id); if (failure instanceof SessionChangedError) throw failure; return undefined;
+        },
+      );
+      placeInfos.current.set(id, pending);
     }
     return pending;
   }, []);
   const hydratePosts = useCallback(async (input: (PostDto | PlaceLinkedPostDto)[]) => {
-    const data = input.map(normalizePostDto);
-    const version = api.getVersion(), selfId = api.getSession()?.accountId || "", profiles = await ensureProfiles(data.map(post => post.authorId));
+    const data = unique(input.map(normalizePostDto));
+    const version = api.getVersion(), selfId = api.getSession()?.accountId || "";
+    const profileIds = data
+      .filter(post => post.accessMode !== "ANONYMOUS_READ_ONLY" && post.permissions?.canViewAuthor !== false && post.authorId)
+      .map(post => post.authorId);
+    const profiles = await ensureProfiles(profileIds);
     const mapped = await Promise.all(data.map(async dto => {
       const post = toPost(dto, profiles, selfId);
-      try { const reaction = await api.request<{ type: string } | undefined>(`/api/reactions/me?${query({ targetType: "POST", targetId: dto.id })}`); post.reaction = reaction?.type.toLowerCase(); }
-      catch (failure) { if (failure instanceof SessionChangedError) throw failure; }
-      if (dto.placeId) post.location = await placeName(dto.placeId);
+      const skipReactionLookup = dto.accessMode === "ANONYMOUS_READ_ONLY" || dto.accessMode === "OWNER_STATE";
+      if (!skipReactionLookup) {
+        try { const reaction = await api.request<{ type: string } | undefined>(`/api/reactions/me?${query({ targetType: "POST", targetId: dto.id })}`); post.reaction = reaction?.type.toLowerCase(); }
+        catch (failure) { if (failure instanceof SessionChangedError) throw failure; }
+      }
+      if (dto.placeId) {
+        const info = await placeInfo(dto.placeId);
+        if (info?.name) post.location = info.name;
+        if (info?.businessStatus) post.placeBusinessStatus = info.businessStatus;
+      }
       return post;
     }));
     if (version !== api.getVersion()) throw new SessionChangedError();
     setPosts(current => { const next = new Map(current.map(post => [post.id, post])); for (const post of mapped) next.set(post.id, { ...post, comments: next.get(post.id)?.comments || [] }); return [...next.values()]; });
     return mapped;
-  }, [ensureProfiles, placeName]);
+  }, [ensureProfiles, placeInfo]);
   const loadComments = useCallback((postId: string) => perform(async () => {
-    const all = await pages<CommentDto>(`/api/comments?${query({ targetType: "POST", targetId: postId })}`);
+    const all = unique(await pages<CommentDto>(`/api/comments?${query({ targetType: "POST", targetId: postId })}`));
     let level = [...all];
     while (level.length) {
-      const replies = (await Promise.all(level.map(comment => pages<CommentDto>(`/api/comments/${encodeURIComponent(comment.id)}/replies`)))).flat(), seen = new Set(all.map(comment => comment.id));
-      level = replies.filter(comment => !seen.has(comment.id)); all.push(...level);
+      const replies = unique((await Promise.all(level.map(comment => pages<CommentDto>(`/api/comments/${encodeURIComponent(comment.id)}/replies`)))).flat());
+      const seen = new Set(all.map(comment => comment.id));
+      level = replies.filter(comment => !seen.has(comment.id));
+      all.push(...level);
     }
-    const profiles = await ensureProfiles(all.map(comment => comment.authorId)), comments = all.map(comment => toComment(comment, profiles));
+    const deduped = unique(all);
+    const profiles = await ensureProfiles(deduped.map(comment => comment.authorId)), comments = deduped.map(comment => toComment(comment, profiles));
     setPosts(current => current.map(post => post.id === postId ? { ...post, comments, commentCount: comments.length } : post));
   }), [perform, ensureProfiles]);
   const loadPost = useCallback((id: string) => perform(async () => {
@@ -267,7 +284,8 @@ function useSocialState(session: Session | null) {
     const selfId = api.getSession()?.accountId;
     await Promise.allSettled(result.content.filter(profile => profile.id !== selfId).map(profile => syncRelationship(profile.id)));
   }), [perform, syncPeople, syncRelationship]);
-  const renderNotifications = useCallback(async (data: NotificationDto[]) => {
+  const renderNotifications = useCallback(async (input: NotificationDto[]) => {
+    const data = unique(input);
     await ensureProfiles(data.map(item => item.actorId));
     setNotifications(data.map(item => {
       const other = item.targetId ? conversationIndex.current.get(item.targetId) : undefined;
@@ -348,10 +366,10 @@ function useSocialState(session: Session | null) {
         const friendProfiles = value(result[2], []), incoming = value(result[3], []), blockedProfiles = value(result[6], []);
         [...friendProfiles, ...blockedProfiles, ...value(result[4], []).map(item => item.profile)].forEach(profile => profileCache.current.set(profile.id, toPerson(profile)));
         requestCache.current = new Map(incoming.map(item => [item.requesterId, item]));
-        const blockedIds = blockedProfiles.map(profile => profile.id);
+        const blockedIds = [...new Set(blockedProfiles.map(profile => profile.id))];
         setBlocked(blockedIds);
-        setFriends(friendProfiles.map(profile => profile.id).filter(id => !blockedIds.includes(id)));
-        setRequests(incoming.map(item => item.requesterId).filter(id => !blockedIds.includes(id)));
+        setFriends([...new Set(friendProfiles.map(profile => profile.id).filter(id => !blockedIds.includes(id)))]);
+        setRequests([...new Set(incoming.map(item => item.requesterId).filter(id => !blockedIds.includes(id)))]);
         setRelationships(current => {
           const next: RelationshipMap = { ...current };
           for (const profile of friendProfiles) next[profile.id] = { status: "FRIENDS", friendshipId: next[profile.id]?.friendshipId ?? null, blocked: false };
@@ -360,7 +378,7 @@ function useSocialState(session: Session | null) {
           return next;
         });
         await ensureProfiles(incoming.map(item => item.requesterId));
-        const feed = toFeedPage(value(result[1], []), FEED_PAGE_SIZE); await hydratePosts(feed.items); setFeedIds(feed.items.map(post => post.id)); feedPage.current = 0; setHasMoreFeed(feed.hasNext);
+        const feed = toFeedPage(value(result[1], []), FEED_PAGE_SIZE); await hydratePosts(feed.items); setFeedIds([...new Set(feed.items.map(post => post.id))]); feedPage.current = 0; setHasMoreFeed(feed.hasNext);
         if (result[5].status === "fulfilled") {
           const savedResponse = result[5].value;
           const orderedSavedIds = extractSavedPostIds(savedResponse.content || []);
@@ -427,18 +445,24 @@ function useSocialState(session: Session | null) {
     } catch (failure) {
       if (failure instanceof ApiError) {
         if (failure.code === "IDEMPOTENCY_KEY_REUSED") createAttempt.current = null;
-        const message = placeLinkedErrorMessage(failure.code, failure.details);
+        const message = placeLinkedErrorMessage(failure.code, failure.details, failure.status, failure.fieldErrors);
         if (message) throw new ApiError(message, failure.status, failure.code, failure.fieldErrors, failure.details);
       }
       throw failure;
     }
-    // Pending-place Posts are owner-only and stay out of the feed until the Proposal is approved (AC3).
-    if (created.publishStatus !== "PUBLISHED") { createAttempt.current = null; return { pending: true as const, postId: created.postId, publishStatus: created.publishStatus }; }
-    const dto = await api.request<PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(created.postId)}`);
+    // POST succeeded (201): clear idempotency state immediately so a follow-up read failure cannot invite duplicates.
     createAttempt.current = null;
-    const mergedDto = dto.version === undefined && created.version !== undefined ? { ...dto, version: created.version } : dto;
-    const [post] = await hydratePosts([mergedDto]); setFeedIds(current => [post.id, ...current.filter(id => id !== post.id)]);
-    return { pending: false as const, post };
+    // Pending-place Posts are owner-only and stay out of the feed until the Proposal is approved (AC3).
+    if (created.publishStatus !== "PUBLISHED") { return { pending: true as const, postId: created.postId, publishStatus: created.publishStatus }; }
+    try {
+      const dto = await api.request<PlaceLinkedPostDto>(`/api/posts/${encodeURIComponent(created.postId)}`);
+      const mergedDto = dto.version === undefined && created.version !== undefined ? { ...dto, version: created.version } : dto;
+      const [post] = await hydratePosts([mergedDto]); setFeedIds(current => [post.id, ...current.filter(id => id !== post.id)]);
+      return { pending: false as const, post };
+    } catch (syncError) {
+      if (syncError instanceof SessionChangedError) throw syncError;
+      return { pending: false as const, postId: created.postId, syncWarning: true as const };
+    }
   }), [perform, uploadMedia, hydratePosts]);
   /** PB-17 AC5: one-way FRIENDS -> PUBLIC visibility change via PATCH /api/posts/{id}/visibility. */
   const updatePostVisibility = useCallback((id: string, visibility: PostVisibility, expectedVersion?: number) => perform(async () => {
@@ -466,7 +490,7 @@ function useSocialState(session: Session | null) {
         if (failure.code === "CONCURRENT_MODIFICATION" || failure.code === "IDEMPOTENCY_KEY_REUSED") {
           visibilityAttempts.current.delete(id);
         }
-        const message = placeLinkedErrorMessage(failure.code, failure.details);
+        const message = placeLinkedErrorMessage(failure.code, failure.details, failure.status, failure.fieldErrors);
         if (message) throw new ApiError(message, failure.status, failure.code, failure.fieldErrors, failure.details);
       }
       throw failure;
@@ -487,7 +511,7 @@ function useSocialState(session: Session | null) {
       } catch (failure) {
         if (failure instanceof ApiError) {
           if (failure.code !== undefined) editAttempts.current.delete(id);
-          const message = placeLinkedErrorMessage(failure.code, failure.details);
+          const message = placeLinkedErrorMessage(failure.code, failure.details, failure.status, failure.fieldErrors);
           if (message) throw new ApiError(message, failure.status, failure.code, failure.fieldErrors, failure.details);
         }
         throw failure;
@@ -694,6 +718,7 @@ function useSocialState(session: Session | null) {
     setRequests(current => current.filter(user => user !== id));
     requestCache.current.delete(id);
     setRelationships(current => ({ ...current, [id]: { status: "NONE", friendshipId: null, blocked: true } }));
+    setChatAccess(current => ({ ...current, [id]: "blocked" }));
     // Hide the blocked user's posts from active views while preserving historical comments/reactions on remaining posts.
     setPosts(current => current.filter(post => post.authorId !== id));
     writeToast("Đã chặn tài khoản này.");
@@ -701,6 +726,12 @@ function useSocialState(session: Session | null) {
   const unblockUser = useCallback((id: string) => perform(async () => {
     await api.request(`/api/users/${encodeURIComponent(id)}/block`, { method: "DELETE" });
     setBlocked(current => current.filter(user => user !== id));
+    setChatAccess(current => {
+      if (current[id] !== "blocked") return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
     try {
       const status = await api.request<FriendshipStatusDto>(`/api/users/${encodeURIComponent(id)}/friendship-status`);
       setRelationships(current => ({ ...current, [id]: { status: status.status, friendshipId: status.friendshipId, blocked: Boolean(status.blocked) } }));
@@ -712,12 +743,29 @@ function useSocialState(session: Session | null) {
   }), [perform]);
   /**
    * The conversation with userId. A stranger without an accepted chat request (or a Block) is not an
-   * error here: the screen shows the request state instead of a composer, so this returns the access.
+   * error here: the screen shows the request or read-only blocked state instead of a composer.
+   * PB-41 / PB-37 UI2-5: a 403 from GET /api/users/{userId} (blocked profile) never prevents opening
+   * the chat access check or reading historical messages already returned by chat-service.
    */
-  const openConversation = useCallback((userId: string) => perform(async (): Promise<ChatAccess> => {
-    const selfId = api.getSession()?.accountId || "";
+  const openConversation = useCallback((userId: string) => perform(async (): Promise<ChatAccess | "not-found"> => {
+    const version = api.getVersion(), selfId = api.getSession()?.accountId || "";
     const pageConversation = fanpageConversations.current.get(userId);
-    if (!pageConversation) await ensureProfiles([userId]);
+    const hasExistingConversation = [...conversationIndex.current.values()].includes(userId);
+    if (!pageConversation && !profileCache.current.has(userId)) {
+      try {
+        const profile = await api.request<ProfileDto>(`/api/users/${encodeURIComponent(userId)}`);
+        if (api.getVersion() === version) {
+          profileCache.current.set(userId, toPerson(profile));
+          syncPeople();
+        }
+      } catch (failure) {
+        if (failure instanceof SessionChangedError) throw failure;
+        if (failure instanceof ApiError && failure.status === 404 && !hasExistingConversation) {
+          return "not-found";
+        }
+        // 403 (blocked profile) or transient profile error: continue so chat-service resolves BLOCKED / history.
+      }
+    }
     let dto: Pick<ConversationDto, "id">;
     try {
       dto = pageConversation ? { id: pageConversation } : await api.request<ConversationDto>("/api/chat/conversations", { method: "POST", body: { participantIds: [userId] } });
@@ -734,7 +782,7 @@ function useSocialState(session: Session | null) {
     // ponytail: existing UI renders full history; add windowed pagination when conversations grow.
     setConversations(current => ({ ...current, [userId]: { id: dto.id, participantId: userId, unread: 0, messages: mergeMessages(current[userId]?.messages || [], data.slice().reverse().map(message => toMessage(message, selfId))) } }));
     return "open";
-  }), [perform, ensureProfiles]);
+  }), [perform, syncPeople]);
   const receiveMessage = useCallback(async (dto: MessageDto) => {
     const selfId = api.getSession()?.accountId; if (!selfId) return;
     let userId = conversationIndex.current.get(dto.conversationId); if (!userId) { await loadConversations(); userId = conversationIndex.current.get(dto.conversationId); } if (!userId) return;

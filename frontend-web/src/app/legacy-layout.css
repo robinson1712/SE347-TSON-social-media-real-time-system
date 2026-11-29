@@ -290,6 +290,7 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   position: static;
   width: 100%;
   max-width: 760px;
@@ -347,6 +348,7 @@ body {
   flex-direction: column;
   position: static;
   width: 100%;
+  min-width: 0;
   max-width: 760px;
   height: auto;
   margin: auto;
@@ -363,6 +365,7 @@ body {
   display: flex;
   flex-direction: column;
   width: 100%;
+  min-width: 0;
   gap: 20px;
 }
 
@@ -374,9 +377,11 @@ body {
   transition: background-color 0.3s ease;
   flex-shrink: 0;
   width: 100%;
+  min-width: 0;
   min-height: 0;
   padding: 24px;
   border-radius: 20px;
+  overflow-wrap: anywhere;
 }
 
 .post-theme-yellow {
@@ -387,16 +392,20 @@ body {
   transition: background-color 0.3s ease;
   flex-shrink: 0;
   width: 100%;
+  min-width: 0;
   min-height: 0;
   padding: 24px;
   border-radius: 20px;
+  overflow-wrap: anywhere;
 }
 
 .card-author-row {
   display: flex;
   align-items: center;
+  gap: 10px;
   position: relative;
-  height: 40px;
+  min-height: 40px;
+  height: auto;
 }
 
 .author-avatar {
@@ -408,7 +417,8 @@ body {
 }
 
 .author-meta {
-  margin-left: 10px;
+  min-width: 0;
+  flex: 1;
   display: flex;
   flex-direction: column;
 }
@@ -420,6 +430,7 @@ body {
   line-height: 1.2;
   transition: color 0.3s ease;
   font-size: 14px;
+  overflow-wrap: anywhere;
 }
 
 .post-time {
@@ -428,6 +439,7 @@ body {
   color: var(--text-sub);
   font-size: 11px;
   margin-top: 4px;
+  overflow-wrap: anywhere;
 }
 
 .card-options-dropdown {
@@ -500,6 +512,9 @@ body {
 
 .post-text-content {
   margin: 18px 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .post-text-content p {
@@ -509,6 +524,14 @@ body {
   font-size: 15px;
   font-weight: 500;
   line-height: 1.65;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.post-location {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .user-chip {
@@ -571,12 +594,13 @@ body {
 
 .post-actions-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   position: static;
   height: auto;
   min-height: 24px;
   margin-top: 20px;
-  gap: 20px;
+  gap: 12px 20px;
 }
 
 .post-theme-yellow .post-actions-footer {
@@ -584,7 +608,7 @@ body {
   height: auto;
   min-height: 24px;
   margin-top: 20px;
-  gap: 20px;
+  gap: 12px 20px;
 }
 
 .action-metric {
@@ -1490,21 +1514,31 @@ a:focus-visible {
     height: calc(60px + env(safe-area-inset-bottom));
     padding: 0 4px env(safe-area-inset-bottom);
     flex-direction: row;
-    gap: 0;
+    justify-content: flex-start;
+    gap: 2px;
     background: var(--bg-window);
     border-top: 1px solid var(--border-subtle);
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
     z-index: 100;
+  }
+
+  .nav-menu::-webkit-scrollbar {
+    display: none;
   }
 
   .nav-item {
     position: relative;
-    min-width: 0;
-    flex: 1;
+    min-width: 68px;
+    max-width: 92px;
+    flex: 0 0 auto;
     height: 60px;
-    padding: 8px 2px;
+    padding: 6px;
     flex-direction: column;
     justify-content: center;
-    gap: 5px;
+    gap: 4px;
     border-radius: 0;
   }
 
@@ -1514,7 +1548,12 @@ a:focus-visible {
 
   .nav-label {
     flex: none;
-    font-size: 9px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 10px;
+    line-height: 1.2;
     text-align: center;
   }
 
@@ -2365,7 +2404,8 @@ select:focus-visible {
 }
 .profile-stats {
   display: flex;
-  gap: 20px;
+  flex-wrap: wrap;
+  gap: 12px 20px;
   font-size: 12px;
   margin-top: 18px;
 }
@@ -2422,9 +2462,10 @@ textarea {
 }
 .settings-footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 16px;
+  gap: 12px 16px;
   font-size: 12px;
 }
 .settings-footer p {
@@ -2460,6 +2501,12 @@ textarea {
 .conversation .person-avatar {
   width: 36px;
   height: 36px;
+}
+.conversation .row-copy strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .conversation p {
   overflow: hidden;
@@ -2546,6 +2593,15 @@ textarea {
   gap: 10px;
   padding: 18px;
   border-bottom: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+.chat-header > div {
+  min-width: 0;
+  flex: 1;
+}
+.chat-header a,
+.chat-header strong {
+  overflow-wrap: anywhere;
 }
 .chat-header .person-avatar {
   width: 36px;
@@ -2569,8 +2625,15 @@ textarea {
   padding: 12px 14px;
   border-radius: 14px 14px 14px 3px;
   max-width: 90%;
+  min-width: 0;
   font-size: 13px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.message-bubble p {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .message-bubble.outgoing {
   align-self: flex-end;
@@ -2872,7 +2935,12 @@ body:has(
   }
 }
 /* Feed interaction surfaces */
-.sidebar-left,
+.sidebar-left {
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
 .sidebar-right {
   overflow: hidden;
   overscroll-behavior: none;

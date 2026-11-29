@@ -312,10 +312,13 @@ select:focus-visible {
     display: none;
   }
   .post-card .post-actions-footer {
-    gap: 8px;
+    gap: 6px 10px;
   }
   .post-actions-footer .action-btn {
     padding-inline: 4px;
+  }
+  .composer-panel {
+    max-height: calc(100dvh - 120px);
   }
   .story-dialog[data-slot="dialog-content"] {
     max-height: 90dvh;

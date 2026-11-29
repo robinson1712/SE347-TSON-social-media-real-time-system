@@ -7,6 +7,7 @@ export type PlaceTarget = {
   name: string;
   detail?: string;
   primaryCategoryId?: string;
+  businessStatus?: string;
 };
 export type ReviewAttributeAnswer = { attributeId: string; score: number };
 export type ReviewAttributeDraft = { attributeId: string; score?: number | null };
@@ -217,16 +218,61 @@ const errorMessages: Record<string, string> = {
   SHARE_EDIT_LIMIT_REACHED: "Bài Chia sẻ đã dùng hết 2 lượt sửa nội dung và ảnh (SHARE_EDIT_LIMIT_REACHED).",
   USE_TYPED_PATCH: "Bài gắn địa điểm phải được sửa qua chức năng sửa riêng của loại bài (USE_TYPED_PATCH).",
   IDEMPOTENCY_KEY_REUSED: "Khóa chống gửi trùng đã được dùng cho nội dung khác. Hãy thử gửi lại (IDEMPOTENCY_KEY_REUSED).",
+  REVIEW_NOT_RATEABLE: "Bài đánh giá này hiện không còn hợp lệ để chấm điểm (REVIEW_NOT_RATEABLE).",
+  FORBIDDEN: "Bạn không có quyền thực hiện thao tác này (FORBIDDEN).",
+  BAD_REQUEST: "Dữ liệu gửi lên chưa hợp lệ. Hãy kiểm tra lại các trường rồi thử lại (BAD_REQUEST).",
+  VALIDATION_ERROR: "Thông tin bài viết chưa hợp lệ. Hãy chỉnh lại các trường báo lỗi rồi gửi lại (VALIDATION_ERROR).",
 };
 
-export function placeLinkedErrorMessage(code?: string, details?: Record<string, unknown>): string | undefined {
-  if (!code) return undefined;
+/**
+ * PB-41 AC3: aligns Composer controls with PlaceWriteGuard.java.
+ * PERMANENTLY_CLOSED/RELOCATED refuse all new writes; TEMPORARILY_CLOSED refuses new REVIEW only.
+ */
+export function placeWriteBlockedReason(businessStatus: string | undefined, postType: PostKind): string | null {
+  if (businessStatus === "PERMANENTLY_CLOSED") {
+    return "Địa điểm đã đóng cửa vĩnh viễn và không nhận bài viết mới. Hãy chọn địa điểm khác.";
+  }
+  if (businessStatus === "RELOCATED") {
+    return "Địa điểm đã chuyển đi và không nhận bài viết mới. Hãy chọn địa điểm khác.";
+  }
+  if (businessStatus === "TEMPORARILY_CLOSED" && postType === "REVIEW") {
+    return "Địa điểm đang tạm đóng cửa nên không nhận bài Đánh giá mới; bạn vẫn có thể chuyển sang bài Chia sẻ.";
+  }
+  return null;
+}
+
+/** PB-41 AC2: map backend 400/422 field errors onto inline Composer field alerts. */
+export function mapPostFieldErrors(fieldErrors?: Record<string, string>): ComposerFieldErrors {
+  if (!fieldErrors) return {};
+  const mapped: ComposerFieldErrors = {};
+  for (const [rawKey, reason] of Object.entries(fieldErrors)) {
+    if (!reason) continue;
+    const key = rawKey.toLowerCase();
+    if (key.includes("content") || key.includes("media")) {
+      mapped.content = mapped.content ?? reason;
+    } else if (key.includes("place") || key.includes("proposal")) {
+      mapped.target = mapped.target ?? reason;
+    } else if (key.includes("attribute")) {
+      mapped.attributes = mapped.attributes ?? reason;
+    } else if (key.includes("score")) {
+      mapped.score = mapped.score ?? reason;
+    }
+  }
+  return mapped;
+}
+
+export function placeLinkedErrorMessage(
+  code?: string,
+  details?: Record<string, unknown>,
+  status?: number,
+  fieldErrors?: Record<string, string>,
+): string | undefined {
   if (code === "PLACE_CLOSED") {
-    const status = typeof details?.businessStatus === "string" ? details.businessStatus : undefined;
-    if (status === "TEMPORARILY_CLOSED") {
+    const statusValue = typeof details?.businessStatus === "string" ? details.businessStatus : undefined;
+    if (statusValue === "TEMPORARILY_CLOSED") {
       return "Địa điểm đang tạm đóng cửa nên không nhận bài Đánh giá mới; bạn vẫn có thể đăng bài Chia sẻ (PLACE_CLOSED).";
     }
-    if (status === "PERMANENTLY_CLOSED") {
+    if (statusValue === "PERMANENTLY_CLOSED") {
       return "Địa điểm đã đóng cửa vĩnh viễn và không nhận bài viết hoặc cập nhật mới (PLACE_CLOSED).";
     }
     // Comment/reaction/rating writes on a closed Place carry no businessStatus.
@@ -238,5 +284,24 @@ export function placeLinkedErrorMessage(code?: string, details?: Record<string, 
       ? `Bạn đã đánh giá địa điểm này trong 30 ngày qua. Bạn có thể đánh giá lại sau ${retryText} hoặc đăng bài Chia sẻ (REVIEW_COOLDOWN).`
       : "Bạn đã đánh giá địa điểm này trong 30 ngày qua. Bạn vẫn có thể đăng bài Chia sẻ (REVIEW_COOLDOWN).";
   }
-  return errorMessages[code];
+  if (code && errorMessages[code]) {
+    if ((code === "VALIDATION_ERROR" || code === "BAD_REQUEST") && fieldErrors) {
+      const reasons = Object.values(fieldErrors).filter(Boolean);
+      if (reasons.length) return `${errorMessages[code]} Chi tiết: ${reasons.join("; ")}`;
+    }
+    return errorMessages[code];
+  }
+  if (status === 400) {
+    const reasons = fieldErrors ? Object.values(fieldErrors).filter(Boolean) : [];
+    return reasons.length
+      ? `Dữ liệu gửi lên chưa hợp lệ (${reasons.join("; ")}). Nội dung đã nhập vẫn được giữ lại.`
+      : "Yêu cầu chưa hợp lệ (HTTP 400). Hãy kiểm tra lại nội dung và các trường đã nhập.";
+  }
+  if (status === 403) {
+    return "Bạn không có quyền thực hiện thao tác này (HTTP 403). Nội dung đã nhập vẫn được giữ lại.";
+  }
+  if (status === 409) {
+    return "Thao tác xung đột với trạng thái hiện tại trên server (HTTP 409). Hãy kiểm tra lại trước khi gửi lại.";
+  }
+  return undefined;
 }
