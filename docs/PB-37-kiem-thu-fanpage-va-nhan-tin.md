@@ -5,9 +5,9 @@ Tài liệu ghi nhận kết quả kiểm thử tích hợp Backend API, Live We
 - **Đợt 1 (`04ec7c0`, PR `#109`, đã merge tại `9b9f010`):** Kiểm thử tích hợp Backend API & Live WebSocket STOMP (`26/26` ca Live **PASS**; bộ kiểm thử JUnit tự động mới & hiện có **PASS 100%**).
 - **Đợt 2 (`691270b`, nhánh `pb-37-kiem-thu-ui-nhan-tin-pb35`):** Sau khi **`#78 PB-35` (PR `#111`)** được merge vào `origin/main` tại `691270b` (bao gồm commit `a98dd8f`), hoàn tất kiểm thử giao diện **UI Live thật** cho hạng mục **`UI-2`** (**`6/6` ca Live PASS**: `UI2-1`..`UI2-6`) bằng trình duyệt Google Chrome thật chạy Next.js production build nối trực tiếp vào hệ thống backend Spring Boot thật + PostgreSQL `16.2` + MongoDB `7.0.14` + Kafka `3.7.0` + Redis `8.10.3` + WebSocket STOMP thật, cùng bộ hồi quy Unit/Fixture `frontend-web` ghi tách bạch riêng.
 
-- **Đợt 3 (`21b34bb`, PR #114):** Kiểm thử giao diện quản lý Fanpage `UI-1`, đạt **5/5** ca đã chạy trên Chrome và backend Spring Boot cục bộ. Chưa phủ đổi chi nhánh khi đang upload và khôi phục nháp sau hết phiên; chưa chốt UI-1. Xem Mục 4.4.
+- **Đợt 3 (`21b34bb`, PR #114):** Kiểm thử giao diện quản lý Fanpage `UI-1`, đạt **5/5** ca đã chạy trên Chrome và backend Spring Boot cục bộ. Lượt này chưa phủ đổi chi nhánh khi upload và nháp sau hết phiên; hai ca đó đã được kiểm thử riêng trên ab4afec tại Mục 4.5. Xem Mục 4.4.
 
-> **Trạng thái phạm vi (`Refs #81`).** Kết quả Backend/STOMP và `UI-2` đã lên `main` qua PR #109 và #115. `UI-1` có 5 ca đạt trên commit ứng viên `21b34bb` của PB-33, nhưng chưa chốt vì còn hai lỗi về upload đổi chi nhánh (PB-33 AC2) và mất nháp khi hết phiên (PB-33 AC5), ghi tại PR #114 và PB-60 (`FB-PRE-07`/`FB-PRE-08`). Tác giả PR #114 đã báo sửa tại `ab4afec`; cần kiểm thử lại hai kịch bản trên bản có sửa trước khi chốt UI-1. Biên bản có thể review chéo theo phạm vi từng đợt. Issue #81 giữ `Refs #81` trong lúc chờ kiểm thử lại và review chéo.
+> **Trạng thái phạm vi (Refs #81).** Backend/STOMP và UI-2 đã lên main qua PR #109/#115. UI-1 có 5 ca đạt trên 21b34bb; hai lỗi upload đổi chi nhánh và mất nháp khi hết phiên đã được kiểm thử lại, 2/2 PASS trên ab4afec ngày 30/11/2026 với giới hạn Media stub nêu tại Mục 4.5. Không gộp hai commit thành một lượt chạy. Issue #81 giữ Refs #81 để review chéo.
 
 ---
 
@@ -24,7 +24,7 @@ Tài liệu ghi nhận kết quả kiểm thử tích hợp Backend API, Live We
 | PB-34 | `#77` / PR `#104` | `5a3a2d5` | Đã hợp nhất | Yêu cầu nhắn tin người lạ/Fanpage chờ chấp nhận, STOMP guard, hội thoại gắn `fanpageId` |
 | PB-54 | `#47` / PR `#66` | Đã merge trước `04ec7c0` | Đã hợp nhất | Thực thi Block xuyên module (Post, Chat, Comment, Reaction, Profile) |
 | PB-35 | `#78` / PR `#111` | `691270b` (`a98dd8f`) | **Đã hợp nhất** | Giao diện nhắn tin & hộp yêu cầu tin nhắn → **Đã gỡ chặn & hoàn tất `UI-2` (`6/6` Live PASS)** |
-| PB-33 | #76 / PR #114 | `21b34bb` | Chưa hợp nhất tại thời điểm kiểm thử | `UI-1` đạt 5/5 ca đã chạy; hai kịch bản ở Mục 4.4 chờ kiểm thử lại trên bản có sửa |
+| PB-33 | #76 / PR #114 | `21b34bb` | Chưa hợp nhất tại thời điểm kiểm thử | `UI-1` đạt 5/5 ca đã chạy; hai kịch bản bổ sung đạt trên ab4afec tại Mục 4.5 |
 
 ### 1.2. Môi trường thực thi phiên đối soát Live thật — Đợt 1 (`04ec7c0`, Backend & STOMP)
 
@@ -67,7 +67,7 @@ Tài liệu ghi nhận kết quả kiểm thử tích hợp Backend API, Live We
 | Đợt 2 — Phiên E2E Giao diện `UI-2` (`UI2-1`..`UI2-6`, 6 ca) | **UI Live thật** (Real Chrome + Real Next.js build + Real Gateway + 9 Real Spring Boot services + Postgres 16.2 + MongoDB 7.0.14 + Kafka 3.7.0 + Redis 8.10.3 + STOMP 1.2) | Bằng chứng UI live cho `#78 PB-35` (AC3, AC4, AC5) và xác minh commit `a98dd8f` | 0 fixture, 0 mock service; ghi nhận trung thực cả 1 phát hiện UX sau `F5` ở `UI2-5` |
 | Bộ JUnit DB/STOMP mới (Đợt 1) | **Tích hợp thật** (Real PostgreSQL 16.2 / Real MongoDB 7.0.14 / Real Netty Gateway + Real Tomcat STOMP) | Hồi quy tự động Backend chạy lặp được | Các ca MongoDB gắn `@EnabledIfEnvironmentVariable(RUN_NATIVE_MONGO_TESTS=true)` để CI xanh 100% |
 | `Pb37ChatWebSocketSecurityGuardTest` & Unit/Fixture `frontend-web` (`lint`, `typecheck`, `test:unit`, `build`, `run_connected.py`) | **Unit / Fixture (`live_java: false`)** | Kiểm tra hợp đồng giao diện & chốt chặn tầng guard | Ghi tách bạch riêng tại Mục 5; **tuyệt đối không dùng làm bằng chứng live** |
-| Đợt 3 — `UI-1` (#76 PB-33) | Chrome + Next.js + Gateway/Fanpage/Post thật cục bộ | 5/5 ca quản lý Fanpage trên commit `21b34bb` | Redis phụ trợ giả lập; chưa phủ upload đổi chi nhánh và nháp sau hết phiên. Môi trường, bằng chứng và hai ca chờ kiểm thử lại tại Mục 4.4. |
+| Đợt 3 — `UI-1` (#76 PB-33) | Chrome + Next.js + Gateway/Fanpage/Post thật cục bộ | 5/5 ca quản lý Fanpage trên commit `21b34bb` | Redis phụ trợ giả lập; chưa phủ upload đổi chi nhánh và nháp sau hết phiên. Môi trường và bằng chứng tại Mục 4.4; hai ca kiểm thử lại trên ab4afec tại Mục 4.5. |
 
 ---
 
@@ -76,10 +76,10 @@ Tài liệu ghi nhận kết quả kiểm thử tích hợp Backend API, Live We
 | AC | Nội dung tiêu chí | Ca Backend/STOMP Live (Đợt 1) | Ca UI Live (Đợt 2 và Đợt 3) | Ca Tự động (JUnit / Unit / Fixture) | Trạng thái tổng |
 |---|---|---|---|---|---|
 | **AC1** | Xác minh Fanpage đúng Place (chưa duyệt, đúng Place A, sai Place B, user thường) | `9/9` **PASS** (`AC1-1`..`AC1-9`) | `UI2-4` có tạo và duyệt Fanpage. `UI1-1`, `UI1-3`, `UI1-4` đạt trên `21b34bb` | JUnit Postgres **PASS** | **PASS (Backend Live)** |
-| **AC2** | Bảo vệ quyền sở hữu (`OWNER` vs `ADMIN`/`EDITOR` vs User thường, cấm sửa REVIEW khách hàng & trường chuẩn Place) | `6/6` **PASS** (`AC2-1`..`AC2-6`, gồm 16/16 lệnh thử sửa REVIEW) | Đạt 2 ca đã chạy (`UI1-2`, `UI1-4`) trên `21b34bb`; còn lỗi mở về upload đổi chi nhánh (PB-33 AC2, PR #114), chờ kiểm thử lại bản có sửa | JUnit Postgres **PASS** | **PASS (Backend Live)** / UI-1 chưa chốt do lỗi upload đổi chi nhánh |
+| **AC2** | Bảo vệ quyền sở hữu (`OWNER` vs `ADMIN`/`EDITOR` vs User thường, cấm sửa REVIEW khách hàng & trường chuẩn Place) | `6/6` **PASS** (`AC2-1`..`AC2-6`, gồm 16/16 lệnh thử sửa REVIEW) | UI1-2/UI1-4 đạt trên 21b34bb; UI1-R1 đạt trên ab4afec (Media response stub, Mục 4.5) | JUnit Postgres **PASS** | **PASS (Backend Live)** / UI-1 đã có kiểm thử lại lỗi upload trên ab4afec; chờ review chéo |
 | **AC3** | Chat live smoke trên WebSocket STOMP thật (Friend, người lạ Reject/Accept, Fanpage Official, reconnect không lặp) | `6/6` **PASS** (`AC3-1`..`AC3-6`) | `4/4` **PASS** (`UI2-1`, `UI2-2`, `UI2-3`, `UI2-4` — gồm xác minh `a98dd8f`) | JUnit Live STOMP **PASS**; `frontend-web` Unit `116/116` & Fixture `13/13` **PASS** | **PASS (Backend Live + UI-2 Live)** |
 | **AC4** | Block & token WebSocket không hợp lệ / hết hạn / giả mạo & chặn STOMP vượt quyền | `5/5` **PASS** (`AC4-1`..`AC4-5`) | `2/2` **PASS** (`UI2-5` *(kèm 1 ghi nhận UX không chặn sau F5)*, `UI2-6`) | JUnit Gateway/STOMP Guard **PASS**; `frontend-web` Unit & Fixture **PASS** | **PASS (Backend Live + UI-2 Live)** |
-| **AC5** | Biên bản đối soát Pass/Fail/Blocked theo actor, tách bạch Live vs Unit/Fixture, kèm response & log STOMP | `26/26` **PASS**, `0` FAIL | `6/6` **PASS** (`UI-2` trên `691270b`); `5/5` ca UI-1 đã chạy **PASS** trên `21b34bb`, chưa phủ upload đổi chi nhánh và mất nháp khi hết phiên (PB-33 AC5, PR #114) | Backend JUnit `512/512` (full) · Frontend Unit `116/116` · Fixture `13/13` (tách bạch) | **Có bằng chứng Backend, UI-2 và 5 ca UI-1; UI-1 chưa chốt**, hai kịch bản chờ kiểm thử lại (`Refs #81`) |
+| **AC5** | Biên bản đối soát Pass/Fail/Blocked theo actor, tách bạch Live vs Unit/Fixture, kèm response & log STOMP | `26/26` **PASS**, `0` FAIL | `6/6` **PASS** (`UI-2` trên `691270b`); `5/5` ca UI-1 đã chạy **PASS** trên `21b34bb`, không phủ upload đổi chi nhánh và mất nháp; UI1-R1/R2 được chạy riêng, 2/2 PASS trên ab4afec tại Mục 4.5 | Backend JUnit `512/512` (full) · Frontend Unit `116/116` · Fixture `13/13` (tách bạch) | **Có bằng chứng Backend, UI-2, 5 ca UI-1 cũ và 2 ca kiểm thử lại**; ghi riêng commit và giới hạn Media, chờ review chéo (`Refs #81`) |
 
 ---
 
@@ -441,7 +441,7 @@ HTTP/1.1 401 Unauthorized
 - **Môi trường.** Chrome `158.0.8127.38`, Next.js `16.4.3` production build, Node.js `24.15.0`, Spring Boot `3.3.4`, PostgreSQL `16.2` và Kafka `3.7.0`. Giao diện gọi Gateway, Auth, User, Fanpage và Post cục bộ. Redis dùng stub RESP cho hạ tầng phụ trợ. Chat, thông báo và upload nằm ngoài phiên UI-1 này.
 - **Dữ liệu thử.** Tạo hai tài khoản qua Auth và một Fanpage qua API. Seed ba Place và ba hồ sơ xác minh `APPROVED`, `PENDING`, `REJECTED` trong PostgreSQL thử. Tài khoản khách đăng REVIEW `FRIENDS` cho chi nhánh A qua API. Hai tài khoản đăng nhập trên hai Chrome profile riêng.
 
-> **Giới hạn kết quả 5/5:** Năm ca `UI1-1`–`UI1-5` không bao gồm đổi chi nhánh khi ảnh đang tải hoặc hết phiên rồi đăng nhập lại để khôi phục nháp tự khai/phản hồi. Ca `UI1-5` chỉ chứng minh giữ nháp khi API trả `409` trong cùng phiên. Hai lỗi trên `21b34bb` được ghi ở [review PR #114](https://github.com/robinson1712/SE347-TSON-social-media-real-time-system/pull/114#issuecomment-7238566539) và [PB-60](PB-60-sprint-review-va-tong-hop-ket-qua.md) (`FB-PRE-07`/`FB-PRE-08`). PR #114 còn mở; tác giả đã [báo sửa tại `ab4afec`](https://github.com/robinson1712/SE347-TSON-social-media-real-time-system/pull/114#issuecomment-7254010249), nhưng phiên này chưa kiểm thử lại bản sửa. **Chưa chốt UI-1 hoặc xác nhận hoàn tất PB-33 AC2/AC5** cho tới khi chạy lại hai kịch bản dưới đây trên commit có sửa, ghi SHA/môi trường và kết quả.
+> **Giới hạn kết quả 5/5:** Năm ca UI1-1–UI1-5 trên 21b34bb không bao gồm upload đổi chi nhánh hoặc khôi phục nháp sau hết phiên; UI1-5 chỉ kiểm 409 trong cùng phiên. Hai lỗi được ghi ở [review PR #114](https://github.com/robinson1712/SE347-TSON-social-media-real-time-system/pull/114#issuecomment-7238566539) và PB-60 (FB-PRE-07/FB-PRE-08). Kết quả kiểm thử lại trên ab4afec nằm riêng ở Mục 4.5; không suy ra hai ca đó PASS từ 5 ca cũ.
 
 | Ca | Actor và bước chạy | Kỳ vọng | Kết quả quan sát | Trạng thái |
 |---|---|---|---|---|
@@ -451,18 +451,33 @@ HTTP/1.1 401 Unauthorized
 | `UI1-4` | Khách không thuộc Fanpage mở trực tiếp `/fanpage-management` và thử gửi phản hồi dưới danh nghĩa Fanpage | Giao diện không cấp quyền quản lý. Backend từ chối thao tác. | Giao diện không hiện bộ chọn chi nhánh, form hoặc danh sách quản lý. API trả `403 PERMISSION_DENIED`. | **PASS** |
 | `UI1-5` | Owner đang mở form, Place chuyển sang `PERMANENTLY_CLOSED`, sau đó gửi phản hồi mới | Backend từ chối. UI giữ nháp và báo lỗi. | Gateway ghi `409`. UI hiện thông báo chi nhánh đã đóng cửa, giữ nguyên nội dung nhập và không hiện thông báo thành công. | **PASS** |
 
-Hai kịch bản cần kiểm thử lại (không cộng vào 5 ca PASS ở trên):
+Hai kịch bản bổ sung (không cộng vào 5 ca PASS trên 21b34bb; kết quả chi tiết tại Mục 4.5):
 
 | Ca | Liên kết | Bước kiểm thử lại và kỳ vọng | Trạng thái |
 |---|---|---|---|
-| `UI1-R1` | PB-33 AC2 · `FB-PRE-07` · PR #114 | Owner bắt đầu upload ảnh ở chi nhánh A, thử đổi sang B khi ảnh chưa tải xong. UI khóa đổi chi nhánh hoặc bỏ kết quả upload cũ; nháp và dữ liệu lưu của B không chứa ảnh của A. | **BLOCKED — chờ kiểm thử lại trên commit có sửa** (tác giả báo `ab4afec`; chưa có kết quả chạy lại trong biên bản này) |
-| `UI1-R2` | PB-33 AC5 · `FB-PRE-08` · PR #114 | Owner nhập nháp tự khai và phản hồi, để phiên hết hạn rồi đăng nhập lại. Đúng tài khoản và chi nhánh khôi phục được cả hai nháp để thử lưu; tài khoản/chi nhánh khác không nhận nhầm nháp. | **BLOCKED — chờ kiểm thử lại trên commit có sửa** (tác giả báo `ab4afec`; chưa có kết quả chạy lại trong biên bản này) |
+| `UI1-R1` | PB-33 AC2 · `FB-PRE-07` · PR #114 | Owner bắt đầu upload ảnh ở chi nhánh A, thử đổi sang B khi ảnh chưa tải xong. UI khóa đổi chi nhánh hoặc bỏ kết quả upload cũ; nháp và dữ liệu lưu của B không chứa ảnh của A. | **PASS trên ab4afec**, ngày 30/11/2026; phạm vi và bằng chứng tại Mục 4.5 |
+| `UI1-R2` | PB-33 AC5 · `FB-PRE-08` · PR #114 | Owner nhập nháp tự khai và phản hồi, để phiên hết hạn rồi đăng nhập lại. Đúng tài khoản và chi nhánh khôi phục được cả hai nháp để thử lưu; tài khoản/chi nhánh khác không nhận nhầm nháp. | **PASS trên ab4afec**, ngày 30/11/2026; phạm vi và bằng chứng tại Mục 4.5 |
 
 Log Gateway theo thứ tự `UI1-2/3/5/4` lần lượt ghi `PUT self-declared 200` (`ab4d8cbf`), `PUT fanpage-reply 200` (`1aa6f240`), `PUT fanpage-reply 409` (`705ce6a0`) và `PUT fanpage-reply 403` (`570413a9`).
 
 Bộ unit test `fanpage-management.test.mjs` trên cùng commit đạt **8/8**. Bảng trên ghi riêng kết quả chạy qua trình duyệt và dịch vụ thật. Các ca Backend về Fanpage sai Place và phân quyền `ADMIN`/`EDITOR` nằm ở Mục 3. Phiên UI-1 tập trung vào Owner và khách thường. Xem [commit kiểm thử](https://github.com/robinson1712/SE347-TSON-social-media-real-time-system/commit/21b34bb8e43fde7e56fe946129024130e3d08289) và [PR PB-33](https://github.com/robinson1712/SE347-TSON-social-media-real-time-system/pull/114).
 
 ---
+
+### 4.5. Kiểm thử lại hai lỗi UI-1 trên bản sửa `ab4afec`
+
+Ngày **30/11/2026**, lượt `ui1-20261130-000424`, kiểm tra đúng commit `ab4afec1097f9404ce8736a221e58904ee3afd71` của PR #114. Next.js production build ID `OMnjFhLkd5gpv1IvzH7lc`, Chrome headless, Gateway/Auth/User/Post/Fanpage thật, PostgreSQL 16.2 và Kafka 3.7.0 cục bộ; tái sử dụng JAR backend đã đối chiếu. Dữ liệu, profile, cache/build và log đặt trên D. Hai chi nhánh cùng Fanpage đã duyệt cùng quyền Owner/ADMIN được seed trong DB thử; đăng nhập và hết phiên qua Auth thật.
+
+**Phạm vi giả lập:** Redis phụ trợ dùng stub; riêng response upload Media được điều khiển trễ qua HTTP để tái hiện race. R1 kiểm tra cách UI xử lý response upload, không xác minh lưu object storage hoặc pipeline Media thật.
+
+| Ca | Actor và thao tác | Kết quả quan sát | Kết luận |
+|---|---|---|---|
+| `UI1-R1` | Owner bắt đầu upload ở A; dùng chuột/phím thử chọn B trong lúc upload; sau đó chủ động phát change để ép race và cho HTTP upload hoàn tất | Select `disabled=true`, thao tác người dùng giữ A. Khi ép change sang B, upload trả `201` nhưng B có `photoCount=0` và cảnh báo ảnh thuộc chi nhánh trước. API đọc `photoIds` A/B đều `[]`; kết quả upload cũ không gắn vào B. | **PASS** trên `ab4afec`, upload response có stub như trên |
+| `UI1-R2` | Owner nhập giờ mở `08:37` và phản hồi chưa gửi ở A; chờ JWT thật 30 giây với refresh token đã revoke trong auth DB thử; app tự chuyển login, đăng nhập lại; kiểm tra A/B và ADMIN khác cùng Fanpage | Có refresh `401`, chuyển `/login`, đăng nhập thật `200`. Đúng Owner/A khôi phục `08:37` và `PB37 R2 nhap phan hoi chua gui 08:37`, có thông báo khôi phục. Owner/B và ADMIN khác/A không có hai nháp đó. Không seed token hoặc localStorage. | **PASS** trên `ab4afec` |
+
+Minh chứng cục bộ: `D:\SE347-Swarm\pb-37-retest\ui1-20261130-000424\cases.json`, `network.json` và 3 ảnh PNG; script `D:\SE347-Swarm\pb-37-retest\verify_retest.py`. Các lượt trước có lỗi readiness/input/CDP của harness; không dùng chúng làm kết quả sản phẩm. Kết luận dựa trên hai record PASS của lượt cuối và HTTP/DOM thực tế.
+
+Hai lỗi nêu ở review #114 đã được kiểm tra lại trong phạm vi trên. **Không gộp 5 ca `21b34bb` và 2 ca `ab4afec` thành một lượt 7/7 trên cùng build**; chưa chạy lại toàn bộ 5 ca cũ trên `ab4afec`. Issue #81 giữ `Refs #81` để review chéo kết quả theo từng phiên bản.
 
 ## 5. Kết quả bộ kiểm thử tự động (Tách bạch rõ khỏi Live thật)
 
