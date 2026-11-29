@@ -294,8 +294,10 @@ class PlaceCatalogPostgresTest {
                 seen.add(item.path("id").asText());
                 var fields = new HashSet<String>();
                 item.fieldNames().forEachRemaining(fields::add);
+                // PB-67 adds the declared price level and area: public facts of the Place used by the filters.
                 assertThat(fields).as("public Place shape only").containsExactlyInAnyOrder(
-                        "id", "name", "primaryCategoryId", "secondaryCategoryIds", "businessStatus", "recordStatus", "location");
+                        "id", "name", "primaryCategoryId", "secondaryCategoryIds", "businessStatus", "recordStatus", "location",
+                        "priceLevel", "areaId");
                 assertThat(item.path("recordStatus").asText()).isEqualTo("ACTIVE");
             });
             if (body.path("last").asBoolean()) break;
