@@ -52,13 +52,16 @@ test('PB-26 filters are sent to the API combined and kept in the shareable URL',
   assert.equal(apiPath('', 0, { ...filters, categoryId: '' }), '/api/places?page=0&size=10&minRating=4&amenityIds=parking&amenityIds=wifi');
 });
 
-test('PB-26 URL filters are parsed defensively and price/area are never part of the state', async () => {
+test('PB-26 URL filters are parsed defensively and unknown parameters are ignored', async () => {
   const { parseFilters, hasActiveFilters, EMPTY_PLACE_FILTERS } = await import('../src/lib/place-search.ts');
-  assert.deepEqual(parseFilters({}), { categoryId: '', minRating: null, amenityIds: [], attributeIds: [] });
+  assert.deepEqual(parseFilters({}), {
+    categoryId: '', minRating: null, amenityIds: [], attributeIds: [], minPriceLevel: null, maxPriceLevel: null, areaId: '',
+  });
   assert.equal(hasActiveFilters(EMPTY_PLACE_FILTERS), false);
   assert.deepEqual(parseFilters({ categoryId: 'cafe', minRating: '4.5', amenityIds: ['wifi,parking', 'wifi', 'bad id'],
     attributeIds: 'quiet-space', priceLevel: '2', area: 'q1' }),
-  { categoryId: 'cafe', minRating: 4.5, amenityIds: ['parking', 'wifi'], attributeIds: ['quiet-space'] });
+  { categoryId: 'cafe', minRating: 4.5, amenityIds: ['parking', 'wifi'], attributeIds: ['quiet-space'],
+    minPriceLevel: null, maxPriceLevel: null, areaId: '' });
   for (const minRating of ['0', '6', 'abc', '', 'NaN']) assert.equal(parseFilters({ minRating }).minRating, null);
   assert.deepEqual(parseFilters({ attributeIds: 'quiet-space' }).attributeIds, []);
 });
@@ -71,6 +74,31 @@ test('PB-26 changing category drops foreign attributes and toggling keeps the ot
   assert.deepEqual(withCategory(filters, '').attributeIds, []);
   assert.deepEqual(toggleId(['wifi'], 'parking'), ['parking', 'wifi']);
   assert.deepEqual(toggleId(['parking', 'wifi'], 'wifi'), ['parking']);
+});
+
+test('PB-67 price band and area are sent, kept in the shareable URL and parsed back', async () => {
+  const { placeSearchApiPath: apiPath, placeSearchHref: href, parseFilters, hasActiveFilters, EMPTY_PLACE_FILTERS } =
+    await import('../src/lib/place-search.ts');
+  const filters = { ...EMPTY_PLACE_FILTERS, minPriceLevel: 2, maxPriceLevel: 3, areaId: 'district-1' };
+  assert.equal(apiPath('', 0, filters), '/api/places?page=0&size=10&minPriceLevel=2&maxPriceLevel=3&areaId=district-1');
+  assert.equal(href('', 0, filters), '/places?minPriceLevel=2&maxPriceLevel=3&areaId=district-1');
+  assert.equal(hasActiveFilters(filters), true);
+  assert.equal(hasActiveFilters({ ...EMPTY_PLACE_FILTERS, areaId: 'district-1' }), true);
+  const search = new URL(href('', 0, filters), 'http://localhost').searchParams;
+  assert.deepEqual(parseFilters({ minPriceLevel: search.get('minPriceLevel'), maxPriceLevel: search.getAll('maxPriceLevel'),
+    areaId: search.get('areaId') }), { ...EMPTY_PLACE_FILTERS, minPriceLevel: 2, maxPriceLevel: 3, areaId: 'district-1' });
+});
+
+test('PB-67 price levels outside 1-4, inverted bands and unsafe area IDs are never sent', async () => {
+  const { parseFilters } = await import('../src/lib/place-search.ts');
+  for (const value of ['0', '5', '2.5', 'abc', '', '-1']) {
+    assert.equal(parseFilters({ minPriceLevel: value }).minPriceLevel, null);
+  }
+  const inverted = parseFilters({ minPriceLevel: '4', maxPriceLevel: '2' });
+  assert.equal(inverted.minPriceLevel, null);
+  assert.equal(inverted.maxPriceLevel, null);
+  assert.equal(parseFilters({ areaId: 'bad area!' }).areaId, '');
+  assert.equal(parseFilters({ areaId: ['district-1', 'district-3'] }).areaId, 'district-1');
 });
 
 test('PB-26 empty state explains that the filters exclude everything', async () => {

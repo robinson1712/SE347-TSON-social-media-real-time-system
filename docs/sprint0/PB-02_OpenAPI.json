@@ -305,12 +305,41 @@
             "description": "PB-26: tiện ích do Fanpage khai báo (place_declared_amenities, xem GET /api/places/amenities), tách nguồn khỏi thuộc tính REVIEW. Place phải có đủ mọi tiện ích đã chọn. Nhận tham số lặp hoặc phân tách bằng dấu phẩy; tối đa 20, không trùng; ID không tồn tại → 400.",
             "style": "form",
             "explode": true
+          },
+          {
+            "name": "minPriceLevel",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4
+            },
+            "description": "PB-67: cận dưới của khoảng giá (1 = ₫ … 4 = ₫₫₫₫), so với price_level đã khai báo. Place chưa khai báo giá không khớp bất kỳ khoảng giá nào và không được coi là miễn phí. Ngoài 1–4, không phải số nguyên hoặc gửi lặp → 400."
+          },
+          {
+            "name": "maxPriceLevel",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4
+            },
+            "description": "PB-67: cận trên của khoảng giá. minPriceLevel lớn hơn maxPriceLevel → 400."
+          },
+          {
+            "name": "areaId",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "description": "PB-67: khu vực đã khai báo của Place (xem GET /api/places/areas). Khu vực được suy từ vị trí GPS của người dùng không bao giờ được dùng. ID không tồn tại → 400."
           }
         ],
         "x-srs-references": [
           "FR-04",
           "FR-07",
-          "AT-38"
+          "AT-38",
+          "PB-67"
         ],
         "responses": {
           "200": {
@@ -3491,6 +3520,29 @@
           }
         },
         "x-implementation-status": "implemented"
+      }
+    },
+    "/api/places/areas": {
+      "get": {
+        "tags": [
+          "Place"
+        ],
+        "operationId": "listAreas",
+        "summary": "Danh mục khu vực đã khai báo để lọc Place",
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-srs-references": [
+          "PB-67"
+        ],
+        "responses": {
+          "200": {
+            "description": "Danh sách {id, name} của các khu vực, sắp xếp theo id. Khu vực không khai báo trong bảng place_areas không xuất hiện."
+          }
+        }
       }
     },
     "/api/places/amenities": {
