@@ -62,13 +62,19 @@ class ReleaseReadinessTests(unittest.TestCase):
         blockers, _ = self.check(allowed=[9])
         self.assertEqual(blockers, ['Lỗi P0 còn mở: #9 Lộ REVIEW Bạn bè'])
 
-    def test_deployed_sha_mismatch_blocks_and_missing_warns(self):
+    def test_deployed_sha_mismatch_blocks(self):
         self.facts['deployed_sha'] = 'd' * 40
-        self.assertEqual(len(self.check()[0]), 1)
+        blockers, _ = self.check()
+        self.assertEqual(len(blockers), 1)
+        self.assertIn('khác HEAD', blockers[0])
+
+    def test_missing_deployed_sha_blocks_so_no_tag_command_is_printed(self):
+        # Without comparing the live SHA the release is not ready, so main() never prints `git tag`.
         self.facts['deployed_sha'] = None
         blockers, warnings = self.check()
-        self.assertEqual(blockers, [])
-        self.assertEqual(len(warnings), 1)
+        self.assertEqual(len(blockers), 1)
+        self.assertIn('--deployed-sha', blockers[0])
+        self.assertEqual(warnings, [])
 
     def test_open_pull_requests_are_reported_as_warnings(self):
         self.facts['open_pulls'] = [{'number': 12, 'title': 'Tính năng P1'}]

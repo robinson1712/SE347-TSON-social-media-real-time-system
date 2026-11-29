@@ -10,11 +10,13 @@ các lệnh gắn tag để người phụ trách chạy thủ công.
   - chưa có lần chạy workflow CI/CD (push lên main) thành công cho đúng HEAD;
   - còn issue mở gắn nhãn P0 ngoài danh sách được miễn (--allow-issue);
   - còn issue mở gắn đồng thời nhãn bug và P0;
-  - SHA bản đang triển khai (--deployed-sha) khác HEAD.
+  - chưa đối chiếu SHA bản đang triển khai (thiếu --deployed-sha), hoặc SHA đó khác HEAD.
+
+Lệnh gắn tag chỉ được in khi SHA bản live đã được đối chiếu và trùng HEAD.
 
 Ví dụ:
-    python infra/azure/release_readiness.py --tag v1.0 --allow-issue 101
-    python infra/azure/release_readiness.py --tag v1.0 --deployed-sha <sha> --json
+    python infra/azure/release_readiness.py --tag v1.0 --deployed-sha <sha bản live> --allow-issue 101
+    python infra/azure/release_readiness.py --tag v1.0 --deployed-sha <sha bản live> --json
 """
 import argparse
 import json
@@ -56,7 +58,7 @@ def evaluate(facts, allowed_issues=()):
             blockers.append(f"Issue P0 còn mở: #{issue['number']} {issue['title']}")
     deployed = facts.get('deployed_sha')
     if deployed is None:
-        warnings.append('Chưa đối chiếu SHA bản đang triển khai (--deployed-sha)')
+        blockers.append('Chưa đối chiếu SHA bản đang triển khai: chạy lại với --deployed-sha <SHA bản live>')
     elif deployed != head:
         blockers.append(f'Bản đang triển khai {deployed[:7]} khác HEAD {head[:7]}')
     for pull in facts['open_pulls']:
@@ -106,6 +108,9 @@ def repository_name():
 
 
 def main():
+    # Windows cp1252 console or a redirected stdout cannot encode Vietnamese text.
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8')
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--tag', default='v1.0')
     parser.add_argument('--allow-issue', type=int, action='append', default=[],
@@ -131,7 +136,7 @@ def main():
         for message in warnings:
             print(f'  LƯU Ý   {message}')
         if ready:
-            print('\nĐủ điều kiện. Gắn tag thủ công:')
+            print(f"\nĐủ điều kiện (bản live {facts['deployed_sha'][:7]} trùng HEAD). Gắn tag thủ công:")
             print(f"  git tag -a {args.tag} {facts['head']} -F {args.notes}")
             print(f'  git push origin {args.tag}')
         else:

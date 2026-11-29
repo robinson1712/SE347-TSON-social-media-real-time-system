@@ -1,6 +1,6 @@
 # Ghi chú phát hành v1.0 — VibeSocial (SE347)
 
-> **Trạng thái: BẢN NHÁP, CHƯA GẮN TAG.** Tag `v1.0` chỉ được tạo khi [điều kiện phát hành](#6-điều-kiện-gắn-tag-ac1-ac5) đạt hết. Lần kiểm tra gần nhất (28/11/2026, `main` @ `9826c5c`) còn 10 điều kiện chặn, ghi ở [mục 6.2](#62-kết-quả-kiểm-tra-gần-nhất).
+> **Trạng thái: BẢN NHÁP, CHƯA GẮN TAG.** Tag `v1.0` chỉ được tạo khi [điều kiện phát hành](#6-điều-kiện-gắn-tag-ac1-ac5) đạt hết. Lần kiểm tra gần nhất (28/11/2026, `main` @ `9826c5c`) còn 10 điều kiện chặn: 1 CI/CD, 8 issue P0 và chưa đối chiếu SHA bản live (thiếu `--deployed-sha` là điều kiện chặn, không chỉ là lưu ý). Chi tiết ở [mục 6.2](#62-kết-quả-kiểm-tra-gần-nhất).
 
 - **Issue:** #89 (PB-45) · **Phụ trách:** `robinson1712` · **Review chéo:** `Jandz01`
 - **Căn cứ kiểm thử:** các biên bản đã merge vào `main`:
@@ -72,7 +72,7 @@ Các hạng mục P1 chưa hợp nhất: gộp địa điểm trùng (PB-46), tr
 | Node.js | 24 trở lên |
 | Python | 3.10 trở lên (script phát hành, chỉ dùng thư viện chuẩn) |
 | PostgreSQL | Một database có các schema theo `infra/no-docker/config/supabase/init-schemas.sql` |
-| MongoDB | 4 database: `story_db`, `reels_db`, `chat_db`, `notification_db` |
+| MongoDB | 2 database: `chat_db`, `notification_db` (theo `infra/no-docker/env.example.ps1`) |
 | Redis-compatible | Valkey/Redis có TLS |
 | Lưu trữ đối tượng | S3-compatible, bucket `social-media` |
 | Kafka | 3.7.0 KRaft (các script `infra/no-docker` tự tải và chạy) |
@@ -129,7 +129,7 @@ Tài khoản Admin đầu tiên tạo bằng quy trình bootstrap một lần tr
    - không còn issue P0 mở ngoài danh sách miễn trừ;
    - không còn lỗi `bug` + `P0`;
    - tag chưa trỏ sang commit khác;
-   - bản live trùng commit.
+   - đã truyền `--deployed-sha` và bản live trùng commit. Thiếu `--deployed-sha` thì script chặn, không in lệnh gắn tag.
 
    Chỉ khi đó mới chạy hai lệnh được in ra (`git tag -a v1.0 <sha> -F docs/release/RELEASE_NOTES_v1.0.md` và `git push origin v1.0`).
 4. **Không dời tag.** Nếu phát hiện lỗi sau khi gắn, sửa bằng commit mới và phát hành `v1.0.1`. Không xóa rồi gắn lại `v1.0`.
@@ -143,7 +143,7 @@ Kiểm tra lúc 28/11/2026 trên `main` @ `9826c5c`, script trả mã `1`. Các 
 | --- | --- |
 | CI/CD cho `9826c5c` | `failure`. Job không được khởi chạy do giới hạn thanh toán GitHub Actions, không phải do test fail. Chạy lại khi hết giới hạn. |
 | Issue P0 còn mở | #76, #81, #82, #83, #84, #85, #86, #88 (xem mục 2.1) |
-| Đối chiếu bản live | Chưa thực hiện, phụ thuộc PB-42 |
+| Đối chiếu bản live | Chưa thực hiện (chưa có `--deployed-sha`), phụ thuộc PB-42. Script tính đây là điều kiện chặn. |
 
 ## 7. Đối chiếu phiên bản (AC4)
 

@@ -160,7 +160,27 @@ Mở Swagger UI để xem request và response đầy đủ trong [OpenAPI PB-02
 
 ### 4. Smoke đăng nhập → Place → Post
 
-Đăng nhập bằng một tài khoản đã kích hoạt, tìm một Place có sẵn rồi đăng một SHARE công khai:
+Cần một tài khoản đăng nhập được và ít nhất một Place. Với DB mới chưa có dữ liệu, chuẩn bị trước:
+
+1. Tạo tài khoản ở `http://localhost:3000/login` → Đăng ký (dùng luôn tài khoản này cho smoke).
+2. Bằng tài khoản đó, gửi đề xuất Place ở `http://localhost:3000/place-proposals/new` (cần một ảnh).
+3. Admin (bootstrap theo [NO_DOCKER_SETUP.md](NO_DOCKER_SETUP.md)) duyệt đề xuất qua API; phản hồi có `placeId`. Nếu đề xuất gửi không có ghim, thêm `location = @{ address = '...'; latitude = ...; longitude = ... }` vào body:
+
+~~~powershell
+$api = 'http://localhost:8080'
+$admin = Get-Credential -Message 'Email và mật khẩu Admin'
+$adminLogin = Invoke-RestMethod "$api/api/auth/login" -Method Post -ContentType 'application/json' `
+  -Body (@{ email = $admin.UserName; password = $admin.GetNetworkCredential().Password } | ConvertTo-Json)
+$adminHeaders = @{ Authorization = "Bearer $($adminLogin.data.accessToken)" }
+(Invoke-RestMethod "$api/api/place-proposals" -Headers $adminHeaders).data | Format-Table id, name, status
+$proposalId = Read-Host 'ID đề xuất'
+$adminHeaders['Idempotency-Key'] = [guid]::NewGuid().ToString()
+$decision = @{ decision = 'APPROVE' } | ConvertTo-Json
+(Invoke-RestMethod "$api/api/place-proposals/$proposalId/decision" -Method Post -Headers $adminHeaders `
+  -ContentType 'application/json' -Body $decision).data | Format-List status, placeId
+~~~
+
+Sau đó đăng nhập, tìm Place rồi đăng một SHARE công khai:
 
 ~~~powershell
 $api = 'http://localhost:8080'
@@ -174,10 +194,16 @@ $placeId = Read-Host 'ID Place'
 
 $headers = @{ Authorization = "Bearer $($login.data.accessToken)"; 'Idempotency-Key' = [guid]::NewGuid().ToString() }
 $postBody = @{ postType = 'SHARE'; placeId = $placeId; visibility = 'PUBLIC'; content = 'Smoke test sau khi cài đặt.' } | ConvertTo-Json
-Invoke-RestMethod "$api/api/posts" -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $postBody
+$postBody = [Text.Encoding]::UTF8.GetBytes($postBody)
+$post = (Invoke-RestMethod "$api/api/posts" -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $postBody).data
+$post | Format-List postId, postType, publishStatus
+
+# Trang Place trên web chỉ liệt kê REVIEW, nên xác nhận SHARE qua API bằng postId vừa tạo.
+$shares = (Invoke-RestMethod "$api/api/places/$placeId/posts?postType=SHARE" -Headers @{ Authorization = $headers.Authorization }).data.content
+"SHARE có trên Place: $([bool]($shares | Where-Object postId -eq $post.postId))"
 ~~~
 
-Smoke đạt khi cả ba lời gọi thành công và bài vừa đăng hiện trên `http://localhost:3000/places/<id>`.
+Smoke đạt khi các lời gọi đều thành công, `publishStatus` là `PUBLISHED` và dòng cuối in `SHARE có trên Place: True`. Trang `http://localhost:3000/places/<id>` vẫn mở được nhưng chỉ hiện REVIEW và điểm Place, không hiện SHARE.
 
 ## Kiểm thử
 
@@ -202,10 +228,10 @@ Ghi chú phát hành, yêu cầu môi trường, thay đổi dữ liệu và ph�
 git checkout v1.0
 ~~~
 
-Trước khi gắn tag, kiểm tra điều kiện phát hành bằng script chỉ đọc. Script không tự tạo tag; khi đủ điều kiện, nó in lệnh gắn tag để chạy thủ công:
+Trước khi gắn tag, kiểm tra điều kiện phát hành bằng script chỉ đọc. Truyền SHA đầy đủ của bản đang chạy trên môi trường triển khai qua `--deployed-sha`; thiếu SHA hoặc SHA khác HEAD đều là điều kiện chặn. Script không tự tạo tag; chỉ khi đủ điều kiện (gồm SHA bản live trùng commit), nó mới in lệnh gắn tag để chạy thủ công:
 
 ~~~powershell
-python infra/azure/release_readiness.py --tag v1.0 --allow-issue 87 --allow-issue 89 --allow-issue 91
+python infra/azure/release_readiness.py --tag v1.0 --deployed-sha <SHA bản live> --allow-issue 87 --allow-issue 89 --allow-issue 91
 ~~~
 
 ## Tài liệu
