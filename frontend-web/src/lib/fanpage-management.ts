@@ -121,3 +121,56 @@ export function saveFailureMessage(status: number | undefined, code: string | un
   if (status === 422) return "Dữ liệu không hợp lệ: " + fallback;
   return fallback;
 }
+
+/** AC5: the editable working copy of one branch (what the manager is typing, not yet saved). */
+export type BranchDraft = { openingHours: OpeningSlot[]; amenityIds: string[]; menuMediaIds: string[]; photoMediaIds: string[] };
+/** AC5: unsent draft kept per account and per branch, so a session expiry does not lose the work. */
+export type StoredBranchDraft = { draft: BranchDraft; replies: Record<string, string> };
+
+export const draftStorageKey = (accountId: string) => `vibesocial.fanpage-drafts.${accountId}`;
+
+/** The working copy a manager starts from: the branch data the backend has saved. */
+export function draftFromDeclared(info: { openingHours: readonly OpeningSlot[]; amenities: readonly Amenity[];
+  menuMediaIds: readonly string[]; photoMediaIds: readonly string[] }): BranchDraft {
+  return {
+    openingHours: info.openingHours.map(slot => ({ ...slot })),
+    amenityIds: info.amenities.map(item => item.id),
+    menuMediaIds: [...info.menuMediaIds],
+    photoMediaIds: [...info.photoMediaIds],
+  };
+}
+
+/** True when nothing differs from the saved branch data and no reply is half-written, so no draft is needed. */
+export function isSameAsSaved(draft: BranchDraft, saved: BranchDraft, replies: Record<string, string>): boolean {
+  const sameSet = (a: readonly string[], b: readonly string[]) => [...a].sort().join("|") === [...b].sort().join("|");
+  const slotKey = (slot: OpeningSlot) => `${slot.day} ${slot.open} ${slot.close}`;
+  const sameSlots = [...draft.openingHours].map(slotKey).sort().join("|") === [...saved.openingHours].map(slotKey).sort().join("|");
+  return sameSlots
+    && sameSet(draft.amenityIds, saved.amenityIds)
+    && sameSet(draft.menuMediaIds, saved.menuMediaIds)
+    && sameSet(draft.photoMediaIds, saved.photoMediaIds)
+    && Object.values(replies).every(text => !text.trim());
+}
+
+const isText = (value: unknown): value is string => typeof value === "string";
+const isStringList = (value: unknown): value is string[] => Array.isArray(value) && value.every(isText);
+
+/** Reads the per-branch drafts of one account; anything malformed is ignored rather than restored. */
+export function parseStoredDrafts(raw: string | null): Record<string, StoredBranchDraft> {
+  if (!raw) return {};
+  let data: unknown;
+  try { data = JSON.parse(raw); } catch { return {}; }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return {};
+  const result: Record<string, StoredBranchDraft> = {};
+  for (const [branch, entry] of Object.entries(data as Record<string, unknown>)) {
+    const value = entry as Partial<StoredBranchDraft> | null;
+    const draft = value?.draft as Partial<BranchDraft> | undefined;
+    if (!draft || !Array.isArray(draft.openingHours)) continue;
+    const slotsOk = draft.openingHours.every(slot => slot && isText(slot.day) && isText(slot.open) && isText(slot.close));
+    const repliesOk = value?.replies && typeof value.replies === "object" && Object.values(value.replies).every(isText);
+    if (!slotsOk || !isStringList(draft.amenityIds) || !isStringList(draft.menuMediaIds)
+      || !isStringList(draft.photoMediaIds) || !repliesOk) continue;
+    result[branch] = { draft: draft as BranchDraft, replies: { ...(value?.replies as Record<string, string>) } };
+  }
+  return result;
+}

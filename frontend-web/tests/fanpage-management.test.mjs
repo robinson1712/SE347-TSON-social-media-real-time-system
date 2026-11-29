@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  ANONYMOUS_AUTHOR, buildSelfDeclaredRequest, nonOfficialVerifications, normalizeOpeningHours, officialPlacesOf,
-  replyRequest, reviewAuthor, saveFailureMessage, withOfficialReply,
+  ANONYMOUS_AUTHOR, buildSelfDeclaredRequest, draftFromDeclared, draftStorageKey, isSameAsSaved, nonOfficialVerifications,
+  normalizeOpeningHours, officialPlacesOf, parseStoredDrafts, replyRequest, reviewAuthor, saveFailureMessage, withOfficialReply,
 } from '../src/lib/fanpage-management.ts';
 
 const verification = (placeId, status) => ({ id: `${placeId}-${status}`, placeId, status, fanpageId: 'page-a' });
@@ -68,4 +68,36 @@ test('PB-33 AC3: saved official reply is attached to that REVIEW only', () => {
 test('PB-33 AC1: PENDING, REJECTED and CONFLICT requests are listed, APPROVED ones are managed instead', () => {
   const items = [verification('p1', 'APPROVED'), verification('p2', 'PENDING'), verification('p3', 'REJECTED'), verification('p4', 'CONFLICT')];
   assert.deepEqual(nonOfficialVerifications(items).map(item => item.status), ['PENDING', 'REJECTED', 'CONFLICT']);
+});
+
+const saved = {
+  openingHours: [{ day: 'MON', open: '08:00', close: '17:00' }],
+  amenities: [{ id: 'wifi', name: 'Wi-Fi' }, { id: 'parking', name: 'Bãi xe' }],
+  menuMediaIds: ['m1'], photoMediaIds: ['p1'],
+};
+
+test('PB-33 AC5: a draft starts from the saved branch data and is unchanged until edited', () => {
+  const draft = draftFromDeclared(saved);
+  assert.deepEqual(draft, { openingHours: saved.openingHours, amenityIds: ['wifi', 'parking'], menuMediaIds: ['m1'], photoMediaIds: ['p1'] });
+  assert.equal(isSameAsSaved(draft, draftFromDeclared(saved), {}), true);
+  // Order of amenities or media does not count as a change; a new photo or an unsent reply does.
+  assert.equal(isSameAsSaved({ ...draft, amenityIds: ['parking', 'wifi'] }, draftFromDeclared(saved), {}), true);
+  assert.equal(isSameAsSaved({ ...draft, photoMediaIds: ['p1', 'p2'] }, draftFromDeclared(saved), {}), false);
+  assert.equal(isSameAsSaved(draft, draftFromDeclared(saved), { r1: 'Cảm ơn' }), false);
+  assert.equal(isSameAsSaved(draft, draftFromDeclared(saved), { r1: '   ' }), true);
+});
+
+test('PB-33 AC5: stored drafts restore per branch and ignore malformed entries', () => {
+  assert.equal(draftStorageKey('acc-1'), 'vibesocial.fanpage-drafts.acc-1');
+  assert.deepEqual(parseStoredDrafts(null), {});
+  assert.deepEqual(parseStoredDrafts('not json'), {});
+  assert.deepEqual(parseStoredDrafts('[1,2]'), {});
+  const raw = JSON.stringify({
+    'page-a:place-1': { draft: draftFromDeclared(saved), replies: { r1: 'Cảm ơn bạn' } },
+    'page-a:place-2': { draft: { openingHours: 'bad', amenityIds: [], menuMediaIds: [], photoMediaIds: [] }, replies: {} },
+  });
+  const restored = parseStoredDrafts(raw);
+  assert.deepEqual(Object.keys(restored), ['page-a:place-1']);
+  assert.deepEqual(restored['page-a:place-1'].replies, { r1: 'Cảm ơn bạn' });
+  assert.deepEqual(restored['page-a:place-1'].draft.amenityIds, ['wifi', 'parking']);
 });

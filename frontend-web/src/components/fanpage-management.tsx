@@ -6,9 +6,10 @@ import { api, ApiError, SessionChangedError } from "@/lib/api-client";
 import type { PageDto } from "@/lib/backend";
 import { statusLabels, type VerificationDto } from "@/lib/fanpage-verification";
 import {
-  buildSelfDeclaredRequest, dayLabels, days, nonOfficialVerifications, officialPlacesOf, replyRequest, reviewAuthor,
-  saveFailureMessage, withOfficialReply,
-  type Amenity, type Day, type ManagedPlace, type ManagedReview, type OfficialReply, type OpeningSlot, type SelfDeclaredDto,
+  buildSelfDeclaredRequest, dayLabels, days, draftFromDeclared, draftStorageKey, isSameAsSaved, nonOfficialVerifications,
+  officialPlacesOf, parseStoredDrafts, replyRequest, reviewAuthor, saveFailureMessage, withOfficialReply,
+  type Amenity, type BranchDraft, type Day, type ManagedPlace, type ManagedReview, type OfficialReply, type OpeningSlot,
+  type SelfDeclaredDto, type StoredBranchDraft,
 } from "@/lib/fanpage-management";
 import { proposalImageTypes } from "@/lib/place-proposal";
 import { useSocial } from "./social-provider";
@@ -19,9 +20,26 @@ import { Textarea } from "./ui/textarea";
 type Fanpage = { id: string; name: string };
 type Review = ManagedReview;
 type ReviewPage = { content: Review[]; last: boolean };
-type Draft = { openingHours: OpeningSlot[]; amenityIds: string[]; menuMediaIds: string[]; photoMediaIds: string[] };
+type Draft = BranchDraft;
 
 const emptyDraft: Draft = { openingHours: [], amenityIds: [], menuMediaIds: [], photoMediaIds: [] };
+
+/** AC5: the account id the drafts belong to; drafts never cross accounts. */
+const currentAccountId = () => api.getSession()?.accountId || "";
+
+function readBranchDrafts(accountId: string): Record<string, StoredBranchDraft> {
+  try { return parseStoredDrafts(localStorage.getItem(draftStorageKey(accountId))); } catch { return {}; }
+}
+
+/** Writes or removes the unsent draft of one branch; a failed write never blocks the screen. */
+function writeBranchDraft(accountId: string, branch: string, entry: StoredBranchDraft | null) {
+  try {
+    const all = readBranchDrafts(accountId);
+    if (entry) all[branch] = entry; else delete all[branch];
+    if (Object.keys(all).length === 0) localStorage.removeItem(draftStorageKey(accountId));
+    else localStorage.setItem(draftStorageKey(accountId), JSON.stringify(all));
+  } catch { /* Storage is full or blocked: the draft is only lost on session expiry, as before. */ }
+}
 const key = (place: ManagedPlace) => `${place.pageId}:${place.placeId}`;
 const reviewId = (review: Review) => review.id ?? review.postId;
 
@@ -38,6 +56,8 @@ export function FanpageManagementScreen() {
   const [reviews, setReviews] = useState<Review[]>([]);
   const [replies, setReplies] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  /** Number of image uploads still running; while any runs the branch cannot be switched (AC2). */
+  const [uploads, setUploads] = useState(0);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const inFlight = useRef(false);
@@ -80,16 +100,23 @@ export function FanpageManagementScreen() {
       api.request<ReviewPage>(`/api/places/${encodeURIComponent(place.placeId)}/posts?postType=REVIEW&size=20&page=0`, { headers: fanpageHeader }),
     ]);
     if (seq !== loadSeq.current) return;
+    // AC5: an unsent draft of this account and branch replaces the saved data, so re-login keeps the work.
+    const accountId = currentAccountId();
+    const stored = accountId ? readBranchDrafts(accountId)[key(place)] : undefined;
     setDeclared(info);
-    setDraft({
-      openingHours: info.openingHours,
-      amenityIds: info.amenities.map(item => item.id),
-      menuMediaIds: info.menuMediaIds,
-      photoMediaIds: info.photoMediaIds,
-    });
+    setDraft(stored ? stored.draft : draftFromDeclared(info));
+    setReplies(stored ? stored.replies : {});
     setReviews(page.content);
-    setReplies({});
+    if (stored) setMessage("Đã khôi phục nháp chưa gửi của chi nhánh này.");
   }, []);
+
+  /** AC5: keeps unsent work per account and branch; once it matches the saved data nothing is kept. */
+  useEffect(() => {
+    const accountId = currentAccountId();
+    if (!accountId || !selectedKey || !declared) return;
+    const unchanged = isSameAsSaved(draft, draftFromDeclared(declared), replies);
+    writeBranchDraft(accountId, selectedKey, unchanged ? null : { draft, replies });
+  }, [draft, replies, declared, selectedKey]);
 
   /** Loads one branch when the manager picks it (event handler, not an effect). */
   function selectPlace(nextKey: string) {
@@ -108,9 +135,11 @@ export function FanpageManagementScreen() {
     return failure instanceof SessionChangedError || (failure instanceof ApiError && failure.status === 401);
   }
 
+  /** AC2: an upload is attached only to the branch that was selected when it started. */
   async function uploadInto(field: "menuMediaIds" | "photoMediaIds", files: FileList | null) {
     if (!files || files.length === 0) return;
-    setError("");
+    const seq = loadSeq.current;
+    setError(""); setUploads(count => count + 1);
     try {
       const ids: string[] = [];
       for (const file of Array.from(files)) {
@@ -119,10 +148,16 @@ export function FanpageManagementScreen() {
         if (!media.id) throw new Error("Ảnh đã tải lên thiếu mã. Hãy thử lại.");
         ids.push(media.id);
       }
+      if (seq !== loadSeq.current) {
+        setError("Ảnh vừa tải lên thuộc chi nhánh trước đó nên chưa được thêm vào chi nhánh đang chọn. Hãy chọn lại ảnh.");
+        return;
+      }
       setDraft(current => ({ ...current, [field]: [...current[field], ...ids] }));
     } catch (failure) {
       if (isSessionFailure(failure)) reportSessionInterruption();
       else setError(failure instanceof Error ? failure.message : "Không tải được ảnh.");
+    } finally {
+      setUploads(count => count - 1);
     }
   }
 
@@ -221,7 +256,7 @@ export function FanpageManagementScreen() {
       {places && places.length > 0 && (
         <label className="grid gap-2 font-medium" htmlFor="manage-place">
           Chi nhánh
-          <select id="manage-place" value={selectedKey} onChange={event => selectPlace(event.target.value)}
+          <select id="manage-place" value={selectedKey} onChange={event => selectPlace(event.target.value)} disabled={uploads > 0}
             className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
             <option value="">Chọn chi nhánh…</option>
             {places.map(place => <option key={key(place)} value={key(place)}>{place.pageName} — {place.placeId}</option>)}
