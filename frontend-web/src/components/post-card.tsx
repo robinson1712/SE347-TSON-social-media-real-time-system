@@ -352,7 +352,7 @@ export function PostCard({
             <DropdownMenuItem onSelect={() => setDialog("report")}>
               Report
             </DropdownMenuItem>
-            {own && (
+            {own && post.postType !== "PROMOTION" && (
               <>
                 {/* Place-linked Posts reject legacy PUT (USE_TYPED_PATCH); SHARE/REVIEW use PATCH /api/shares|reviews/{id} (PB-53, PB-22). */}
                 <DropdownMenuItem onSelect={() => { setEditText(post.text); setActionError(""); setActionErrorCode(""); setDialog("edit"); }}>Edit Post</DropdownMenuItem>
@@ -423,7 +423,9 @@ export function PostCard({
         )}
       {(post.location || post.postType) && (
         <p className="post-location" data-post-type={post.postType}>
-          {post.postType === "REVIEW" ? "Đánh giá" : post.postType === "SHARE" ? "Chia sẻ" : ""}
+          {post.postType === "REVIEW" ? "Đánh giá" : post.postType === "SHARE" ? "Chia sẻ"
+            // PB-48 AC2: a Fanpage promotion is labelled as advertising so it is never read as a customer review.
+            : post.postType === "PROMOTION" ? "Quảng bá của Fanpage" : ""}
           {post.postType === "REVIEW" && post.score ? ` ${"★".repeat(post.score)}${"☆".repeat(5 - post.score)}` : ""}
           {post.location && (post.placeId
             ? <> · 📍 <Link className="underline" href={`/places/${encodeURIComponent(post.placeId)}`}>{post.location}</Link></>

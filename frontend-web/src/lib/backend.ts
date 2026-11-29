@@ -13,7 +13,8 @@ export type ProfileDto = {
   readReceiptsEnabled?: boolean | null;
 };
 export type PostDto = { id: string; authorId: string; content?: string; mediaUrls?: string[]; privacy?: string; customAudienceUserIds?: string[]; pageId?: string; sharedPostId?: string; createdAt?: string; updatedAt?: string | null; reactionCount?: number; commentCount?: number; shareCount?: number; pinned?: boolean;
-  postType?: "SHARE" | "REVIEW"; placeId?: string; publishStatus?: string; publishedAt?: string; version?: number };
+  /** PROMOTION (PB-48): Fanpage promotion, offer or event; never counted as a REVIEW. */
+  postType?: "SHARE" | "REVIEW" | "PROMOTION"; placeId?: string; publishStatus?: string; publishedAt?: string; version?: number };
 /** GET /api/feed/me: hasNext is computed after permission filtering, so a short page does not mean the end. */
 export type FeedPageDto = { items: PostDto[]; page: number; size: number; hasNext: boolean; nextPage?: number | null };
 /** GET /api/posts/{id} for a place-linked Post (PB-02 contract): different field names than the legacy entity. */

@@ -62,7 +62,7 @@ export type Post = {
   audience?: string;
   own?: boolean;
   /** PB-16 / PB-17 place-linked fields; absent on legacy Posts. */
-  postType?: "SHARE" | "REVIEW";
+  postType?: "SHARE" | "REVIEW" | "PROMOTION";
   placeId?: string;
   score?: number;
   version?: number;
