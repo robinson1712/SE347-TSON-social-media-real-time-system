@@ -46,20 +46,22 @@ class UserProfileControllerBindingTest {
 
     @Test
     void resolvesUnnamedPathVariableFromCompiledParameterName() throws Exception {
-        when(service.getProfile("profile-123", null)).thenReturn(profile);
+        CurrentUserContext.setForTests("viewer-1", List.of("USER"));
+        when(service.getProfile("profile-123", "viewer-1")).thenReturn(profile);
         mvc.perform(get("/api/users/profile-123"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.id").value("profile-123"));
-        verify(service).getProfile("profile-123", null);
+        verify(service).getProfile("profile-123", "viewer-1");
     }
 
     @Test
     void resolvesUnnamedQueryParameterFromCompiledParameterName() throws Exception {
-        when(service.search(eq("Binding"), isNull(), any(Pageable.class)))
+        CurrentUserContext.setForTests("viewer-1", List.of("USER"));
+        when(service.search(eq("Binding"), eq("viewer-1"), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(profile)));
         mvc.perform(get("/api/users/search").param("q", "Binding"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].id").value("profile-123"));
-        verify(service).search(eq("Binding"), isNull(), any(Pageable.class));
+        verify(service).search(eq("Binding"), eq("viewer-1"), any(Pageable.class));
     }
 }

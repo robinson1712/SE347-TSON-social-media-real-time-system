@@ -144,10 +144,10 @@ public class PostService {
     }
 
     public Page<Post> getPublishedPostsAtPlace(String placeId, String viewerId, String postType, Pageable pageable) {
-        Page<Post> page = postType == null
-                ? postRepository.findByPlaceIdAndPublishStatus(placeId, "PUBLISHED", pageable)
-                : postRepository.findByPlaceIdAndPublishStatusAndPostType(placeId, "PUBLISHED", postType, pageable);
-        return filterVisible(page, blankToNull(viewerId));
+        return visiblePage(scan -> postType == null
+                ? postRepository.findByPlaceIdAndPublishStatus(placeId, "PUBLISHED", scan)
+                : postRepository.findByPlaceIdAndPublishStatusAndPostType(placeId, "PUBLISHED", postType, scan),
+                pageable, blankToNull(viewerId));
     }
 
     /**
@@ -185,9 +185,14 @@ public class PostService {
             officialFanpage = access.officialForPlace();
             placeInteractive = false;
         }
+        // PB40-02: what a viewer may read depends on Block and friendship, so it cannot be filtered in SQL.
+        // Like visiblePage(), project up to VISIBLE_SCAN_LIMIT candidates in the requested order, then page
+        // and count only the projections actually returned: totalElements never includes a Blocked post or
+        // a FRIENDS SHARE the viewer cannot read (an anonymous FRIENDS REVIEW is still returned and counted).
+        Pageable scan = org.springframework.data.domain.PageRequest.of(0, VISIBLE_SCAN_LIMIT, pageable.getSort());
         Page<Post> page = postType == null
-                ? postRepository.findByPlaceIdAndPublishStatus(placeId, "PUBLISHED", pageable)
-                : postRepository.findByPlaceIdAndPublishStatusAndPostType(placeId, "PUBLISHED", postType, pageable);
+                ? postRepository.findByPlaceIdAndPublishStatus(placeId, "PUBLISHED", scan)
+                : postRepository.findByPlaceIdAndPublishStatusAndPostType(placeId, "PUBLISHED", postType, scan);
         String viewer = blankToNull(viewerId);
         Map<String, Optional<com.socialapp.post.client.PostRelationshipClient.Relationship>> relCache = new HashMap<>();
         List<Map<String, Object>> projected = new ArrayList<>();
@@ -236,8 +241,14 @@ public class PostService {
                 projected.add(toAnonymousReviewProjection(post));
             }
         }
-        attachOfficialReplies(projected);
-        return new PageImpl<>(projected, page.getPageable(), page.getTotalElements());
+        List<Map<String, Object>> content = projected;
+        if (pageable.isPaged()) {
+            int from = (int) Math.min(pageable.getOffset(), projected.size());
+            int to = Math.min(from + pageable.getPageSize(), projected.size());
+            content = new ArrayList<>(projected.subList(from, to));
+        }
+        attachOfficialReplies(content);
+        return new PageImpl<>(content, pageable, projected.size());
     }
 
     /**
@@ -429,13 +440,8 @@ public class PostService {
             if (relationship != null && relationship.blocked()) {
                 return Page.empty(pageable);
             }
-            Page<Post> page = postRepository.findByAuthorId(authorId, pageable);
-            List<Post> visible = page.getContent().stream()
-                    .filter(post -> canViewWithRelationship(post, viewer, relationship))
-                    .toList();
-            return new PageImpl<>(visible, page.getPageable(), page.getTotalElements());
         }
-        return filterVisible(postRepository.findByAuthorId(authorId, pageable), viewer);
+        return visiblePage(scan -> postRepository.findByAuthorId(authorId, scan), pageable, viewer);
     }
 
     public Post pinPost(String id) {
@@ -459,7 +465,8 @@ public class PostService {
     }
 
     public Page<Post> getPostsByPage(String pageId, Pageable pageable) {
-        return filterVisible(postRepository.findByPageIdOrderByCreatedAtDesc(pageId, pageable), CurrentUserContext.getUserId());
+        return visiblePage(scan -> postRepository.findByPageIdOrderByCreatedAtDesc(pageId, scan), pageable,
+                blankToNull(CurrentUserContext.getUserId()));
     }
 
     public List<Post> getPostsByIds(List<String> ids) {
@@ -467,18 +474,18 @@ public class PostService {
     }
 
     /**
-     * Global content search — deliberately PUBLIC-only. A viewer-aware search
-     * (FRIENDS/CUSTOM posts included when the searcher may see them) would need
-     * the same privacy-check machinery as filterVisible, so scoping to PUBLIC
-     * keeps the result anonymous-safe without needing that plumbing yet.
+     * Global content search — deliberately PUBLIC-only, and still filtered for the
+     * searcher: posts of anyone in a Block with them are left out of both the
+     * results and the total.
      */
     public Page<Post> searchPublicPosts(String query, Pageable pageable) {
         if (query == null || query.isBlank()) {
             throw new BadRequestException("Search query must not be blank");
         }
         // PUBLIC post privacy does not make legacy group content public (see canView).
-        return filterVisible(postRepository.findByContentContainingIgnoreCaseAndPrivacy(
-                query, Privacy.PUBLIC, pageable), null);
+        // Viewer-aware so a Block hides the blocker's posts from search as everywhere else.
+        return visiblePage(scan -> postRepository.findByContentContainingIgnoreCaseAndPrivacy(
+                query, Privacy.PUBLIC, scan), pageable, blankToNull(CurrentUserContext.getUserId()));
     }
 
     /** Share/repost — creates a new post that references the original; original.shareCount is incremented. */
@@ -623,18 +630,42 @@ public class PostService {
         }
     }
 
+    /** Upper bound of candidate rows scanned to build one viewer-specific page. */
+    static final int VISIBLE_SCAN_LIMIT = 500;
+
     /**
-     * Filters a page down to what the viewer may see. totalElements is kept from
-     * the original (pre-filter) page rather than recomputed — same trade-off the
-     * codebase already accepts elsewhere (myManagedPages): a page may
-     * come back with fewer items than its reported size, but pagination stays
-     * simple and doesn't require a second privacy-aware count query.
+     * One page of what {@code viewerId} may see. Candidates are filtered before paging, so the page
+     * size and totalElements count only visible posts: a total taken from the unfiltered query would
+     * reveal how many posts a Block or FRIENDS/PRIVATE privacy hides. At most
+     * {@link #VISIBLE_SCAN_LIMIT} candidates are scanned, so beyond that the total is an undercount,
+     * never an overcount. Relationships are looked up once per author.
      */
-    private Page<Post> filterVisible(Page<Post> page, String viewerId) {
-        List<Post> visible = page.getContent().stream()
-                .filter(post -> canView(post, viewerId))
+    private Page<Post> visiblePage(java.util.function.Function<Pageable, Page<Post>> query,
+                                   Pageable pageable, String viewerId) {
+        Page<Post> scanned = query.apply(
+                org.springframework.data.domain.PageRequest.of(0, VISIBLE_SCAN_LIMIT, pageable.getSort()));
+        Map<String, Optional<com.socialapp.post.client.PostRelationshipClient.Relationship>> cache = new HashMap<>();
+        List<Post> visible = scanned.getContent().stream()
+                .filter(post -> canViewCached(post, viewerId, cache))
                 .toList();
-        return new PageImpl<>(visible, page.getPageable(), page.getTotalElements());
+        if (pageable.isUnpaged()) {
+            return new PageImpl<>(visible, pageable, visible.size());
+        }
+        int from = (int) Math.min(pageable.getOffset(), visible.size());
+        int to = Math.min(from + pageable.getPageSize(), visible.size());
+        return new PageImpl<>(visible.subList(from, to), pageable, visible.size());
+    }
+
+    private boolean canViewCached(Post post, String viewerId,
+            Map<String, Optional<com.socialapp.post.client.PostRelationshipClient.Relationship>> cache) {
+        if (postRepository.isUnpublished(post.getId())) return false;
+        com.socialapp.post.client.PostRelationshipClient.Relationship relationship = null;
+        if (viewerId != null && !post.getAuthorId().equals(viewerId) && typedRelationships != null) {
+            boolean placeLinked = postRepository.isPlaceLinked(post.getId());
+            relationship = resolveRelationshipCached(post.getAuthorId(), viewerId, cache);
+            if (relationship == null ? placeLinked : relationship.blocked()) return false;
+        }
+        return canViewWithRelationship(post, viewerId, relationship);
     }
 
     private com.socialapp.post.client.PostRelationshipClient.Relationship resolveRelationshipCached(

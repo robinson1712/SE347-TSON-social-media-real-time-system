@@ -106,7 +106,7 @@ class PrivateMediaTest {
     }
     @Test void internalMetadataRemainsUsableWithoutGrantingByteAccess() {
         when(repository.findById("media-1")).thenReturn(Optional.of(file()));
-        assertThat(service.get("media-1").url()).startsWith("/api/media/");
+        assertThat(service.getInternal("media-1").url()).startsWith("/api/media/");
         assertThatThrownBy(()->service.content("media-1",null)).isInstanceOf(com.socialapp.common.exception.ResourceNotFoundException.class);
         CurrentUserContext.setForTests("stranger",List.of("USER"));
         assertThatThrownBy(()->service.get("media-1")).isInstanceOf(com.socialapp.common.exception.ResourceNotFoundException.class);
@@ -123,7 +123,7 @@ class PrivateMediaTest {
         CurrentUserContext.setForTests("alice",List.of("USER"));
         assertThat(service.get("media-1").ownerId()).isEqualTo("alice");
         CurrentUserContext.clearForTests();
-        assertThat(service.get("media-1").ownerId()).isEqualTo("alice");
+        assertThat(service.getInternal("media-1").ownerId()).isEqualTo("alice");
         // Read rights on the image itself are unchanged.
         when(storage.getObject("post-private","POST/key")).thenAnswer(i->new ByteArrayInputStream(new byte[]{1,2,3}));
         assertThat(service.content("media-1","friend").size()).isEqualTo(3);

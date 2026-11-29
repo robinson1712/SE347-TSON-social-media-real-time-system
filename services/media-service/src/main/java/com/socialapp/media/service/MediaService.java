@@ -151,18 +151,25 @@ public class MediaService {
         mediaFileRepository.delete(mediaFile);
     }
 
+    /**
+     * Public metadata read (GET /api/media/{id}). A viewer is required: api-gateway always sets one,
+     * so a call without it reached the service directly. Post media is checked against the viewer's
+     * current read rights. Only the owner learns ownerId, whatever the purpose.
+     */
     public MediaFileResponse get(String id) {
-        MediaFile file = findOrThrow(id);
         String viewer = com.socialapp.common.security.CurrentUserContext.getUserId();
-        // Existing internal Feign callers read metadata without a viewer on the loopback network.
-        // The public gateway always authenticates /api/media and injects viewer identity.
-        // This exception never returns bytes, object keys or a storage URL for new Post media.
-        if (file.getPurpose() != MediaPurpose.POST || viewer == null) return MediaFileResponse.from(file);
-        authorize(file, viewer);
-        // Post media (including friends-only reviews) is shown without its author: a viewer who
-        // may read the image still must not learn who uploaded it. Only the owner sees ownerId;
-        // internal callers (no viewer) keep it for their ownership checks.
-        return viewer.equals(file.getOwnerId()) ? MediaFileResponse.from(file) : MediaFileResponse.anonymous(file);
+        if (viewer == null || viewer.isBlank()) {
+            throw new com.socialapp.common.exception.UnauthorizedException("Authentication required");
+        }
+        MediaFile file = findOrThrow(id);
+        if (viewer.equals(file.getOwnerId())) return MediaFileResponse.from(file);
+        if (file.getPurpose() == MediaPurpose.POST) authorize(file, viewer);
+        return MediaFileResponse.anonymous(file);
+    }
+
+    /** Service-to-service metadata with ownerId, for ownership checks (GET /internal/media/{id}). */
+    public MediaFileResponse getInternal(String id) {
+        return MediaFileResponse.from(findOrThrow(id));
     }
 
     /** Internal service-to-service metadata lookup by canonical URL (never exposed on the public gateway). */

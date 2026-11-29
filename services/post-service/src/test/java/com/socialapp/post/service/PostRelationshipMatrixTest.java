@@ -72,8 +72,8 @@ class PostRelationshipMatrixTest {
 
         when(postRepository.isPlaceLinked("share-public")).thenReturn(true);
         when(postRepository.isPlaceLinked("share-friends")).thenReturn(true);
-        when(postRepository.findByAuthorId("author", pageable)).thenReturn(new PageImpl<>(List.of(publicShare, friendsShare)));
-        when(postRepository.findByPlaceIdAndPublishStatusAndPostType("place-1", "PUBLISHED", "SHARE", pageable))
+        when(postRepository.findByAuthorId(org.mockito.ArgumentMatchers.eq("author"), org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class))).thenReturn(new PageImpl<>(List.of(publicShare, friendsShare)));
+        when(postRepository.findByPlaceIdAndPublishStatusAndPostType(org.mockito.ArgumentMatchers.eq("place-1"), org.mockito.ArgumentMatchers.eq("PUBLISHED"), org.mockito.ArgumentMatchers.eq("SHARE"), org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(publicShare, friendsShare)));
         when(postRepository.findByIdIn(List.of("share-public", "share-friends")))
                 .thenReturn(List.of(publicShare, friendsShare));
