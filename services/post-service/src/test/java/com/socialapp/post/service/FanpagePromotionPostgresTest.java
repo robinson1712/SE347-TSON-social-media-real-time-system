@@ -58,8 +58,10 @@ class FanpagePromotionPostgresTest {
         assertThat(reviews).isZero();
 
         new PlaceSummaryRepository(jdbc, schema).recalculateRatingSummary("place-1");
-        Integer rated = jdbc.queryForObject("select count(*) from place_rating_summary where place_id = 'place-1'", Integer.class);
-        assertThat(rated).isZero();
+        // The summary row exists but carries no rating: a promotion adds no REVIEW to R.
+        assertThat(jdbc.queryForObject("select rating from place_rating_summary where place_id = 'place-1'", Object.class)).isNull();
+        assertThat(jdbc.queryForObject("select review_count from place_rating_summary where place_id = 'place-1'", Integer.class))
+                .isZero();
     }
 
     @Test
