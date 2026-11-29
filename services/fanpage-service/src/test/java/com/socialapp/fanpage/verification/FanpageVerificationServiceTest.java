@@ -157,6 +157,38 @@ class FanpageVerificationServiceTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void pb56OnlyTheApprovalThatGrantsThePlaceAnnouncesTheTakeover() {
+        var kafka = (org.springframework.kafka.core.KafkaTemplate<String, Object>) mock(org.springframework.kafka.core.KafkaTemplate.class);
+        service.setKafka(kafka);
+        when(fanpages.findById("page-a")).thenReturn(Optional.of(
+                com.socialapp.fanpage.entity.Fanpage.builder().id("page-a").name("Highlands Q1").ownerId("owner-a").build()));
+        as("owner-a", "USER");
+        String granted = service.submit("page-a", new SubmitRequest("place-a", cafeEvidence())).id();
+        String again = service.submit("page-a", new SubmitRequest("place-a", cafeEvidence())).id();
+        as("owner-b", "USER");
+        String rejected = service.submit("page-b", new SubmitRequest("place-b", cafeEvidence())).id();
+        String conflict = service.submit("page-b", new SubmitRequest("place-a", cafeEvidence())).id();
+
+        as("admin", "USER", "ADMIN");
+        service.reject(rejected, "Thiếu ảnh");
+        service.approve(granted);
+        service.approve(conflict);   // CONFLICT: place-a already has page-a
+        service.approve(again);      // APPROVED again, but no new grant
+
+        var event = org.mockito.ArgumentCaptor.forClass(Object.class);
+        verify(kafka, org.mockito.Mockito.times(1)).send(
+                org.mockito.ArgumentMatchers.eq(com.socialapp.common.event.KafkaTopics.FANPAGE_TAKEOVER),
+                org.mockito.ArgumentMatchers.eq("place-a"), event.capture());
+        var takeover = (com.socialapp.common.event.FanpageTakeoverEvent) event.getValue();
+        assertThat(takeover.verificationId()).isEqualTo(granted);
+        assertThat(takeover.fanpageId()).isEqualTo("page-a");
+        assertThat(takeover.fanpageName()).isEqualTo("Highlands Q1");
+        assertThat(takeover.placeId()).isEqualTo("place-a");
+        assertThat(takeover.approvedAt()).isEqualTo(Instant.parse("2026-11-26T00:00:00Z"));
+    }
+
+    @Test
     void ac5SectorEvidenceIsRequiredBeforeApproval() {
         as("owner-a", "USER");
         String cafeWithoutMenu = service.submit("page-a", new SubmitRequest("place-a",

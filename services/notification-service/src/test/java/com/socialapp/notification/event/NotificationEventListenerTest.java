@@ -415,6 +415,27 @@ class NotificationEventListenerTest {
     }
 
     @Test
+    void onPlaceProposalNotification_fanpageTakeover_namesFanpageAndPlaceOnly() {
+        stubSaveEcho();
+        PlaceProposalNotificationEvent event = new PlaceProposalNotificationEvent(
+                "evt-56", "alice", null, "FANPAGE_TAKEOVER",
+                "PLACE", "place-a", null, "place-a", null, null, "Highlands Q1", null, Instant.now());
+        when(notificationRepository.findBySourceEventId("evt-56")).thenReturn(Optional.empty());
+
+        listener.onPlaceProposalNotification(event);
+
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationRepository).save(captor.capture());
+        Notification saved = captor.getValue();
+        assertThat(saved.getType()).isEqualTo(NotificationType.FANPAGE_TAKEOVER);
+        assertThat(saved.getRecipientId()).isEqualTo("alice");
+        assertThat(saved.getActorId()).isNull();
+        assertThat(saved.getTargetType()).isEqualTo("PLACE");
+        assertThat(saved.getTargetId()).isEqualTo("place-a");
+        assertThat(saved.getMessage()).contains("Highlands Q1").contains("vẫn thuộc về bạn");
+    }
+
+    @Test
     void onPlaceProposalNotification_discardedForCooldown_includesReasonAndRetryAt() {
         stubSaveEcho();
         Instant retryAt = Instant.parse("2026-12-01T10:00:00Z");

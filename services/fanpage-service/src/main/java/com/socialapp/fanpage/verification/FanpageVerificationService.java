@@ -48,6 +48,13 @@ public class FanpageVerificationService {
     private final PlaceDirectoryClient placeDirectory;
     private final TransactionTemplate transactions;
     private final Clock clock;
+    private org.springframework.kafka.core.KafkaTemplate<String, Object> kafka;
+
+    /** Optional: without Kafka (unit tests) approvals simply do not announce takeovers. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setKafka(org.springframework.kafka.core.KafkaTemplate<String, Object> kafka) {
+        this.kafka = kafka;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     public FanpageVerificationService(FanpageVerificationRepository verifications, OfficialPlaceFanpageRepository officials,
@@ -118,8 +125,10 @@ public class FanpageVerificationService {
     /** AC2 / AC4 / AC5. Returns the decided request; status CONFLICT when the Place already has an Official Fanpage. */
     public View approve(String verificationId) {
         String adminId = requireAdmin();
+        boolean[] granted = {false};
+        View decided;
         try {
-            return transactions.execute(status -> {
+            decided = transactions.execute(status -> {
                 FanpageVerification verification = pending(verificationId);
                 if (!verification.evidenceComplete()) {
                     throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
@@ -131,6 +140,7 @@ public class FanpageVerificationService {
                             "Place already has an Official Fanpage"));
                 }
                 if (current.isEmpty()) {
+                    granted[0] = true;
                     officials.saveAndFlush(OfficialPlaceFanpage.builder()
                             .placeId(verification.getPlaceId())
                             .fanpageId(verification.getFanpageId())
@@ -145,6 +155,22 @@ public class FanpageVerificationService {
             return transactions.execute(status -> View.of(decide(pending(verificationId), VerificationStatus.CONFLICT,
                     adminId, "Place already has an Official Fanpage")));
         }
+        if (granted[0] && decided != null && decided.status() == VerificationStatus.APPROVED) {
+            announceTakeover(decided);
+        }
+        return decided;
+    }
+
+    /**
+     * PB-56: after the grant is committed, tell post-service so earlier REVIEW authors of the Place
+     * are notified. Sent only for the approval that created the Official grant.
+     */
+    private void announceTakeover(View approved) {
+        if (kafka == null) return;
+        String name = fanpages.findById(approved.fanpageId()).map(com.socialapp.fanpage.entity.Fanpage::getName).orElse(null);
+        kafka.send(com.socialapp.common.event.KafkaTopics.FANPAGE_TAKEOVER, approved.placeId(),
+                new com.socialapp.common.event.FanpageTakeoverEvent(approved.id(), approved.fanpageId(), name,
+                        approved.placeId(), approved.decidedAt() != null ? approved.decidedAt() : clock.instant()));
     }
 
     /** AC2: a rejection needs a reason, grants nothing and is visible to the Fanpage managers. */

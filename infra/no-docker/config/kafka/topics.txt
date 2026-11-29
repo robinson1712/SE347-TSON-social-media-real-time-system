@@ -11,3 +11,4 @@ follow-events
 admin-audit-events
 place-proposal-notification-events
 chat-request-events
+fanpage-takeover-events
