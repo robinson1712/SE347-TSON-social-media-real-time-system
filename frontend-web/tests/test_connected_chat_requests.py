@@ -88,7 +88,7 @@ async def run(browser):
 
         hello = "Chào bạn, cảm ơn đã chấp nhận"
         await input_text(stranger, INPUT, hello)
-        await submit(stranger, FORM)
+        await click(stranger, FORM + ' button[type="submit"]')
         await check(stranger, bubbles(hello, True) + " === 1", "sender sees the delivered message")
         await check(browser, bubbles(hello, False) + " === 1", "recipient gets the message live")
         await check(stranger, f'document.querySelector({json.dumps(INPUT)}).value === ""', "draft clears after delivery")
@@ -99,7 +99,7 @@ async def run(browser):
         connections = sum(e.get("event") == "connected" and e.get("actor") == "user-3" and e.get("endpoint") == "/ws/websocket" for e in control("/__test/state")["wsEvents"])
         refused = "Tin này phải bị từ chối"
         await input_text(stranger, INPUT, refused)
-        await submit(stranger, FORM)
+        await click(stranger, FORM + ' button[type="submit"]')
         await server_check(lambda state: any(e.get("event") == "refused" and e.get("actor") == "user-3" and e.get("code") == "BLOCKED" for e in state["wsEvents"]), "backend refuses the STOMP message")
         await check(stranger, f'document.querySelector({json.dumps(INPUT)}).value === {json.dumps(refused)}', "draft is kept after refusal", timeout=15)
         await check(stranger, '[...document.querySelectorAll("[role=alert]")].some(el => el.textContent.includes("chặn"))', "refusal reason is shown")

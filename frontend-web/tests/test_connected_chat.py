@@ -47,7 +47,7 @@ async def run(browser):
 
         text = "Tin realtime từ tài khoản Sơn"
         await input_text(browser, INPUT, text)
-        await submit(browser, FORM)
+        await click(browser, FORM + ' button[type="submit"]')
         message = await delivered(browser, friend, text)
         await server_check(lambda state: any(r["method"] == "STOMP" and r["path"] == "/app/chat.send" and r["status"] == 200 and r["body"].get("conversationId") == "conversation-1" and r["body"].get("content") == text for r in state["requests"]), "SEND uses backend conversation ID")
 
@@ -64,7 +64,7 @@ async def run(browser):
 
         reply = "Phản hồi realtime của bạn"
         await input_text(friend, INPUT, reply)
-        await submit(friend, FORM)
+        await click(friend, FORM + ' button[type="submit"]')
         response = await delivered(friend, browser, reply)
         await server_check(lambda state: any(m["id"] == response["id"] and "user-1" in m["readBy"] for m in state["messages"]), "reverse delivery marks read for selected sender")
 
@@ -81,7 +81,7 @@ async def run(browser):
         connections = sum(e.get("event") == "connected" and e.get("actor") == "user-1" and e.get("endpoint") == "/ws/websocket" for e in control("/__test/state")["wsEvents"])
         control("/__test/fail-next", {"path": "/app/chat.send", "method": "STOMP", "message": "Chat send failed"})
         await input_text(browser, INPUT, failed_text)
-        await submit(browser, FORM)
+        await click(browser, FORM + ' button[type="submit"]')
         await server_check(lambda state: any(r["method"] == "STOMP" and r["status"] == 500 and r["body"].get("content") == failed_text for r in state["requests"]), "fixture rejects actual SEND")
         await check(browser, f'document.querySelector({json.dumps(INPUT)}).value === {json.dumps(failed_text)} && !document.querySelector({json.dumps(INPUT)}).disabled', "failed SEND keeps editable draft", timeout=15)
         await check(browser, 'Boolean(document.querySelector(".messenger + [role=alert]"))', "send failure is visible in chat")
@@ -91,7 +91,7 @@ async def run(browser):
         await check(friend, bubble_count(failed_text) + " === 0", "recipient does not see rejected SEND")
 
         await server_check(lambda state: sum(e.get("event") == "connected" and e.get("actor") == "user-1" and e.get("endpoint") == "/ws/websocket" for e in state["wsEvents"]) > connections, "sender reconnects after STOMP ERROR", timeout=15)
-        await submit(browser, FORM)
+        await click(browser, FORM + ' button[type="submit"]')
         await delivered(browser, friend, failed_text)
         await asyncio.sleep(.25)
         await check(browser, bubble_count(failed_text) + " === 1", "retry has no duplicate sender bubble")

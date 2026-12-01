@@ -73,3 +73,14 @@ Browser kiểm tra desktop 1280×800 và mobile 390×844: các select khu vực/
 Lượt này dùng Next production tại 3437 với HTTP/STOMP fixture tại 3497, `live_java=false`; không thay thế bằng chứng backend thật 4/4 trên `24324fd` đã ghi ở §3. Minh chứng giữ ở `D:/SE347-Swarm/pb-41-review/review-20261202/`: lint/typecheck/unit/build log, `chat-red.log`, `chat-green.log`, `browser.log` và `browser-results.json`. Chỉ các nhóm cần xác minh phản hồi review được chạy lại.
 
 Refs #84
+
+
+### 5.1. Đồng bộ thao tác chat trong bộ browser đầy đủ
+
+CI đầu trên head 4b4a0aa (run 46700315582) đạt backend nhưng browser có 12/14 nhóm đạt; test_connected_screens và test_connected_chat dừng ở bước gửi tin. Hai nhóm chạy lại có trace trên Windows đều đạt, nên không gán lỗi CI cho server mất tin.
+
+Phép thử thao tác nhanh có kiểm soát đã xác nhận: native setter nhập text rồi requestSubmit ngay trong cùng tác vụ khi input/Send còn disabled khiến không có tin gửi; sau khi UI mở nút và bấm Send thì đúng một tin được lưu. JSON giữ buttonDisabled=true, inputDisabled=true, messagesBeforeButtonClick=0 và messagesAfterButtonClick=1. Đây là vấn đề đồng bộ thao tác của driver với trạng thái UI.
+
+Đổi 7 lệnh gửi chat ở ba nhóm screens/chat/chat_requests sang helper click có sẵn trên nút Send đang enabled. Các assertion STOMP echo, từ chối, giữ nháp, reconnect và chống trùng cùng thời hạn kiểm tra được giữ nguyên; không đổi sản phẩm hoặc mở khóa Send để làm test đạt.
+
+Sau chỉnh driver, **14/14 nhóm browser PASS trong một lượt**, exit 0, cùng mã sản phẩm 3545313; Next build ID uE_DGC5CBT9aitiPLUZqQ, fixture 3497/Next 3437 trên D. Minh chứng: browser-full.log, browser-full-results.json, chat-diagnostic.log, fast-submit-probe.log/JSON và script probe_fast_submit.py tại thư mục review-20261202 nêu trên. Đây vẫn là browser fixture, live_java=false.
