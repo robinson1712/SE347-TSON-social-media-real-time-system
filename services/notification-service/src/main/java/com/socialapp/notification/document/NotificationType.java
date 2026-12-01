@@ -18,5 +18,7 @@ public enum NotificationType {
     /** PB-65: a stranger or an Official Fanpage asked to message you. */
     CHAT_REQUEST,
     /** PB-65: your chat request was accepted. */
-    CHAT_REQUEST_ACCEPTED
+    CHAT_REQUEST_ACCEPTED,
+    /** An Official Fanpage took over a Place where the recipient had written a REVIEW (PB-56). */
+    FANPAGE_TAKEOVER
 }

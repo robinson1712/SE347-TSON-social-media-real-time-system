@@ -206,6 +206,15 @@ public class AuthService {
         return new AccountResponse(account.getId(), account.getEmail(), account.getRoles(), account.getStatus());
     }
 
+    public record AccountStatusView(String id, AccountStatus status) {}
+
+    /** Internal lookup by id; never returns email or roles. */
+    public AccountStatusView accountStatus(String accountId) {
+        Account account = accountRepository.findById(accountId)
+                .orElseThrow(() -> new ResourceNotFoundException("Account not found"));
+        return new AccountStatusView(account.getId(), account.getStatus());
+    }
+
     /** New token pair for an account whose credentials the caller has just verified. */
     public AuthResponse startSession(Account account) {
         return issueTokens(account);

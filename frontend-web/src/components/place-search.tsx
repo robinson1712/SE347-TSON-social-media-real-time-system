@@ -7,8 +7,8 @@ import { MapPin, Search, X } from "lucide-react";
 import { api } from "@/lib/api-client";
 import {
   businessStatusLabel, cleanKeyword, EMPTY_PLACE_FILTERS, emptyResultMessage, hasActiveFilters, MIN_RATING_OPTIONS,
-  placeSearchApiPath, placeSearchHref, PLACE_SEARCH_MAX_LENGTH, toggleId, uniquePlaces, withCategory,
-  type PlaceFilters, type PlaceSearchPage,
+  PRICE_LEVEL_OPTIONS, placeSearchApiPath, placeSearchHref, PLACE_SEARCH_MAX_LENGTH, toggleId, uniquePlaces,
+  withCategory, type PlaceFilters, type PlaceSearchPage,
 } from "@/lib/place-search";
 import { useSocial } from "./social-provider";
 import { Button } from "./ui/button";
@@ -16,7 +16,7 @@ import { Input } from "./ui/input";
 
 type Result = { key: string; page?: PlaceSearchPage; failed?: boolean };
 type Option = { id: string; name: string };
-type Catalog = { categories: Option[]; amenities: Option[]; failed?: boolean };
+type Catalog = { categories: Option[]; amenities: Option[]; areas: Option[]; failed?: boolean };
 
 const selectClass = "h-9 max-w-full min-w-0 rounded-md border border-border bg-background px-2 text-sm";
 
@@ -49,10 +49,11 @@ export function PlaceSearch({ keyword, page, filters = EMPTY_PLACE_FILTERS }: {
     void Promise.all([
       api.request<Option[]>("/api/categories", options),
       api.request<Option[]>("/api/places/amenities", options),
-    ]).then(([categories, amenities]) => {
-      if (!controller.signal.aborted) setCatalog({ categories, amenities });
+      api.request<Option[]>("/api/places/areas", options),
+    ]).then(([categories, amenities, areas]) => {
+      if (!controller.signal.aborted) setCatalog({ categories, amenities, areas });
     }).catch(() => {
-      if (!controller.signal.aborted) setCatalog({ categories: [], amenities: [], failed: true });
+      if (!controller.signal.aborted) setCatalog({ categories: [], amenities: [], areas: [], failed: true });
     });
     return () => controller.abort();
   }, [session]);
@@ -110,7 +111,36 @@ export function PlaceSearch({ keyword, page, filters = EMPTY_PLACE_FILTERS }: {
         <legend className="px-1 text-sm font-medium">Bộ lọc</legend>
         {catalog?.failed && <p role="alert" className="text-sm text-destructive">Không tải được danh sách bộ lọc.</p>}
         <div className="flex min-w-0 flex-wrap gap-3">
-          <label className="grid min-w-0 max-w-full gap-1 text-sm">
+          <label className="grid min-w-0 max-w-full gap-1 text-sm [overflow-wrap:anywhere]">
+            <span>Khu vực</span>
+            <select id="place-filter-area" className={selectClass} value={filters.areaId}
+              onChange={event => applyFilters({ ...filters, areaId: event.target.value })}>
+              <option value="">Mọi khu vực</option>
+              {catalog?.areas.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              {filters.areaId && catalog && !catalog.areas.some(item => item.id === filters.areaId) && (
+                <option value={filters.areaId}>{filters.areaId}</option>
+              )}
+            </select>
+          </label>
+          <label className="grid min-w-0 max-w-full gap-1 text-sm [overflow-wrap:anywhere]">
+            <span>Giá từ</span>
+            <select id="place-filter-price-min" className={selectClass}
+              value={filters.minPriceLevel === null ? "" : String(filters.minPriceLevel)}
+              onChange={event => applyFilters({ ...filters, minPriceLevel: event.target.value ? Number(event.target.value) : null })}>
+              <option value="">Mọi mức giá</option>
+              {PRICE_LEVEL_OPTIONS.map(level => <option key={level} value={String(level)}>{"₫".repeat(level)}</option>)}
+            </select>
+          </label>
+          <label className="grid min-w-0 max-w-full gap-1 text-sm [overflow-wrap:anywhere]">
+            <span>Đến</span>
+            <select id="place-filter-price-max" className={selectClass}
+              value={filters.maxPriceLevel === null ? "" : String(filters.maxPriceLevel)}
+              onChange={event => applyFilters({ ...filters, maxPriceLevel: event.target.value ? Number(event.target.value) : null })}>
+              <option value="">Mọi mức giá</option>
+              {PRICE_LEVEL_OPTIONS.map(level => <option key={level} value={String(level)}>{"₫".repeat(level)}</option>)}
+            </select>
+          </label>
+          <label className="grid min-w-0 max-w-full gap-1 text-sm [overflow-wrap:anywhere]">
             <span>Danh mục</span>
             <select id="place-filter-category" className={selectClass} value={categoryId}
               onChange={event => void changeCategory(event.target.value)}>
@@ -121,7 +151,7 @@ export function PlaceSearch({ keyword, page, filters = EMPTY_PLACE_FILTERS }: {
               )}
             </select>
           </label>
-          <label className="grid min-w-0 max-w-full gap-1 text-sm">
+          <label className="grid min-w-0 max-w-full gap-1 text-sm [overflow-wrap:anywhere]">
             <span>Điểm địa điểm</span>
             <select id="place-filter-rating" className={selectClass}
               value={filters.minRating === null ? "" : String(filters.minRating)}

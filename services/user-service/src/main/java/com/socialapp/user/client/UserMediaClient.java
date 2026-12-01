@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 @FeignClient(name = "media-service", contextId = "userMediaClient")
 public interface UserMediaClient {
 
-    @GetMapping("/api/media/{id}")
+    @GetMapping("/internal/media/{id}")
     ApiResponse<MediaMetadata> getById(@PathVariable("id") String id);
 
     @GetMapping("/internal/media/by-url")

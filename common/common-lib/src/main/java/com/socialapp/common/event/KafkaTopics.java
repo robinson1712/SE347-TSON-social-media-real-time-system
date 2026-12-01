@@ -18,4 +18,6 @@ public final class KafkaTopics {
     public static final String PLACE_PROPOSAL_NOTIFICATION = "place-proposal-notification-events";
     public static final String ADMIN_AUDIT = "admin-audit-events";
     public static final String CHAT_REQUEST = "chat-request-events";
+    /** An Official Fanpage took over a Place; post-service notifies its earlier REVIEW authors (PB-56). */
+    public static final String FANPAGE_TAKEOVER = "fanpage-takeover-events";
 }

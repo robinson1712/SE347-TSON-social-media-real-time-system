@@ -218,3 +218,17 @@ test('PB-41 AC4: dedupeById removes duplicate IDs on refresh or pagination witho
     ['p-1', 'p-2', 'p-3'],
   );
 });
+
+test('PB-41 review: cached conversation with unavailable profile stays neutral unless blocked', () => {
+  for (const access of [undefined, 'open']) {
+    const resolved = resolveChatTarget({
+      name: 'user-b', requestId: '', selfId: 'user-a', people: [], pageContacts: {},
+      conversations: { 'user-b': { id: 'conv-1', participantId: 'user-b', unread: 0, messages: [] } },
+      chatAccess: access ? { 'user-b': access } : {}, blocked: [], relationships: {},
+    });
+    assert.equal(resolved.kind, 'contact');
+    assert.equal(resolved.anonymousBlocked, false);
+    assert.equal(resolved.person.name, 'Cuộc trò chuyện');
+    assert.equal(resolved.access, access);
+  }
+});

@@ -264,6 +264,21 @@ async def run(browser):
     await assert_no_horizontal_overflow(browser, "Desktop 1280x800 PlaceSearch long name")
     await set_viewport(browser, 390, 844, mobile=False)
     await assert_no_horizontal_overflow(browser, "Mobile 390x844 PlaceSearch long name")
+    await poll(browser,
+        "document.querySelector('#place-filter-area option[value=\"area-long\"]')"
+        " && !document.querySelector('#place-filters [role=\"alert\"]')",
+        "area and amenity catalogs loaded")
+    assert await browser.evaluate("""(() => {
+        const ids = ['place-filter-area', 'place-filter-price-min', 'place-filter-price-max'];
+        return ids.every(id => {
+            const el = document.getElementById(id);
+            if (!el) return false;
+            const rect = el.getBoundingClientRect();
+            const label = el.closest('label')?.getBoundingClientRect();
+            return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth
+                && label && label.left >= 0 && label.right <= innerWidth;
+        });
+    })()"""), "PB-67 area/price controls and labels stay visible at mobile 390px"
 
     await set_viewport(browser, 1280, 800, mobile=False)
     await navigate(browser, "/places/place-closed-perm", "#place-business-status")

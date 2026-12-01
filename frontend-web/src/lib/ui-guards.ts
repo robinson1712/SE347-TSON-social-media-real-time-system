@@ -201,17 +201,17 @@ export function resolveChatTarget({
 
   if (blockedRelation || hasConversation) {
     return {
-      kind: "blocked-anonymous",
+      kind: blockedRelation ? "blocked-anonymous" : "contact",
       id: name,
       person: {
         id: name,
-        name: BLOCKED_ANONYMOUS_LABEL,
+        name: blockedRelation ? BLOCKED_ANONYMOUS_LABEL : "Cuộc trò chuyện",
         avatar: "share_avatar_circle.png",
         bio: "",
         location: "",
       },
       isPage: false,
-      anonymousBlocked: true,
+      anonymousBlocked: blockedRelation,
       access: blockedRelation ? "blocked" : chatAccess[name],
     };
   }

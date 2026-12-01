@@ -187,6 +187,11 @@ public class NotificationEventListener {
                         ? "Bài viết đang chờ bị hủy vì đề xuất địa điểm bị từ chối: " + event.reason()
                         : "Bài viết đang chờ bị hủy vì đề xuất địa điểm bị từ chối.";
             }
+            // For a takeover, post-service puts the Fanpage name in the reason field.
+            case FANPAGE_TAKEOVER -> ((event.reason() != null && !event.reason().isBlank())
+                    ? "Fanpage chính thức \"" + event.reason().strip() + "\""
+                    : "Một Fanpage chính thức")
+                    + " đã tiếp quản một địa điểm bạn từng đánh giá và có thể phản hồi REVIEW của bạn. Bài REVIEW vẫn thuộc về bạn.";
             default -> "Có cập nhật mới về đề xuất địa điểm.";
         };
     }

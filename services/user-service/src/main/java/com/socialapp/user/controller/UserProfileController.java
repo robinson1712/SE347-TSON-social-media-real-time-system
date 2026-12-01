@@ -2,6 +2,7 @@ package com.socialapp.user.controller;
 
 import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.dto.PageResponse;
+import com.socialapp.common.exception.UnauthorizedException;
 import com.socialapp.common.security.CurrentUserContext;
 import com.socialapp.user.dto.MediaUrlRequest;
 import com.socialapp.user.dto.UpdateProfileRequest;
@@ -32,7 +33,7 @@ public class UserProfileController {
     public ResponseEntity<ApiResponse<UserProfileResponse>> getProfile(@PathVariable String id) {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
-                .body(ApiResponse.success(userProfileService.getProfile(id, CurrentUserContext.getUserId())));
+                .body(ApiResponse.success(userProfileService.getProfile(id, requireViewer())));
     }
 
     @GetMapping("/search")
@@ -42,7 +43,7 @@ public class UserProfileController {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(ApiResponse.success(PageResponse.from(
-                        userProfileService.search(q, CurrentUserContext.getUserId(), pageable))));
+                        userProfileService.search(q, requireViewer(), pageable))));
     }
 
     @GetMapping("/me")
@@ -68,5 +69,17 @@ public class UserProfileController {
     public ResponseEntity<ApiResponse<UserProfileResponse>> updateCover(@Valid @RequestBody MediaUrlRequest request) {
         return ResponseEntity.ok(ApiResponse.success("Cover updated",
                 userProfileService.updateCover(CurrentUserContext.getUserId(), request)));
+    }
+
+    /**
+     * Profile reads apply Block rules for the viewer; api-gateway always sets one, so a request
+     * without it reached the service directly and would skip those rules.
+     */
+    private static String requireViewer() {
+        String viewer = CurrentUserContext.getUserId();
+        if (viewer == null || viewer.isBlank()) {
+            throw new UnauthorizedException("Authentication required");
+        }
+        return viewer;
     }
 }

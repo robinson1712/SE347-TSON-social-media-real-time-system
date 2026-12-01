@@ -55,7 +55,7 @@ class FriendsReviewAnonymityTest {
         friendsReview.setMediaUrls(List.of("/api/media/m1/content/media.jpg"));
         friendsShare = post("friends-share", Privacy.FRIENDS, "SHARE", "Chỉ bạn bè");
         publicReview = post("public-review", Privacy.PUBLIC, "REVIEW", "Công khai");
-        when(repository.findByPlaceIdAndPublishStatus("place-x", "PUBLISHED", PAGE))
+        when(repository.findByPlaceIdAndPublishStatus(org.mockito.ArgumentMatchers.eq("place-x"), org.mockito.ArgumentMatchers.eq("PUBLISHED"), org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(friendsReview, friendsShare, publicReview), PAGE, 3));
 
         when(relationships.get(anyString(), anyString())).thenReturn(new PostRelationshipClient.Relationship(false, false));
@@ -111,7 +111,7 @@ class FriendsReviewAnonymityTest {
         assertThat(service.getVisiblePostsByIds(List.of("friends-review", "public-review"), "stranger"))
                 .extracting(Post::getId).containsExactly("public-review");
 
-        when(repository.findByAuthorId("author", PAGE))
+        when(repository.findByAuthorId(org.mockito.ArgumentMatchers.eq("author"), org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(friendsReview, friendsShare, publicReview), PAGE, 3));
         CurrentUserContext.setForTests("stranger", List.of("USER"));
         assertThat(service.getPostsByAuthor("author", PAGE).getContent())

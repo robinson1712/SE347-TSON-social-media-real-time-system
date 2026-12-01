@@ -117,7 +117,7 @@ class RelationshipPrivacyMatrixTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.blocked").value(false))
                 .andExpect(jsonPath("$.friends").value(false));
-        mvc.perform(get("/api/users/user-b/friend-ids"))
+        mvc.perform(get("/internal/users/user-b/friend-ids"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").isEmpty());
 
@@ -148,7 +148,7 @@ class RelationshipPrivacyMatrixTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.blocked").value(false))
                 .andExpect(jsonPath("$.friends").value(true));
-        mvc.perform(get("/api/users/user-b/friend-ids"))
+        mvc.perform(get("/internal/users/user-b/friend-ids"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0]").value("user-a"));
     }
@@ -173,7 +173,7 @@ class RelationshipPrivacyMatrixTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.blocked").value(false))
                 .andExpect(jsonPath("$.friends").value(false));
-        mvc.perform(get("/api/users/user-b/friend-ids"))
+        mvc.perform(get("/internal/users/user-b/friend-ids"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").isEmpty());
     }

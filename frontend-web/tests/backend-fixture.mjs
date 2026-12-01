@@ -563,6 +563,15 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       if (path === '/api/auth/refresh' && method === 'POST') { valid(['refresh-user-1', 'refresh-user-2', 'refresh-user-3', 'refresh-admin-1'].includes(body.refreshToken), 'Invalid refresh token', 401); entry.status = 200; reply(200, { accessToken: body.refreshToken.replace('refresh-', 'access-') }); return; }
       if (path === '/api/auth/logout' && method === 'POST') { entry.status = 200; reply(200, null); return; }
       const token = req.headers.authorization?.replace(/^Bearer /, '');
+      if (method === 'GET' && path === '/api/places/areas') {
+        reply(200, [{ id: 'district-1', name: 'Quận 1' },
+          { id: 'area-long', name: 'KhuVucKhongKhoangTrang_' + 'A'.repeat(100) }]);
+        return;
+      }
+      if (method === 'GET' && path === '/api/places/amenities') {
+        reply(200, [{ id: 'wifi', name: 'Wi-Fi' }]);
+        return;
+      }
       if (method === 'GET' && path === '/api/categories') {
         valid(!token || validTokens.includes(token), 'Invalid access token', 401);
         entry.status = 200; reply(200, fixtureCategories); return;

@@ -153,6 +153,32 @@ public class ChatService {
         return Boolean.TRUE.equals(redisTemplate.hasKey("presence:" + userId));
     }
 
+    /**
+     * Presence as {@code viewer} may see it: someone who blocked the viewer, or whom the viewer
+     * blocked, always looks offline. When the relationship cannot be checked, offline as well.
+     */
+    public boolean isOnlineFor(String viewer, String target) {
+        if (target == null || target.isBlank()) {
+            return false;
+        }
+        if (!target.equals(viewer)) {
+            try {
+                access.requireNotBlocked(viewer, target);
+            } catch (RuntimeException blockedOrUnknown) {
+                return false;
+            }
+        }
+        return isOnline(target);
+    }
+
+    public Map<String, Boolean> onlineStatusesFor(String viewer, List<String> userIds) {
+        Map<String, Boolean> result = new LinkedHashMap<>();
+        for (String userId : userIds.stream().distinct().limit(100).toList()) {
+            result.put(userId, isOnlineFor(viewer, userId));
+        }
+        return result;
+    }
+
     public Map<String, Boolean> onlineStatuses(List<String> userIds) {
         Map<String, Boolean> result = new LinkedHashMap<>();
         for (String userId : userIds) {

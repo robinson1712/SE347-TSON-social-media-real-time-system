@@ -293,6 +293,7 @@ function useSocialState(session: Session | null) {
         : item.type === "CHAT_REQUEST" ? item.targetId ? `/messages/requests/${encodeURIComponent(item.targetId)}` : "/messages"
         : item.type === "CHAT_REQUEST_ACCEPTED" ? item.targetId && conversationIndex.current.get(item.targetId) ? `/messages/${encodeURIComponent(conversationIndex.current.get(item.targetId)!)}` : "/messages"
         : item.targetType === "POST" ? `/post/${encodeURIComponent(item.targetId || "")}`
+        : item.targetType === "PLACE" && item.targetId ? `/places/${encodeURIComponent(item.targetId)}`
         : item.targetType === "USER" ? `/profile/${encodeURIComponent(item.actorId || item.targetId || "")}` : "/notifications";
       return { id: item.id, actorId: item.actorId, name: profileCache.current.get(item.actorId || "")?.name || "Thông báo", href, text: item.message || item.type, detail: new Date(item.createdAt).toLocaleString("vi"), unread: !item.read };
     }));
