@@ -50,3 +50,26 @@ Log/report: `D:\SE347-Swarm\pb-41-review\live\live_report.json`, `verification-f
 ## 4. Phạm vi kết luận
 
 Các lỗi giao diện nêu trên đã có kiểm tra hồi quy và 4 ca trên backend thật. Bộ test không thay cho toàn bộ AT-01–AT-50/TC-N01–TC-N07 của PB-39, không chứng nhận Maps/upload/staging thật hoặc các bản sửa ở PR khác. Giữ issue #84 để review chéo theo AC; reviewer: @lildiem1105.
+
+
+## 5. Phản hồi review và tích hợp main
+
+Mã đã kiểm tra: `3545313124ece01879a1c3b457b9b9aba448ef9d`, tích hợp main `2645fc79b4d9f64f5c3690f5ab41c9a9a6b394bb` vào nhánh PR #129 bằng merge commit, không viết lại lịch sử nhánh. Build ID: `-k00HFv4Ijumq0F7TVdIS`. Kết quả ở các mục trước thuộc phiên bản cũ và được giữ nguyên.
+
+- Đã tái hiện conflict thực tế ở `place-search.tsx`. Bản giải quyết giữ đầy đủ danh mục, điểm, tiện ích, ưu điểm và bộ lọc khu vực/giá từ/giá đến của PB-67; áp `min-w-0`, `max-w-full` và wrap cho label mới, giữ class select giới hạn chiều rộng.
+- Góp ý chat được kiểm chứng bằng test đỏ trước sửa: hội thoại có sẵn nhưng thiếu profile cache bị trả `blocked-anonymous` dù không có quan hệ Block. Sau sửa, trường hợp đó trả contact với nhãn “Cuộc trò chuyện”; `anonymousBlocked=false`, trạng thái access vẫn giữ nguyên giá trị đầu vào. Các ca Block giữ nhãn ẩn danh và khóa gửi như trước.
+- Fixture thêm hai catalog HTTP hiện hữu `/api/places/areas` và `/api/places/amenities`, gồm tên khu vực dài để kiểm responsive. Đây là dữ liệu test, không sửa route hay nghiệp vụ của backend.
+
+| Kiểm tra sau tích hợp | Kết quả |
+|---|---|
+| `npm run lint` | PASS, exit 0 |
+| `npm run typecheck` | PASS, exit 0 |
+| `npm run test:unit` | 141/141 PASS, 0 fail/skip |
+| `npm run build` | PASS, exit 0; lần đầu Next CLI dừng để hiện advisory, chạy lại cùng lệnh thành công, không đổi dependency |
+| Browser fixture | 3/3 nhóm PASS: `test_connected_ui_experience`, `test_connected_places`, `test_connected_chat_requests` |
+
+Browser kiểm tra desktop 1280×800 và mobile 390×844: các select khu vực/giá và label có kích thước dương, nằm trong viewport; catalog khu vực với tên dài tải được, không có lỗi catalog, trang không tràn ngang. Nhóm PB-41 tiếp tục kiểm giữ nháp 400/403/409, Block/F5 và trạng thái chỉ đọc; nhóm Place và chat request dùng fixture theo runner hiện có.
+
+Lượt này dùng Next production tại 3437 với HTTP/STOMP fixture tại 3497, `live_java=false`; không thay thế bằng chứng backend thật 4/4 trên `24324fd` đã ghi ở §3. Minh chứng giữ ở `D:/SE347-Swarm/pb-41-review/review-20261202/`: lint/typecheck/unit/build log, `chat-red.log`, `chat-green.log`, `browser.log` và `browser-results.json`. Chỉ các nhóm cần xác minh phản hồi review được chạy lại.
+
+Refs #84
