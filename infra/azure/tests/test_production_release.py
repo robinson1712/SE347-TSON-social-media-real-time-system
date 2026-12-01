@@ -1,4 +1,6 @@
 import json
+import struct
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 import tempfile
@@ -15,6 +17,33 @@ smoke = load('production_smoke', 'production_smoke.py')
 exposure = load('production_exposure_check', 'production_exposure_check.py')
 
 PLACE = {'id': 'place-1', 'name': 'Cafe demo'}
+
+
+def parse_png(raw):
+    """Đọc PNG như media-service: kiểm độ dài chunk, CRC, IHDR/IEND và giải nén IDAT."""
+    assert raw[:8] == b'\x89PNG\r\n\x1a\n', 'sai chữ ký PNG'
+    pos, chunks = 8, []
+    while pos < len(raw):
+        assert pos + 12 <= len(raw), 'chunk bị cắt cụt'
+        (length,) = struct.unpack('>I', raw[pos:pos + 4])
+        kind, data = raw[pos + 4:pos + 8], raw[pos + 8:pos + 8 + length]
+        assert len(data) == length and pos + 12 + length <= len(raw), 'bad PNG chunk length'
+        (crc,) = struct.unpack('>I', raw[pos + 8 + length:pos + 12 + length])
+        assert crc == zlib.crc32(kind + data), f'CRC sai ở chunk {kind!r}'
+        chunks.append((kind, data))
+        pos += 12 + length
+    assert chunks[0][0] == b'IHDR' and chunks[-1][0] == b'IEND', 'thiếu IHDR/IEND'
+    width, height, depth, color = struct.unpack('>IIBB', chunks[0][1][:10])
+    pixels = zlib.decompress(b''.join(d for k, d in chunks if k == b'IDAT'))
+    channels = {0: 1, 2: 3, 4: 2, 6: 4}[color]
+    assert depth == 8 and len(pixels) == height * (1 + width * channels), 'dữ liệu ảnh sai kích thước'
+    return width, height
+
+
+def uploaded_png(raw):
+    start = raw.index(b'\x89PNG')
+    end = raw.index(b'IEND', start) + 8
+    return raw[start:end]
 
 
 class FakeBackend(BaseHTTPRequestHandler):
@@ -65,7 +94,8 @@ class FakeBackend(BaseHTTPRequestHandler):
             ok = payload == {'email': 'demo@example.com', 'password': 'pw-1'}
             return self.reply(200 if ok else 401, {'data': {'accessToken': 'token-1'}} if ok else None)
         if self.path == '/api/media/upload' and self.authorized():
-            assert b'name="purpose"' in raw and b'\x89PNG' in raw
+            assert b'name="purpose"' in raw
+            parse_png(uploaded_png(raw))
             return self.reply(200, {'data': {'id': 'm1', 'url': '/api/media/m1/content/pb42-smoke.png'}})
         if self.path == '/api/posts' and self.authorized() and self.headers.get('Idempotency-Key'):
             post = json.loads(raw)
@@ -105,6 +135,15 @@ class ProductionSmokeTests(unittest.TestCase):
         serialized = json.dumps(result)
         self.assertNotIn('pw-1', serialized)
         self.assertNotIn('token-1', serialized)
+
+    def test_sample_png_is_a_valid_image_and_parser_rejects_the_old_broken_bytes(self):
+        self.assertEqual(parse_png(smoke.PNG_1PX), (1, 1))
+        broken = bytes.fromhex(
+            '89504e470d0a1a0a0000000d4948445200000001000000010806000000'
+            '1f15c4890000000d49444154789c6360f8cfc0f01f0005000201e2f2'
+            'b5c50000000049454e44ae426082')
+        with self.assertRaises((AssertionError, zlib.error)):
+            parse_png(broken)
 
     def test_chat_and_maps_are_never_claimed_as_tested(self):
         result = self.run_smoke(write=True)

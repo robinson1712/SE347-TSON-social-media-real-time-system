@@ -11,18 +11,30 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import sys
 import uuid
+import zlib
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 TIMEOUT = 20
-# 1x1 PNG, đủ để media-service kiểm định dạng ảnh.
-PNG_1PX = bytes.fromhex(
-    '89504e470d0a1a0a0000000d4948445200000001000000010806000000'
-    '1f15c4890000000d49444154789c6360f8cfc0f01f0005000201e2f2'
-    'b5c50000000049454e44ae426082')
+
+
+def _png_chunk(kind, data):
+    return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+
+
+def png_1px():
+    """PNG 1x1 RGBA hợp lệ (độ dài chunk, CRC, zlib đúng) để media-service chấp nhận khi upload."""
+    ihdr = struct.pack('>IIBBBBB', 1, 1, 8, 6, 0, 0, 0)
+    return (b'\x89PNG\r\n\x1a\n' + _png_chunk(b'IHDR', ihdr)
+            + _png_chunk(b'IDAT', zlib.compress(b'\x00\xff\xff\xff\xff'))
+            + _png_chunk(b'IEND', b''))
+
+
+PNG_1PX = png_1px()
 MANUAL_ONLY = {
     'chat': 'NOT_TESTED: cần thử nhắn tin STOMP thật trên trình duyệt',
     'maps': 'NOT_TESTED: cần mở bản đồ với khóa Maps production trên trình duyệt',
