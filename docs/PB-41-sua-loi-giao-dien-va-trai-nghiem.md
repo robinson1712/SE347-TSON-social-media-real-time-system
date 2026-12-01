@@ -84,3 +84,10 @@ Phép thử thao tác nhanh có kiểm soát đã xác nhận: native setter nh�
 Đổi 7 lệnh gửi chat ở ba nhóm screens/chat/chat_requests sang helper click có sẵn trên nút Send đang enabled. Các assertion STOMP echo, từ chối, giữ nháp, reconnect và chống trùng cùng thời hạn kiểm tra được giữ nguyên; không đổi sản phẩm hoặc mở khóa Send để làm test đạt.
 
 Sau chỉnh driver, **14/14 nhóm browser PASS trong một lượt**, exit 0, cùng mã sản phẩm 3545313; Next build ID uE_DGC5CBT9aitiPLUZqQ, fixture 3497/Next 3437 trên D. Minh chứng: browser-full.log, browser-full-results.json, chat-diagnostic.log, fast-submit-probe.log/JSON và script probe_fast_submit.py tại thư mục review-20261202 nêu trên. Đây vẫn là browser fixture, live_java=false.
+
+
+### 5.2. Subscription của đúng phiên trình duyệt
+
+Run CI 46704567511 xác nhận hai nhóm screens/chat đã đạt; browser còn 13/14 do chat_requests chưa nhận request live. Điều kiện cũ chỉ đếm SUBSCRIBE sau login, nhưng sau đó cả hai actor đều dùng Page.navigate tải tài liệu mới; dấu vết subscription cũ không chứng minh socket của tài liệu hiện tại đã sẵn sàng.
+
+Nhóm chat_requests nay lưu số subscription từng actor ở mốc login và chờ số SUBSCRIBE queue chat-requests của cả hai tăng sau hai lần điều hướng, trước khi gửi request đầu tiên. Không tăng timeout, không thêm retry hoặc bỏ assertion nhận live. Kiểm tra riêng nhóm này đạt 1/1 trên cùng build fixture; log chat-request-readiness.log ghi fresh subscriptions rồi inbox live, Reject/Accept, trao đổi tin và Block đều đạt. Kết quả JSON giữ ở chat-request-readiness-results.json trên D. Mã sản phẩm không đổi trong bước sửa driver này.
