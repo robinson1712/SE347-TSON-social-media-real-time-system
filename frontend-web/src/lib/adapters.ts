@@ -34,9 +34,19 @@ export function toFeedPage(data: FeedPageDto | PostDto[] | null | undefined, siz
 export function privacyToApi(value?: string) {
   return ({ Public: "PUBLIC", Friends: "FRIENDS", "Only Me": "PRIVATE" } as Record<string, string>)[value || "Public"] || "PUBLIC";
 }
+type NormalizedPostDto = PostDto & {
+  authorScore?: number;
+  reviewAttributes?: { attributeId: string; score: number }[];
+  accessMode?: PlaceLinkedPostDto["accessMode"];
+  authorDisplay?: string;
+  discardReason?: string;
+  retryAt?: string;
+  permissions?: PlaceLinkedPostDto["permissions"];
+};
+
 /** Accepts both the legacy entity shape and the place-linked read shape (postId/author/visibility). */
-export function normalizePostDto(dto: PostDto | PlaceLinkedPostDto): PostDto & { authorScore?: number; reviewAttributes?: { attributeId: string; score: number }[] } {
-  if ("id" in dto && dto.id) return dto as PostDto;
+export function normalizePostDto(dto: PostDto | PlaceLinkedPostDto): NormalizedPostDto {
+  if ("id" in dto && dto.id) return dto as NormalizedPostDto;
   const typed = dto as PlaceLinkedPostDto;
   return {
     id: typed.postId, authorId: typed.author?.id ?? "", content: typed.content, mediaUrls: typed.mediaUrls || [],
@@ -45,15 +55,26 @@ export function normalizePostDto(dto: PostDto | PlaceLinkedPostDto): PostDto & {
     version: typed.version,
     authorScore: typed.review?.authorScore,
     reviewAttributes: typed.review?.attributes,
+    accessMode: typed.accessMode,
+    authorDisplay: typed.authorDisplay ?? typed.author?.displayName,
+    discardReason: typed.discardReason,
+    retryAt: typed.retryAt,
+    permissions: typed.permissions,
   };
 }
 export function toPost(input: PostDto | PlaceLinkedPostDto, people: Person[], currentUserId: string): Post {
   const dto = normalizePostDto(input);
+  const anonymousReadOnly = dto.accessMode === "ANONYMOUS_READ_ONLY" || dto.permissions?.canViewAuthor === false;
+  const ownerState = dto.accessMode === "OWNER_STATE";
+  const resolvedAuthorId = anonymousReadOnly ? "" : (dto.authorId || (ownerState ? currentUserId : ""));
+  const resolvedAuthor = anonymousReadOnly
+    ? dto.authorDisplay || "Người dùng ẩn danh"
+    : people.find(person => person.id === resolvedAuthorId)?.name || dto.authorDisplay || resolvedAuthorId;
   return {
-    id: dto.id, authorId: dto.authorId, author: people.find(person => person.id === dto.authorId)?.name || dto.authorId,
+    id: dto.id, authorId: resolvedAuthorId, author: resolvedAuthor,
     text: dto.content || "", theme: "blue", time: dto.createdAt ? new Date(dto.createdAt).toLocaleString("vi") : "",
     likes: dto.reactionCount || 0, comments: [], commentCount: dto.commentCount || 0,
-    own: dto.authorId === currentUserId, sharedPostId: dto.sharedPostId,
+    own: anonymousReadOnly ? false : (ownerState || (!!resolvedAuthorId && resolvedAuthorId === currentUserId)), sharedPostId: dto.sharedPostId,
     audience: ({ PUBLIC: "Public", FRIENDS: "Friends", PRIVATE: "Only Me", CUSTOM: "Custom" } as Record<string, string>)[dto.privacy || "PUBLIC"],
     media: (dto.mediaUrls || []).map(url => ({ url, type: /\.(mp4|webm|mov)(\?|$)/i.test(url) ? "video" : "image", name: decodeURIComponent(url.split("/").at(-1)?.split("?")[0] || "Media") })),
     ...(dto.postType ? { postType: dto.postType } : {}),
@@ -61,6 +82,12 @@ export function toPost(input: PostDto | PlaceLinkedPostDto, people: Person[], cu
     ...(dto.authorScore ? { score: dto.authorScore } : {}),
     ...(typeof dto.version === "number" ? { version: dto.version } : {}),
     ...(dto.reviewAttributes?.length ? { reviewAttributes: dto.reviewAttributes } : {}),
+    ...(dto.accessMode ? { accessMode: dto.accessMode } : {}),
+    ...(dto.authorDisplay ? { authorDisplay: dto.authorDisplay } : {}),
+    ...(dto.publishStatus ? { publishStatus: dto.publishStatus } : {}),
+    ...(dto.discardReason ? { discardReason: dto.discardReason } : {}),
+    ...(dto.retryAt ? { retryAt: dto.retryAt } : {}),
+    ...(dto.permissions ? { permissions: dto.permissions } : {}),
   };
 }
 export function toComment(dto: CommentDto, people: Person[]): PostComment {

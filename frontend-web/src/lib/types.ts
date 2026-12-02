@@ -67,6 +67,19 @@ export type Post = {
   score?: number;
   version?: number;
   reviewAttributes?: ReviewAttributeAnswer[];
+  /** PB-41 AC3: DTO access/permission metadata propagated from backend. */
+  accessMode?: "FULL" | "OWNER_STATE" | "ANONYMOUS_READ_ONLY";
+  authorDisplay?: string;
+  publishStatus?: string;
+  discardReason?: string;
+  retryAt?: string;
+  permissions?: {
+    canViewAuthor: boolean;
+    canReact: boolean;
+    canComment: boolean;
+    canRate: boolean;
+  };
+  placeBusinessStatus?: string;
 };
 export type Preview = Attachment & { layoutId?: string };
 export type ComposerDraft = {

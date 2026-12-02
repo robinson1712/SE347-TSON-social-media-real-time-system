@@ -71,11 +71,15 @@ export function FanpageVerificationScreen() {
   }, [pageId]);
 
   async function findPlace() {
+    if (inFlight.current || !placeId.trim()) return;
+    inFlight.current = true; setBusy(true);
     setError(""); setPlace(null);
     try {
       setPlace(await api.request<Place>(`/api/places/${encodeURIComponent(placeId.trim())}`));
     } catch {
       setError("Không tìm thấy chi nhánh với mã này.");
+    } finally {
+      inFlight.current = false; setBusy(false);
     }
   }
 
@@ -114,6 +118,8 @@ export function FanpageVerificationScreen() {
   }
 
   async function decide(id: string, approve: boolean) {
+    if (inFlight.current) return;
+    inFlight.current = true; setBusy(true);
     setError(""); setMessage("");
     try {
       if (approve) {
@@ -125,16 +131,19 @@ export function FanpageVerificationScreen() {
         });
         setMessage("Đã từ chối hồ sơ.");
       }
+      await loadQueue().catch(() => undefined);
     } catch (failure) {
       setError(failure instanceof ApiError && failure.status === 409
         ? "Chi nhánh đã có Fanpage chính thức; hồ sơ được đánh dấu xung đột."
         : failure instanceof Error ? failure.message : "Thao tác thất bại.");
+      await loadQueue().catch(() => undefined);
+    } finally {
+      inFlight.current = false; setBusy(false);
     }
-    await loadQueue().catch(() => undefined);
   }
 
   return (
-    <section lang="vi" className="mx-auto grid w-full max-w-2xl gap-6">
+    <section lang="vi" className="mx-auto grid w-full min-w-0 max-w-2xl gap-6">
       <h1 className="text-2xl font-semibold leading-tight md:text-3xl">Xác minh Fanpage theo chi nhánh</h1>
       {pages.length === 0 ? (
         <p className="text-muted-foreground">Bạn chưa quản lý Fanpage nào.</p>
@@ -210,9 +219,9 @@ export function FanpageVerificationScreen() {
                 </div>
                 <Input aria-label="Lý do từ chối" placeholder="Lý do từ chối" value={reasons[item.id] ?? ""}
                   onChange={event => { const value = event.target.value; setReasons(current => ({ ...current, [item.id]: value })); }} />
-                <span className="flex gap-2">
-                  <Button type="button" disabled={!item.evidenceComplete} onClick={() => decide(item.id, true)}>Duyệt</Button>
-                  <Button type="button" variant="outline" onClick={() => decide(item.id, false)}>Từ chối</Button>
+                <span className="flex flex-wrap gap-2">
+                  <Button type="button" disabled={busy || !item.evidenceComplete} onClick={() => decide(item.id, true)}>Duyệt</Button>
+                  <Button type="button" variant="outline" disabled={busy} onClick={() => decide(item.id, false)}>Từ chối</Button>
                 </span>
               </li>
             ))}

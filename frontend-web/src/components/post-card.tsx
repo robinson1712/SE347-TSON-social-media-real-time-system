@@ -29,6 +29,7 @@ import type { Post, PostComment, Attachment } from "@/lib/types";
 import { assetUrl } from "@/lib/adapters";
 import { ApiError } from "@/lib/api-client";
 import { visibilityLabel, type PostVisibility } from "@/lib/place-post";
+import { resolvePostPermissions } from "@/lib/ui-guards";
 import { SecureImage, SecureVideo } from "./secure-media";
 const reactions = [
   ["like", "👍", "Like"],
@@ -100,8 +101,9 @@ export function PostCard({
     addComment,
     loadComments,
   } = useSocial();
-  const own = !!self.id && post.authorId === self.id;
-  const person = own ? self : people.find((p) => p.id === post.authorId);
+  const access = resolvePostPermissions(post);
+  const own = !access.anonymousReadOnly && (post.own === true || (!!self.id && post.authorId === self.id));
+  const person = access.canViewAuthor ? (own ? self : people.find((p) => p.id === post.authorId)) : undefined;
   const [pending, setPending] = useState("");
   const pendingRef = useRef(false);
   const [actionError, setActionError] = useState("");
@@ -255,15 +257,17 @@ export function PostCard({
         <div className="comment-bubble">
           <strong className="comment-author">{item.author}</strong>
           <p className="comment-text" data-testid="comment-text">{item.text}</p>
-          <Button disabled={!!pending} type="button" variant="ghost" className="comment-reply-btn"
-            aria-label={`Reply to ${item.author}`}
-            onClick={() => { setEditingComment(null); setReplyTo(item.id); commentInputRef.current?.focus(); }}>
-            <MessageCircle aria-hidden="true" />Reply
-          </Button>
-          {item.authorId === self.id && <Button disabled={!!pending} type="button" variant="ghost" className="comment-reply-btn"
+          {access.canComment && (
+            <Button disabled={!!pending} type="button" variant="ghost" className="comment-reply-btn"
+              aria-label={`Reply to ${item.author}`}
+              onClick={() => { setEditingComment(null); setReplyTo(item.id); commentInputRef.current?.focus(); }}>
+              <MessageCircle aria-hidden="true" />Reply
+            </Button>
+          )}
+          {access.canComment && item.authorId === self.id && <Button disabled={!!pending} type="button" variant="ghost" className="comment-reply-btn"
             data-action="edit-comment" aria-label={`Edit comment by ${item.author}`}
             onClick={() => { setReplyTo(null); setEditingComment(item.id); setComment(item.text); commentInputRef.current?.focus(); }}>Edit</Button>}
-          {item.authorId === self.id && <Button disabled={!!pending} type="button" variant="ghost" className="comment-reply-btn"
+          {access.canComment && item.authorId === self.id && <Button disabled={!!pending} type="button" variant="ghost" className="comment-reply-btn"
             data-action="delete-comment" aria-label={`Delete comment by ${item.author}`}
             onClick={(event) => { commentDeleteTrigger.current = event.currentTarget; setDeletingComment(item.id); }}>Delete</Button>}
           {deletingComment === item.id && <div role="group" aria-label="Confirm comment deletion">
@@ -286,26 +290,40 @@ export function PostCard({
   return (
     <article
       id={`post${post.id}`}
+      data-access-mode={post.accessMode || "FULL"}
+      data-place-status={post.placeBusinessStatus || undefined}
       className={`feed-card post-card post-theme-${post.theme}${own ? " new-post" : ""}`}
     >
       <div className="card-author-row">
-        <Link
-          href={`/profile/${encodeURIComponent(post.authorId || "")}`}
-          aria-label={`View ${post.author} profile`}
-        >
+        {access.canViewAuthor ? (
+          <Link
+            href={`/profile/${encodeURIComponent(post.authorId || "")}`}
+            aria-label={`View ${access.displayAuthor} profile`}
+          >
+            <img
+              className="author-avatar"
+              src={assetUrl(person?.avatar)}
+              alt={access.displayAuthor}
+            />
+          </Link>
+        ) : (
           <img
             className="author-avatar"
-            src={assetUrl(person?.avatar)}
-            alt={post.author}
+            src={assetUrl(undefined)}
+            alt={access.displayAuthor}
           />
-        </Link>
+        )}
         <div className="author-meta">
-          <Link
-            className="author-name"
-            href={`/profile/${encodeURIComponent(post.authorId || "")}`}
-          >
-            {own ? self.name : post.author}
-          </Link>
+          {access.canViewAuthor ? (
+            <Link
+              className="author-name"
+              href={`/profile/${encodeURIComponent(post.authorId || "")}`}
+            >
+              {own ? self.name : access.displayAuthor}
+            </Link>
+          ) : (
+            <span className="author-name">{access.displayAuthor}</span>
+          )}
           <Link
             className="post-time"
             href={`/post/${post.id}`}
@@ -341,22 +359,26 @@ export function PostCard({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={copyLink}>Copy Link</DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={!!pending}
-              onSelect={() => {
-                void handleToggleSave();
-              }}
-            >
-              {isSaved ? "Unsave Post" : "Save Post"}
-            </DropdownMenuItem>
+            {access.canSave && (
+              <DropdownMenuItem
+                disabled={!!pending}
+                onSelect={() => {
+                  void handleToggleSave();
+                }}
+              >
+                {isSaved ? "Unsave Post" : "Save Post"}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={() => setDialog("report")}>
               Report
             </DropdownMenuItem>
             {own && (
               <>
                 {/* Place-linked Posts reject legacy PUT (USE_TYPED_PATCH); SHARE/REVIEW use PATCH /api/shares|reviews/{id} (PB-53, PB-22). */}
-                <DropdownMenuItem onSelect={() => { setEditText(post.text); setActionError(""); setActionErrorCode(""); setDialog("edit"); }}>Edit Post</DropdownMenuItem>
-                {post.postType && (
+                {access.canEdit && (
+                  <DropdownMenuItem onSelect={() => { setEditText(post.text); setActionError(""); setActionErrorCode(""); setDialog("edit"); }}>Edit Post</DropdownMenuItem>
+                )}
+                {post.postType && access.canChangeVisibility && (
                   <DropdownMenuItem
                     onSelect={() => {
                       setVisibilityChoice(post.audience === "Public" ? "PUBLIC" : "FRIENDS");
@@ -374,6 +396,15 @@ export function PostCard({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      {access.readOnlyReason && (
+        <p
+          role="status"
+          data-testid="post-readonly-notice"
+          className="mt-2 rounded-md border border-border bg-background/70 px-2.5 py-1.5 text-xs text-muted-foreground"
+        >
+          {access.readOnlyReason}
+        </p>
+      )}
       {post.text && (
         <div className="post-text-content">
           <p data-post-text>
@@ -433,8 +464,9 @@ export function PostCard({
       <div className="post-actions-footer">
         <div
           ref={reactionRef}
-          className={`post-reaction-control ${picker && !dismissed ? "touch-open" : ""} ${dismissed ? "picker-dismissed" : ""}`}
+          className={`post-reaction-control ${access.canReact && picker && !dismissed ? "touch-open" : ""} ${dismissed || !access.canReact ? "picker-dismissed" : ""}`}
           onPointerEnter={(e) => {
+            if (!access.canReact) return;
             if (e.pointerType !== "touch") {
               setDismissed(false);
               setPicker(true);
@@ -444,6 +476,7 @@ export function PostCard({
             if (e.pointerType !== "touch") setPicker(false);
           }}
           onFocus={(e) => {
+            if (!access.canReact) return;
             if (!e.currentTarget.contains(e.relatedTarget)) {
               setDismissed(false);
               setPicker(true);
@@ -468,15 +501,18 @@ export function PostCard({
             id={`likeBtn${post.id}`}
             data-reaction={post.reaction || ""}
             data-likes={post.likes}
-            disabled={!!pending}
+            disabled={!!pending || !access.canReact}
             aria-pressed={!!selected}
-            aria-expanded={picker && !dismissed}
+            aria-expanded={access.canReact && picker && !dismissed}
             aria-label={
-              selected
-                ? `${selected[2]} reaction selected. Click to remove`
-                : "React to post. Focus or hover for reactions"
+              !access.canReact
+                ? "Reactions disabled for this post"
+                : selected
+                  ? `${selected[2]} reaction selected. Click to remove`
+                  : "React to post. Focus or hover for reactions"
             }
             onClick={(e) => {
+              if (!access.canReact) return;
               if ((e.nativeEvent as PointerEvent).pointerType === "touch") {
                 setDismissed(false);
                 setPicker(true);
@@ -500,10 +536,10 @@ export function PostCard({
             <span className="btn-text">React</span>
           </Button>
           <AnimatePresence>
-            {picker && !dismissed && (
+            {access.canReact && picker && !dismissed && (
               <motion.div
                 role="group"
-                aria-label={`React to ${post.author}'s post`}
+                aria-label={`React to ${access.displayAuthor}'s post`}
                 className="post-reaction-picker motion-picker"
                 initial={{ opacity: 0, y: 8, scale: 0.94 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -556,7 +592,7 @@ export function PostCard({
           data-testid="post-comment-trigger"
           aria-expanded={dialog === "comments"}
           aria-label="Comment"
-          disabled={!!pending}
+          disabled={!!pending || access.ownerState}
           onClick={() => { setDialog("comments"); void runAction("load-comments", () => loadComments(post.id)); }}
         >
           <MessageCircle className="action-svg" />
@@ -567,7 +603,7 @@ export function PostCard({
         <Popover
           open={shareOpen}
           onOpenChange={(open) => {
-            if (pendingRef.current) return;
+            if (pendingRef.current || !access.canShare) return;
             setShareOpen(open);
             if (!open) setShareRecipients([]);
           }}
@@ -578,7 +614,7 @@ export function PostCard({
               className="action-btn share-post-trigger"
               data-testid="share-post-trigger"
               aria-label="Share"
-              disabled={!!pending}
+              disabled={!!pending || !access.canShare}
             >
               <Share2 className="action-svg" aria-hidden="true" />
               <span className="btn-text">Share</span>
@@ -653,7 +689,7 @@ export function PostCard({
           data-saved={isSaved ? "true" : "false"}
           aria-pressed={isSaved}
           aria-label={isSaved ? "Bỏ lưu bài viết" : "Lưu bài viết"}
-          disabled={!!pending}
+          disabled={!!pending || !access.canSave}
           onClick={() => void handleToggleSave()}
         >
           <Bookmark className="action-svg" aria-hidden="true" fill={isSaved ? "currentColor" : "none"} />
@@ -788,25 +824,33 @@ export function PostCard({
                 <span>Editing your comment</span>
                 <Button disabled={!!pending} type="button" variant="ghost" onClick={() => { setEditingComment(null); setComment(""); commentInputRef.current?.focus(); }}>Cancel edit</Button>
               </div>}
+              {!access.canComment && (
+                <p role="status" data-testid="comment-readonly-notice" className="text-xs text-muted-foreground">
+                  {access.readOnlyReason || "Không thể gửi bình luận mới cho bài viết này."}
+                </p>
+              )}
               <form
                 className="comment-input-wrap"
-                onSubmit={submitComment}
+                onSubmit={(event) => {
+                  if (!access.canComment) { event.preventDefault(); return; }
+                  void submitComment(event);
+                }}
               >
                 <Input
                   ref={commentInputRef}
                   className="comment-input"
                   aria-label={editingComment ? "Edit comment" : replyTarget ? `Reply to ${replyTarget.author}` : "Write a comment"}
                   aria-describedby={replyTarget ? `reply-context-${post.id}` : undefined}
-                  placeholder={replyTarget ? `Reply to ${replyTarget.author}...` : "Write a comment..."}
+                  placeholder={!access.canComment ? "Bình luận đã bị khóa (chỉ đọc)" : replyTarget ? `Reply to ${replyTarget.author}...` : "Write a comment..."}
                   maxLength={2000}
                   value={comment}
-                  disabled={!!pending}
+                  disabled={!!pending || !access.canComment}
                   onChange={(event) => setComment(event.target.value)}
                 />
                 <Button
                   className="comment-send-btn"
                   type="submit"
-                  disabled={!!pending || !comment.trim()}
+                  disabled={!!pending || !access.canComment || !comment.trim()}
                 >
                   {editingComment ? "Save" : "Post"}
                 </Button>
@@ -821,7 +865,7 @@ export function PostCard({
                 onChange={(event) => setEditText(event.target.value)} autoFocus />
               <div className="flex justify-end gap-2">
                 <Button disabled={!!pending} type="button" variant="outline" onClick={() => setDialog(null)}>Cancel</Button>
-                <Button type="submit" data-testid="save-post-edit" disabled={!!pending || (!editText.trim() && !post.media?.length)}>Save changes</Button>
+                <Button type="submit" data-testid="save-post-edit" disabled={!!pending || (post.postType ? !editText.trim() : (!editText.trim() && !post.media?.length))}>Save changes</Button>
               </div>
             </form>
           ) : dialog === "visibility" ? (
