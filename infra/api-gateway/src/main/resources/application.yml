@@ -55,7 +55,7 @@ spring:
         - id: place-read
           uri: lb://POST-SERVICE
           predicates:
-            - Path=/api/categories,/api/categories/{id}/attributes,/api/places,/api/places/{id},/api/places/{id}/posts,/api/places/{id}/rating,/api/places/{id}/attributes,/api/places/{id}/self-declared
+            - Path=/api/categories,/api/categories/{id}/attributes,/api/places,/api/places/{id},/api/places/{id}/posts,/api/places/{id}/rating,/api/places/{id}/attributes,/api/places/{id}/self-declared,/api/places/{id}/redirect
             - Method=GET
           filters:
             - name: RequestRateLimiter
@@ -69,6 +69,18 @@ spring:
           predicates:
             - Path=/api/places/{id}/self-declared
             - Method=PUT
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: ${RATE_LIMIT_REPLENISH:20}
+                redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:40}
+                key-resolver: "#{@userOrIpKeyResolver}"
+        # PB-46: merge/relocate are ADMIN-only (role enforced by post-service; JWT required at the gateway).
+        - id: place-merge-write
+          uri: lb://POST-SERVICE
+          predicates:
+            - Path=/api/places/{id}/merge,/api/places/{id}/relocate
+            - Method=POST
           filters:
             - name: RequestRateLimiter
               args:

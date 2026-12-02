@@ -345,6 +345,32 @@ class GatewayIntegrationTest {
                 .exchange()
                 .expectStatus().isUnauthorized();
 
+        // PB-46: redirect is a public optional-auth read; merge/relocate need JWT and reach post-service
+        webTestClient.get().uri("/api/places/place-25/redirect")
+                .header("X-User-Id", "forged-admin")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.service").isEqualTo("post-service");
+        assertThat(lastPostRequest.get().path()).isEqualTo("/api/places/place-25/redirect");
+        assertThat(lastPostRequest.get().userId()).isNull();
+
+        for (String action : List.of("merge", "relocate")) {
+            webTestClient.post().uri("/api/places/place-25/" + action)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue("{}")
+                    .exchange()
+                    .expectStatus().isUnauthorized();
+            webTestClient.post().uri("/api/places/place-25/" + action)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue("{}")
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectBody().jsonPath("$.service").isEqualTo("post-service");
+            assertThat(lastPostRequest.get().path()).isEqualTo("/api/places/place-25/" + action);
+            assertThat(lastPostRequest.get().userId()).isEqualTo("regular-user");
+        }
+
         // Sprint 2 mutations on /api/reviews/** and /api/shares/** require valid JWT and route to post-service
         webTestClient.patch().uri("/api/reviews/rev-42")
                 .contentType(MediaType.APPLICATION_JSON)
