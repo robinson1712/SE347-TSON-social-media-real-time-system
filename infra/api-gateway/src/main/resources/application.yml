@@ -121,7 +121,8 @@ spring:
         - id: fanpage-service
           uri: lb://FANPAGE-SERVICE
           predicates:
-            - Path=/api/pages/**
+            # PB-47: platform-admin ownership transfer and dispute APIs (ADMIN role enforced by fanpage-service).
+            - Path=/api/pages/**,/api/admin/pages/**,/api/admin/fanpage-disputes/**,/api/admin/fanpage-disputes
           filters:
             - name: RequestRateLimiter
               args:

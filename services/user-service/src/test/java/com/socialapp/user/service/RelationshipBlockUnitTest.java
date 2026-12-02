@@ -102,8 +102,6 @@ class RelationshipBlockUnitTest {
     @Test
     void status_whenBlocked_returnsFollowingFalseWithoutTrustingStaleFollow() {
         when(blockRepository.existsEitherDirection("user-1", "user-2")).thenReturn(true);
-        when(followRepository.countByFolloweeId("user-2")).thenReturn(0L);
-        when(followRepository.countByFollowerId("user-2")).thenReturn(0L);
 
         FollowStatusResponse status = followService.status("user-1", "user-2");
 

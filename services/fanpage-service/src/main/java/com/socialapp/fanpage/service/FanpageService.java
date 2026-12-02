@@ -188,7 +188,22 @@ public class FanpageService {
         pageAdminRepository.delete(admin);
     }
 
+    /**
+     * Who follows a Fanpage is visible to the people managing it and to platform admins only;
+     * other services read it through {@link #followersForService}.
+     */
     public Page<PageFollower> listFollowers(String pageId, Pageable pageable) {
+        String userId = requireUserId();
+        List<String> roles = CurrentUserContext.getRoles();
+        boolean platformAdmin = roles != null && roles.contains("ADMIN");
+        if (!platformAdmin && pageAdminRepository.findByPageIdAndUserId(pageId, userId).isEmpty()) {
+            throw new ForbiddenException("Only managers of this page may see its followers");
+        }
+        return pageFollowerRepository.findByPageId(pageId, pageable);
+    }
+
+    /** Service-to-service only (feed fan-out); no caller identity is involved. */
+    public Page<PageFollower> followersForService(String pageId, Pageable pageable) {
         return pageFollowerRepository.findByPageId(pageId, pageable);
     }
 

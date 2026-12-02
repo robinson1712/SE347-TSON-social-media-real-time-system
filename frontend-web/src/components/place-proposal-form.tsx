@@ -75,10 +75,23 @@ export function PlaceProposalForm() {
     } catch (failure) {
       if (failure instanceof SessionChangedError) {
         reportSessionInterruption();
+      } else if (failure instanceof ApiError) {
+        if (failure.status === 409 && (failure.code === "IDEMPOTENCY_KEY_REUSED" || /idempotency/i.test(failure.message))) {
+          lastAttempt.current = null;
+        }
+        if (failure.status === 422) {
+          setError("Đề xuất chưa hợp lệ. Kiểm tra ảnh, danh mục và vị trí rồi thử lại.");
+        } else if (failure.status === 400) {
+          setError(failure.message || "Thông tin đề xuất chưa hợp lệ (HTTP 400). Dữ liệu đã nhập vẫn được giữ lại.");
+        } else if (failure.status === 403) {
+          setError("Bạn không có quyền gửi đề xuất địa điểm này (HTTP 403). Dữ liệu đã nhập vẫn được giữ lại.");
+        } else if (failure.status === 409) {
+          setError(failure.message || "Đề xuất xung đột với trạng thái hiện tại (HTTP 409). Hãy kiểm tra lại rồi gửi lại.");
+        } else {
+          setError(failure.message || "Không gửi được đề xuất. Hãy thử lại.");
+        }
       } else {
-        setError(failure instanceof ApiError && failure.status === 422
-          ? "Đề xuất chưa hợp lệ. Kiểm tra ảnh, danh mục và vị trí rồi thử lại."
-          : failure instanceof Error ? failure.message : "Không gửi được đề xuất. Hãy thử lại.");
+        setError(failure instanceof Error ? failure.message : "Không gửi được đề xuất. Hãy thử lại.");
       }
     } finally {
       inFlight.current = false;
@@ -87,14 +100,14 @@ export function PlaceProposalForm() {
   }
 
   return (
-    <section lang="vi" className="mx-auto grid w-full max-w-2xl gap-5">
+    <section lang="vi" className="mx-auto grid w-full min-w-0 max-w-2xl gap-5">
       <h1 className="text-2xl font-semibold leading-tight md:text-3xl">Đề xuất địa điểm</h1>
       {saved ? (
         <p role="status" id="proposal-saved" className="rounded-md border border-border bg-muted/40 p-4">
           Đã gửi đề xuất. Địa điểm đang chờ quản trị viên duyệt.
         </p>
       ) : (
-        <form id="place-proposal-form" onSubmit={submit} className="grid gap-5" aria-busy={busy}>
+        <form id="place-proposal-form" onSubmit={submit} className="grid min-w-0 gap-5" aria-busy={busy}>
           <fieldset className="grid min-w-0 gap-4" disabled={busy}>
             <label className="grid gap-2 font-medium" htmlFor="proposal-name">
               Tên địa điểm

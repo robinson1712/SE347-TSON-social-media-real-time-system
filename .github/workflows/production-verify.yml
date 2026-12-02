@@ -1,0 +1,72 @@
+name: Production verification
+
+# Chạy tay sau khi VM production đã nhận bản mới (PB-42 AC2, AC3, AC5).
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: SHA 40 ký tự của bản vừa triển khai
+        required: true
+      write_smoke:
+        description: Đăng nhập tài khoản demo, tải ảnh và tạo một SHARE thử
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-verification
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    env:
+      ORIGIN: https://${{ vars.AZURE_BACKEND_HOST }}
+      ALLOWED_ORIGIN: ${{ vars.AZURE_PAGES_ORIGIN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Check settings
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'expected_sha phải là SHA đầy đủ.'; exit 1; }
+          [[ "$ORIGIN" =~ ^https://[a-z0-9.-]+$ ]] || { echo 'Đặt biến AZURE_BACKEND_HOST cho environment production.'; exit 1; }
+
+      - name: Secrets, internal routes, TLS and CORS
+        run: |
+          python infra/azure/production_exposure_check.py --repo . --origin "$ORIGIN" \
+            --allowed-origin "$ALLOWED_ORIGIN" --output "$RUNNER_TEMP/exposure.json"
+
+      - name: Production smoke
+        if: always()
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          WRITE_SMOKE: ${{ inputs.write_smoke }}
+          SMOKE_EMAIL: ${{ secrets.SMOKE_EMAIL }}
+          SMOKE_PASSWORD: ${{ secrets.SMOKE_PASSWORD }}
+        run: |
+          args=("$ORIGIN" --expected-sha "$EXPECTED_SHA" --output "$RUNNER_TEMP/smoke.json")
+          if [ "$WRITE_SMOKE" = "true" ]; then args+=(--write); fi
+          python infra/azure/production_smoke.py "${args[@]}"
+
+      - name: Keep evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-verification-${{ inputs.expected_sha }}
+          path: |
+            ${{ runner.temp }}/exposure.json
+            ${{ runner.temp }}/smoke.json
+          if-no-files-found: warn
+          retention-days: 30

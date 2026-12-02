@@ -39,10 +39,7 @@ public class ActuatorAccessWebFilter implements WebFilter, Ordered {
         }
 
         ServerHttpRequest strippedRequest = exchange.getRequest().mutate()
-                .headers(headers -> {
-                    headers.remove("X-User-Id");
-                    headers.remove("X-User-Roles");
-                })
+                .headers(JwtAuthenticationFilter::stripTrustedHeaders)
                 .build();
         ServerWebExchange sanitizedExchange = exchange.mutate().request(strippedRequest).build();
 

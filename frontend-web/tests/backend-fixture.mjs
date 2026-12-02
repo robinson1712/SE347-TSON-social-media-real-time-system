@@ -275,9 +275,11 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       if (method === 'GET' && !match[2] && post.postType) {
         // Place-linked read contract (PB-02/PB-28): pending Posts are owner-only; FRIENDS & Block enforced.
         valid(post.authorId === actor || (post.publishStatus === 'PUBLISHED' && canReadPost(post, actor)), 'Post not found', 404);
+        const linkedPlace = post.placeId ? state.places.find(p => p.id === post.placeId) : null;
+        const interactive = Boolean(actor) && (!linkedPlace || ['ACTIVE', 'TEMPORARILY_CLOSED'].includes(linkedPlace.businessStatus || 'ACTIVE'));
         return { postId: post.id, postType: post.postType, author: { id: post.authorId }, visibility: post.privacy, placeId: post.placeId || undefined,
           placeProposalId: post.placeProposalId || undefined, publishStatus: post.publishStatus,
-          ...(post.publishStatus === 'PUBLISHED' ? { publishedAt: post.publishedAt || post.createdAt, accessMode: 'FULL' } : { accessMode: 'OWNER_STATE' }),
+          ...(post.publishStatus === 'PUBLISHED' ? { publishedAt: post.publishedAt || post.createdAt, accessMode: 'FULL', permissions: { canViewAuthor: true, canReact: interactive, canComment: interactive, canRate: interactive && post.postType === 'REVIEW' && post.authorId !== actor } } : { accessMode: 'OWNER_STATE' }),
           ...(post.discardReason ? { discardReason: post.discardReason } : {}),
           ...(post.discardRetryAt ? { retryAt: post.discardRetryAt } : {}),
           version: post.version || 1,
@@ -466,7 +468,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
     res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,Idempotency-Key'); res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
     if (method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
-    const reply = (status, data, success = true, code, details) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(success ? { success: true, message: 'OK', ...(data == null ? {} : { data }), timestamp: stamp() } : { success: false, message: data, ...(code ? { code } : {}), ...(details ? { details } : {}), timestamp: stamp() })); };
+    const reply = (status, data, success = true, code, details, errors) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(success ? { success: true, message: 'OK', ...(data == null ? {} : { data }), timestamp: stamp() } : { success: false, message: data, ...(code ? { code } : {}), ...(details ? { details } : {}), ...(errors ? { errors } : {}), timestamp: stamp() })); };
     let body = {}, entry;
     try {
       const chunks = []; for await (const chunk of req) chunks.push(chunk); const raw = Buffer.concat(chunks);
@@ -531,7 +533,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       const failIndex = failures.findIndex(f => f.method === method && f.path === path);
       // dropAfterCommit: the write is applied, then the connection is cut before any response (lost response).
       const dropAfterCommit = failIndex !== -1 && failures[failIndex].dropAfterCommit ? failures.splice(failIndex, 1)[0] : null;
-      if (failIndex !== -1 && !dropAfterCommit) { const failure = failures.splice(failIndex, 1)[0]; throw Object.assign(new Error(failure.message || 'Lỗi backend kiểm thử'), { status: failure.status || 500, code: failure.code, details: failure.details }); }
+      if (failIndex !== -1 && !dropAfterCommit) { const failure = failures.splice(failIndex, 1)[0]; throw Object.assign(new Error(failure.message || 'Lỗi backend kiểm thử'), { status: failure.status || 500, code: failure.code, details: failure.details, errors: failure.errors }); }
       if (path === '/api/auth/password-reset/request' && method === 'POST') {
         if (fixturePasswords.has(body.email) && !resetRequests.has(body.email)) resetRequests.set(body.email, { attempts: 0, used: false });
         entry.status = 202; reply(202, null); return;
@@ -561,6 +563,15 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       if (path === '/api/auth/refresh' && method === 'POST') { valid(['refresh-user-1', 'refresh-user-2', 'refresh-user-3', 'refresh-admin-1'].includes(body.refreshToken), 'Invalid refresh token', 401); entry.status = 200; reply(200, { accessToken: body.refreshToken.replace('refresh-', 'access-') }); return; }
       if (path === '/api/auth/logout' && method === 'POST') { entry.status = 200; reply(200, null); return; }
       const token = req.headers.authorization?.replace(/^Bearer /, '');
+      if (method === 'GET' && path === '/api/places/areas') {
+        reply(200, [{ id: 'district-1', name: 'Quận 1' },
+          { id: 'area-long', name: 'KhuVucKhongKhoangTrang_' + 'A'.repeat(100) }]);
+        return;
+      }
+      if (method === 'GET' && path === '/api/places/amenities') {
+        reply(200, [{ id: 'wifi', name: 'Wi-Fi' }]);
+        return;
+      }
       if (method === 'GET' && path === '/api/categories') {
         valid(!token || validTokens.includes(token), 'Invalid access token', 401);
         entry.status = 200; reply(200, fixtureCategories); return;
@@ -602,10 +613,11 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         const viewer = viewerId || 'guest';
         entry.viewer = viewer;
         const placeRead = publicPlace[2];
-        const projectPlacePost = p => {
+        const projectPlacePost = (p, placeStatus = 'ACTIVE') => {
           const isOwner = Boolean(viewerId && viewerId === p.authorId);
           if (!isOwner && viewerId && isBlocked(viewerId, p.authorId)) return [];
           const fullVisible = isOwner || p.privacy === 'PUBLIC' || (p.privacy === 'FRIENDS' && Boolean(viewerId && friends(p.authorId).includes(viewerId)));
+          const interactive = Boolean(viewerId) && ['ACTIVE', 'TEMPORARILY_CLOSED'].includes(placeStatus || 'ACTIVE');
           if (fullVisible) {
             const authorProfile = state.profiles.find(u => u.id === p.authorId);
             return [{
@@ -614,7 +626,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
               authorId: p.authorId,
               author: { id: p.authorId, displayName: authorProfile?.fullName || p.authorId },
               content: p.content, mediaUrls: p.mediaUrls || [],
-              permissions: { canViewAuthor: true, canReact: Boolean(viewerId), canComment: Boolean(viewerId), canRate: false },
+              permissions: { canViewAuthor: true, canReact: interactive, canComment: interactive, canRate: false },
             }];
           }
           if (p.postType === 'REVIEW' && p.privacy === 'FRIENDS') {
@@ -637,7 +649,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
           const review = { postId: 'review-test', postType: 'REVIEW', content: 'Đánh giá từ dữ liệu ứng dụng' };
           const livePlacePosts = state.posts
             .filter(p => p.placeId === 'place-test' && p.publishStatus === 'PUBLISHED')
-            .flatMap(projectPlacePost);
+            .flatMap(p => projectPlacePost(p, detail?.businessStatus));
           const liveReviews = livePlacePosts.filter(p => p.postType === 'REVIEW');
           const liveShares = livePlacePosts.filter(p => p.postType === 'SHARE');
           const shares = [...liveShares, ...Array.from({ length: 20 }, (_, i) => ({ postId: String(i), postType: 'SHARE' }))];
@@ -659,7 +671,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         }
         const placePosts = state.posts
           .filter(p => p.placeId === placeId && p.publishStatus === 'PUBLISHED')
-          .flatMap(projectPlacePost);
+          .flatMap(p => projectPlacePost(p, detail.businessStatus));
         if (placeRead === 'posts') {
           const wantedType = url.searchParams.get('postType');
           const filtered = wantedType ? placePosts.filter(p => p.postType === wantedType) : placePosts;
@@ -910,7 +922,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       const data = dispatch(method, path, url.searchParams, body, actor);
       entry.status = method === 'POST' && ['/api/posts', '/api/comments', '/api/chat/conversations', '/api/moderation/reports'].includes(path) ? 201 : 200;
       if (/^\/api\/users\/[^/]+\/friend-ids$/.test(path)) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); } else reply(entry.status, data);
-    } catch (error) { if (entry) entry.status = error.status || 500; reply(error.status || 500, error.message, false, error.code, error.details); }
+    } catch (error) { if (entry) entry.status = error.status || 500; reply(error.status || 500, error.message, false, error.code, error.details, error.errors); }
   });
   const ws = new WebSocketServer({ noServer: true, handleProtocols: protocols => protocols.has('v12.stomp') ? 'v12.stomp' : false });
   server.on('upgrade', (req, socket, head) => {

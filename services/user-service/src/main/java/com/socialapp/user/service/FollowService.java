@@ -60,9 +60,13 @@ public class FollowService {
         // thing to surface (per the requested design: follow notifies, unfollow doesn't).
     }
 
+    /** Across a Block (either direction) nothing about the other account is shown, counts included. */
     public FollowStatusResponse status(String currentUserId, String targetId) {
+        if (currentUserId != null && !currentUserId.equals(targetId)
+                && blockRepository.existsEitherDirection(currentUserId, targetId)) {
+            return new FollowStatusResponse(false, 0, 0);
+        }
         boolean following = currentUserId != null
-                && !blockRepository.existsEitherDirection(currentUserId, targetId)
                 && followRepository.existsByFollowerIdAndFolloweeId(currentUserId, targetId);
         long followerCount = followRepository.countByFolloweeId(targetId);
         long followingCount = followRepository.countByFollowerId(targetId);

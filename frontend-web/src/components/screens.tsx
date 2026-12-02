@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/dialog";
 import { assetUrl } from "@/lib/adapters";
 import { ApiError } from "@/lib/api-client";
+import { resolveChatTarget } from "@/lib/ui-guards";
 import type { Person } from "@/lib/types";
 
 const path = (page: string, value = "") =>
@@ -41,12 +42,26 @@ const matches = (text: string, query: string) =>
 function useAsyncAction() {
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
-  const run = useCallback(async (key: string, action: () => Promise<unknown>) => {
+  const pendingRef = useRef(false);
+  const activeToken = useRef(0);
+  const run = useCallback(async (key: string, action: () => Promise<unknown>, options?: { replace?: boolean }) => {
+    if (pendingRef.current && !options?.replace) return;
+    const token = ++activeToken.current;
+    pendingRef.current = true;
     setPending(key);
     setError("");
     try { await action(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Please try again."); }
-    finally { setPending(""); }
+    catch (cause) {
+      if (activeToken.current === token) {
+        setError(cause instanceof Error ? cause.message : "Please try again.");
+      }
+    }
+    finally {
+      if (activeToken.current === token) {
+        pendingRef.current = false;
+        setPending("");
+      }
+    }
   }, []);
   return { pending, error, run };
 }
@@ -232,11 +247,12 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
     sendMessage,
     messageDrafts,
     setMessageDrafts,
-    loadProfile,
     searchPeople,
     chatRequests,
     chatAccess,
     pageContacts,
+    blocked,
+    relationships,
     sendChatRequest,
     decideChatRequest,
     setToast,
@@ -260,25 +276,36 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
   const history = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const pickerTrigger = useRef<HTMLButtonElement>(null);
-  const person = requestId ? undefined : contactOf(name);
-  const isPage = !!person && !!pageContacts[person.id] && !people.some((item) => item.id === person.id);
+  const resolved = resolveChatTarget({
+    name,
+    requestId,
+    selfId: self.id,
+    people,
+    pageContacts,
+    conversations,
+    chatAccess,
+    blocked,
+    relationships,
+  });
+  const person = resolved.kind === "contact" || resolved.kind === "blocked-anonymous" ? resolved.person : undefined;
+  const isPage = resolved.kind === "contact" && resolved.isPage;
+  const anonymousBlocked = resolved.kind === "blocked-anonymous";
   const chat = person ? conversations[person.id] : undefined;
-  const access = person ? chatAccess[person.id] : undefined;
-  const outgoingRequest = person ? pendingRequestTo(chatRequests, person.id) : undefined;
-  const incomingRequest = person ? pendingRequestFrom(chatRequests, person.id) : undefined;
-  const locked = access === "request" || access === "blocked";
-  const pageContact = !!pageContacts[name];
+  const access = resolved.kind === "contact" || resolved.kind === "blocked-anonymous"
+    ? (resolved.access ?? (anonymousBlocked ? "blocked" : undefined))
+    : undefined;
+  const outgoingRequest = person && !anonymousBlocked ? pendingRequestTo(chatRequests, person.id) : undefined;
+  const incomingRequest = person && !anonymousBlocked ? pendingRequestFrom(chatRequests, person.id) : undefined;
+  const locked = anonymousBlocked || access === "request" || access === "blocked";
 
   useEffect(() => {
     if (!name || name === self.id || name.startsWith("requests/")) return;
-    // Wait for the first data load: until pageContacts is filled, a Fanpage id looks like a user id.
+    // Wait for the first data load so pageContacts and existing conversations are hydrated first.
     if (loading) return;
     void run("conversation", async () => {
-      // A Fanpage is not a user profile; its conversation is already known from the list.
-      if (!pageContact) await loadProfile(name);
       await openConversation(name);
-    });
-  }, [name, self.id, loading, pageContact, loadProfile, openConversation, run]);
+    }, { replace: true });
+  }, [name, self.id, loading, openConversation, run]);
   useEffect(() => {
     if (!pickerOpen || !pickerQuery.trim()) return;
     const timer = setTimeout(() => { void searchPeople(pickerQuery).catch(() => {}); }, 300);
@@ -327,19 +354,19 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
             value={query}
             onChange={setQuery}
           />
-          {visible.map(([name, conversation]) => {
-            const contact = contactOf(name);
+          {visible.map(([id, conversation]) => {
+            const contact = contactOf(id);
             return (
               <Link
-                key={name}
+                key={id}
                 data-search-item
-                className={`conversation${name === person?.id ? " selected" : ""}`}
-                aria-current={name === person?.id ? "page" : undefined}
-                href={path("messages", name)}
+                className={`conversation${id === person?.id ? " selected" : ""}`}
+                aria-current={id === person?.id ? "page" : undefined}
+                href={path("messages", id)}
               >
                 {contact && <Avatar person={contact} />}
                 <div className="row-copy">
-                  <strong>{contact?.name || "Conversation"}</strong>
+                  <strong>{contact?.name || "Người dùng không khả dụng"}</strong>
                   <p>
                     {conversation.messages.at(-1)?.text ||
                       "Start a conversation"}
@@ -463,8 +490,8 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
                   ←
                 </Link>
                 <Avatar person={person} />
-                <div>
-                  {isPage ? (
+                <div className="min-w-0 flex-1">
+                  {isPage || anonymousBlocked ? (
                     <strong>{person.name}</strong>
                   ) : (
                     <Link
@@ -474,7 +501,13 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
                       {person.name}
                     </Link>
                   )}
-                  <p className="muted">{isPage ? "Fanpage conversation" : "Personal conversation"}</p>
+                  <p className="muted">
+                    {isPage
+                      ? "Fanpage conversation"
+                      : anonymousBlocked || access === "blocked"
+                        ? "Cuộc trò chuyện chỉ đọc · Đã bị chặn"
+                        : "Personal conversation"}
+                  </p>
                 </div>
               </header>
               <div
@@ -580,11 +613,19 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
           ) : (
             <div className="chat-placeholder">
               <Empty
-                title={name ? "Conversation not found" : "Your conversations"}
+                title={
+                  name && (loading || action.pending === "conversation")
+                    ? "Loading conversation…"
+                    : name
+                      ? "Conversation not found"
+                      : "Your conversations"
+                }
               >
-                {name
-                  ? "Choose someone from your conversations or start a new message."
-                  : "Choose a conversation or start a new message."}
+                {name && (loading || action.pending === "conversation")
+                  ? "Đang đồng bộ cuộc trò chuyện từ server."
+                  : name
+                    ? "Choose someone from your conversations or start a new message."
+                    : "Choose a conversation or start a new message."}
               </Empty>
               <Button
                 type="button"
@@ -962,6 +1003,7 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
     status: "ready" | "blocked" | "not-found" | "error";
   } | null>(null);
   const profileStatus = loadedProfile?.id === profileId ? loadedProfile.status : "loading";
+  const [profileRetry, setProfileRetry] = useState(0);
   useEffect(() => {
     if (!profileId) return;
     let active = true;
@@ -980,9 +1022,9 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
         }
         throw cause;
       }
-    });
+    }, { replace: true });
     return () => { active = false; };
-  }, [profileId, loadProfile, run]);
+  }, [profileId, profileRetry, loadProfile, run]);
   const [tab, setTab] = useState("posts");
   const contentMotion = useAnimationControls();
   const previousTab = useRef(tab);
@@ -1002,34 +1044,39 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
   useEffect(() => {
     if (profileId && profileId !== self.id) void syncRelationship(profileId).catch(() => {});
   }, [profileId, self.id, syncRelationship]);
+  const person = people.find((person) => person.id === profileId);
+  const isSelf = person?.id === self.id;
+  const effectiveTab = !isSelf && tab === "saved" ? "posts" : tab;
   useEffect(() => {
-    if (previousTab.current === tab) return;
-    previousTab.current = tab;
+    if (previousTab.current === effectiveTab) return;
+    previousTab.current = effectiveTab;
     void contentMotion.start({
       opacity: [0.96, 1],
       y: [4, 0],
       transition: { duration: 0.24, ease: [0.2, 0.8, 0.2, 1] },
     });
-  }, [contentMotion, tab]);
-  const person = people.find((person) => person.id === profileId);
-  const isSelf = person?.id === self.id;
+  }, [contentMotion, effectiveTab]);
   useEffect(() => {
-    if (isSelf && tab === "saved") {
-      void run("saved", loadSavedPosts);
+    if (isSelf && effectiveTab === "saved") {
+      void run("saved", loadSavedPosts, { replace: true });
     }
-  }, [isSelf, tab, loadSavedPosts, run]);
+  }, [isSelf, effectiveTab, loadSavedPosts, run]);
   const ownPosts =
     isSelf || profileStatus === "ready"
-      ? posts.filter((post) => post.authorId === person?.id)
+      ? posts.filter(
+          (post) =>
+            post.authorId === person?.id &&
+            canViewPostByRelationship(post, self.id, friends, blocked, relationships),
+        )
       : [];
   const list =
-    tab === "saved" && isSelf
+    effectiveTab === "saved" && isSelf
       ? selectVisibleSavedPosts(
           saved,
           posts,
           (post) => canViewPostByRelationship(post, self.id, friends, blocked, relationships),
         )
-      : ownPosts.filter((post) => canViewPostByRelationship(post, self.id, friends, blocked, relationships));
+      : ownPosts;
   const iBlocked = !!person && blocked.includes(person.id);
   const relationBlocked = !!person && !isSelf && isBlockedRelation(person.id, blocked, relationships);
   const isFriend = !!person && !isSelf && isAcceptedFriend(person.id, friends, blocked, relationships);
@@ -1086,7 +1133,7 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
             <div className="profile-heading">
               <div className="min-w-0">
                 <h2>{person.name}</h2>
-                <span className="muted">
+                <span className="muted break-all">
                   @
                   {person.name.toLowerCase().replaceAll(" ", "")}
                 </span>
@@ -1279,8 +1326,8 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
                 variant="ghost"
                 data-action="profile-tab"
                 data-value={value}
-                className={`tab-link h-auto rounded-none px-0${tab === value ? " active" : ""}`}
-                aria-pressed={tab === value}
+                className={`tab-link h-auto rounded-none px-0${effectiveTab === value ? " active" : ""}`}
+                aria-pressed={effectiveTab === value}
                 onClick={() => setTab(value)}
               >
                 {label}
@@ -1289,7 +1336,7 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
           </nav>
           <ActionFeedback {...action} />
           <motion.div id="profilePosts" animate={contentMotion}>
-            {tab === "photos" ? (
+            {effectiveTab === "photos" ? (
               photos.length ? (
                 <MediaGrid items={photos} />
               ) : (
@@ -1300,7 +1347,7 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
             ) : list.length ? (
               <>
                 {list.map((post) => <PostCard key={post.id} post={post} />)}
-                {tab === "saved" && isSelf && hasMoreSaved && (
+                {effectiveTab === "saved" && isSelf && hasMoreSaved && (
                   <div className="mt-4 flex justify-center">
                     <Button
                       type="button"
@@ -1314,7 +1361,7 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
                   </div>
                 )}
               </>
-            ) : tab === "saved" ? (
+            ) : effectiveTab === "saved" ? (
               action.error ? (
                 <div className="empty-state" role="alert" data-testid="profile-saved-error">
                   <p>{action.error}</p>
@@ -1346,10 +1393,29 @@ export function ProfileScreen({ name = "" }: { name?: string }) {
       ) : (
         <>
           <ActionFeedback {...action} />
-          <Empty title={action.pending ? "Loading profile…" : "Profile not found"}>Find more people in Friends.</Empty>
-          <Link className="text-link" href="/friends">
-            Discover people →
-          </Link>
+          <Empty
+            title={
+              action.pending || profileStatus === "loading"
+                ? "Loading profile…"
+                : profileStatus === "error"
+                  ? "Không tải được hồ sơ"
+                  : "Profile not found"
+            }
+          >
+            {profileStatus === "error"
+              ? "Đã xảy ra lỗi khi tải dữ liệu hồ sơ từ server."
+              : "Find more people in Friends."}
+          </Empty>
+          <div className="row-actions">
+            {profileStatus === "error" && (
+              <Button type="button" variant="outline" onClick={() => setProfileRetry((v) => v + 1)}>
+                Thử lại
+              </Button>
+            )}
+            <Link className="text-link" href="/friends">
+              Discover people →
+            </Link>
+          </div>
         </>
       )}
     </Screen>

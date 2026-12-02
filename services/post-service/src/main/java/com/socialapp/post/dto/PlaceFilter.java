@@ -12,12 +12,22 @@ import java.util.List;
  *   <li>{@code amenityIds}: amenities declared for the Place ({@code place_declared_amenities}), never inferred
  *       from attribute scores or REVIEW content.</li>
  * </ul>
- * Price and area filters are P1 (PB-67) and deliberately absent.
+ *   <li>{@code minPriceLevel}/{@code maxPriceLevel} (PB-67): inclusive price band 1–4 on {@code places.price_level};
+ *       a Place without a declared price level never matches a price band;</li>
+ *   <li>{@code areaId} (PB-67): a declared area on {@code places.area_id}; never inferred from GPS.</li>
+ * </ul>
+ * All groups combine with AND.
  */
-public record PlaceFilter(String categoryId, Double minRating, List<String> attributeIds, List<String> amenityIds) {
+public record PlaceFilter(String categoryId, Double minRating, List<String> attributeIds, List<String> amenityIds,
+                          Integer minPriceLevel, Integer maxPriceLevel, String areaId) {
     public PlaceFilter {
         attributeIds = attributeIds == null ? List.of() : List.copyOf(attributeIds);
         amenityIds = amenityIds == null ? List.of() : List.copyOf(amenityIds);
+    }
+
+    /** The P0 filter set (PB-26): no price band or area. */
+    public PlaceFilter(String categoryId, Double minRating, List<String> attributeIds, List<String> amenityIds) {
+        this(categoryId, minRating, attributeIds, amenityIds, null, null, null);
     }
 
     public static PlaceFilter category(String categoryId) {

@@ -299,7 +299,28 @@ public class PlaceLinkedPostService {
         if ("REVIEW".equals(row.get("post_type"))) {
             result.put("review", Map.of("authorScore", row.get("author_score"), "attributes", posts.attributes(id)));
         }
+        if ("PROMOTION".equals(row.get("post_type"))) {
+            // PB-48 AC2/AC3: the publisher is the Fanpage, not the manager's account, and an ended promotion says so.
+            posts.promotion(id).ifPresent(promotion -> {
+                Instant startsAt = instantOrNull(promotion.get("starts_at"));
+                Instant endsAt = instantOrNull(promotion.get("ends_at"));
+                Instant expiredAt = instantOrNull(promotion.get("expired_at"));
+                result.put("author", Map.of("id", promotion.get("fanpage_id"), "type", "FANPAGE"));
+                var details = new LinkedHashMap<String, Object>();
+                details.put("fanpageId", promotion.get("fanpage_id"));
+                details.put("kind", promotion.get("kind"));
+                details.put("startsAt", startsAt == null ? null : startsAt.toString());
+                details.put("endsAt", endsAt == null ? null : endsAt.toString());
+                details.put("status", FanpagePromotionService.status(clock.instant(), startsAt, endsAt, expiredAt));
+                result.put("promotion", details);
+            });
+        }
         return mapper.valueToTree(result);
+    }
+
+    private static Instant instantOrNull(Object value) {
+        if (value == null) return null;
+        return value instanceof java.sql.Timestamp timestamp ? timestamp.toInstant() : (Instant) value;
     }
 
     private Map<String, Object> ownerState(Map<String, Object> row) {

@@ -26,6 +26,12 @@ public class InternalRelationshipController {
         return friendships.relationshipAccess(authorId, viewerId);
     }
 
+    /** Friend ids of {@code id}, for audience and visibility checks in other services. */
+    @GetMapping("/{id}/friend-ids")
+    public List<String> friendIds(@PathVariable String id) {
+        return friendships.friendIds(id);
+    }
+
     /** Followers of {@code id} that may receive its PUBLIC posts in their feed. */
     @GetMapping("/{id}/follower-ids")
     public List<String> followerIds(@PathVariable String id) {

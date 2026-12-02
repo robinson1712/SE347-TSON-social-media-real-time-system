@@ -62,11 +62,26 @@ export type Post = {
   audience?: string;
   own?: boolean;
   /** PB-16 / PB-17 place-linked fields; absent on legacy Posts. */
-  postType?: "SHARE" | "REVIEW";
+  postType?: "SHARE" | "REVIEW" | "PROMOTION";
   placeId?: string;
   score?: number;
   version?: number;
   reviewAttributes?: ReviewAttributeAnswer[];
+  /** PB-48: publisher Fanpage and running state of a PROMOTION post. */
+  promotion?: { fanpageId: string; kind: "PROMOTION" | "OFFER" | "EVENT"; status: "ACTIVE" | "SCHEDULED" | "EXPIRED" };
+  /** PB-41 AC3: DTO access/permission metadata propagated from backend. */
+  accessMode?: "FULL" | "OWNER_STATE" | "ANONYMOUS_READ_ONLY";
+  authorDisplay?: string;
+  publishStatus?: string;
+  discardReason?: string;
+  retryAt?: string;
+  permissions?: {
+    canViewAuthor: boolean;
+    canReact: boolean;
+    canComment: boolean;
+    canRate: boolean;
+  };
+  placeBusinessStatus?: string;
 };
 export type Preview = Attachment & { layoutId?: string };
 export type ComposerDraft = {

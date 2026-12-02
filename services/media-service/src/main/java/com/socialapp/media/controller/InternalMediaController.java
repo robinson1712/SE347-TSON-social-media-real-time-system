@@ -21,7 +21,7 @@ public class InternalMediaController {
 
     @GetMapping("/{id}")
     public ResponseEntity<ApiResponse<MediaFileResponse>> getById(@PathVariable String id) {
-        return ResponseEntity.ok(ApiResponse.success(mediaService.get(id)));
+        return ResponseEntity.ok(ApiResponse.success(mediaService.getInternal(id)));
     }
 
     @GetMapping("/by-url")

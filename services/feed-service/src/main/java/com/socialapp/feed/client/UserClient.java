@@ -10,7 +10,7 @@ import java.util.List;
 @FeignClient(name = "user-service", fallbackFactory = UserClientFallbackFactory.class)
 public interface UserClient {
 
-    @GetMapping("/api/users/{id}/friend-ids")
+    @GetMapping("/internal/users/{id}/friend-ids")
     List<String> getFriendIds(@PathVariable("id") String id);
 
     /** Users following {@code id} (block pairs excluded) — audience for its PUBLIC posts. */

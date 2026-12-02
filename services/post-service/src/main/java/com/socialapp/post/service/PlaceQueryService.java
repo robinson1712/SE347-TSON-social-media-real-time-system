@@ -35,6 +35,10 @@ public class PlaceQueryService {
         return places.categories();
     }
 
+    public List<com.socialapp.post.dto.AreaResponse> areas() {
+        return places.areas();
+    }
+
     public List<AttributeResponse> attributesByCategory(String categoryId) {
         if (categoryId == null || categoryId.isBlank() || categoryId.length() > 255) {
             throw new BadRequestException("Invalid category ID");
@@ -89,8 +93,29 @@ public class PlaceQueryService {
         if (!places.unknownAmenities(filter.amenityIds()).isEmpty()) {
             throw new BadRequestException("Unknown amenity ID");
         }
+        validatePriceBand(filter.minPriceLevel(), filter.maxPriceLevel());
+        String areaId = filter.areaId();
+        if (areaId != null && (areaId.isBlank() || areaId.length() > 64)) {
+            throw new BadRequestException("Invalid area ID");
+        }
+        if (areaId != null && !places.areaExists(areaId)) {
+            throw new BadRequestException("Unknown area ID");
+        }
         return PageResponse.from(places.searchVisible(query == null ? null : query.strip(), filter,
                 PageRequest.of(page, size)));
+    }
+
+    /** PB-67: price levels run from 1 (cheapest) to 4; a band must not be inverted. */
+    static void validatePriceBand(Integer minPriceLevel, Integer maxPriceLevel) {
+        if (minPriceLevel != null) validatePriceLevel("minPriceLevel", minPriceLevel);
+        if (maxPriceLevel != null) validatePriceLevel("maxPriceLevel", maxPriceLevel);
+        if (minPriceLevel != null && maxPriceLevel != null && minPriceLevel > maxPriceLevel) {
+            throw new BadRequestException("minPriceLevel must not exceed maxPriceLevel");
+        }
+    }
+
+    static void validatePriceLevel(String name, int level) {
+        if (level < 1 || level > 4) throw new BadRequestException(name + " must be between 1 and 4");
     }
 
     private static void validateIds(String name, List<String> ids, int maxLength) {
@@ -115,7 +140,8 @@ public class PlaceQueryService {
     public PlaceResponse updatePlace(String id, PlacePatchRequest patch) {
         requireAdmin();
         if (patch == null || (patch.name() == null && patch.primaryCategoryId() == null
-                && patch.secondaryCategoryIds() == null && patch.businessStatus() == null && patch.location() == null)) {
+                && patch.secondaryCategoryIds() == null && patch.businessStatus() == null && patch.location() == null
+                && patch.priceLevel() == null && patch.areaId() == null)) {
             throw new BadRequestException("At least one Place field is required");
         }
         if (patch.name() != null && (patch.name().isBlank() || patch.name().strip().length() > 255)) {
@@ -141,6 +167,11 @@ public class PlaceQueryService {
                     && location.latitude() >= -90 && location.latitude() <= 90
                     && location.longitude() >= -180 && location.longitude() <= 180;
             if (!validCoordinates) throw new BadRequestException("Invalid coordinates");
+        }
+        if (patch.priceLevel() != null) validatePriceLevel("priceLevel", patch.priceLevel());
+        if (patch.areaId() != null) {
+            if (patch.areaId().isBlank() || patch.areaId().length() > 64) throw new BadRequestException("Invalid area ID");
+            if (!places.areaExists(patch.areaId())) throw new BadRequestException("Unknown area ID");
         }
         return places.update(id, patch);
     }

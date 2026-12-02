@@ -129,12 +129,11 @@ class UserProfileSecurityMvcTest {
                 .andExpect(jsonPath("$.data.dob").doesNotExist())
                 .andExpect(jsonPath("$.data.readReceiptsEnabled").doesNotExist());
 
+        // Without a viewer the request bypassed api-gateway (which requires a JWT here): nothing is returned.
         CurrentUserContext.clearForTests();
         mvc.perform(get("/api/users/user-a"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.id").value("user-a"))
-                .andExpect(jsonPath("$.data.dob").doesNotExist())
-                .andExpect(jsonPath("$.data.readReceiptsEnabled").doesNotExist());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.data").doesNotExist());
     }
 
     @Test

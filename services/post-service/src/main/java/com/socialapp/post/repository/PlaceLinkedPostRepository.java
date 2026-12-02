@@ -131,6 +131,12 @@ public class PlaceLinkedPostRepository {
         }
     }
 
+    /** PB-48: the Fanpage, kind and window of a PROMOTION post, so the public read shows the Fanpage and expiry. */
+    public Optional<Map<String, Object>> promotion(String postId) {
+        return jdbc.queryForList("select fanpage_id, kind, starts_at, ends_at, expired_at from " + schema
+                + "fanpage_promotions where post_id = ?", postId).stream().findFirst();
+    }
+
     public Optional<Map<String, Object>> find(String id) {
         return jdbc.queryForList("select p.*, r.author_score, coalesce(r.edit_count,p.edit_count) as effective_edits from "
                 + schema + "posts p left join " + schema + "review_data r on r.post_id=p.id where p.id=? and p.post_type is not null", id)

@@ -64,14 +64,13 @@ class UserProfileFollowBlockTest {
     @Test
     void status_blockedViewer_returnsFollowingFalseWithoutThrowing() {
         when(blockRepository.existsEitherDirection("user-b", "user-a")).thenReturn(true);
-        when(followRepository.countByFolloweeId("user-a")).thenReturn(2L);
-        when(followRepository.countByFollowerId("user-a")).thenReturn(1L);
 
         FollowStatusResponse status = followService.status("user-b", "user-a");
 
+        // Across a Block no counts are shown either (PB-40).
         assertThat(status.following()).isFalse();
-        assertThat(status.followerCount()).isEqualTo(2L);
-        assertThat(status.followingCount()).isEqualTo(1L);
+        assertThat(status.followerCount()).isZero();
+        assertThat(status.followingCount()).isZero();
         verify(followRepository, never()).existsByFollowerIdAndFolloweeId(any(), any());
     }
 

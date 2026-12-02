@@ -40,7 +40,12 @@ async def run(browser):
     async with chrome() as stranger:
         await login(browser, "son@example.test")
         await login(stranger, "stranger@example.test")
-        await server_check(lambda state: all(any(e.get("actor") == actor and e.get("command") == "SUBSCRIBE" and e.get("destination") == "/user/queue/chat-requests" for e in state["wsEvents"]) for actor in ("user-1", "user-3")), "both accounts subscribe to chat request updates")
+        subscribed = await server_check(lambda state: all(any(e.get("actor") == actor and e.get("command") == "SUBSCRIBE" and e.get("destination") == "/user/queue/chat-requests" for e in state["wsEvents"]) for actor in ("user-1", "user-3")), "both accounts subscribe to chat request updates")
+        subscriptions_before_navigation = {
+            actor: sum(e.get("actor") == actor and e.get("command") == "SUBSCRIBE"
+                       and e.get("destination") == "/user/queue/chat-requests" for e in subscribed["wsEvents"])
+            for actor in ("user-1", "user-3")
+        }
 
         # AC2 (sender side): without an accepted request the DM flow is not open.
         await navigate(stranger, "/messages/user-1", '[data-testid="chat-access"][data-access="request"]')
@@ -49,6 +54,12 @@ async def run(browser):
         assert status == 403 and body.get("code") == "CHAT_REQUEST_REQUIRED", (status, body)
 
         await navigate(browser, "/messages", '[data-testid="chat-requests"]')
+        # navigate performs a full document load; subscriptions from login are now stale.
+        await server_check(lambda state: all(
+            sum(e.get("actor") == actor and e.get("command") == "SUBSCRIBE"
+                and e.get("destination") == "/user/queue/chat-requests" for e in state["wsEvents"])
+            > subscriptions_before_navigation[actor] for actor in ("user-1", "user-3")),
+            "both navigated pages have fresh chat request subscriptions")
         await click(stranger, SEND_REQUEST)
         await check(stranger, 'Boolean(document.querySelector(\'[data-testid="chat-request-pending"]\'))', "sender sees the request as pending")
         await check(stranger, 'Boolean(document.querySelector(\'[data-testid="chat-request-sent"][data-status="PENDING"]\'))', "sent request is listed separately")
@@ -88,7 +99,7 @@ async def run(browser):
 
         hello = "Chào bạn, cảm ơn đã chấp nhận"
         await input_text(stranger, INPUT, hello)
-        await submit(stranger, FORM)
+        await click(stranger, FORM + ' button[type="submit"]')
         await check(stranger, bubbles(hello, True) + " === 1", "sender sees the delivered message")
         await check(browser, bubbles(hello, False) + " === 1", "recipient gets the message live")
         await check(stranger, f'document.querySelector({json.dumps(INPUT)}).value === ""', "draft clears after delivery")
@@ -99,7 +110,7 @@ async def run(browser):
         connections = sum(e.get("event") == "connected" and e.get("actor") == "user-3" and e.get("endpoint") == "/ws/websocket" for e in control("/__test/state")["wsEvents"])
         refused = "Tin này phải bị từ chối"
         await input_text(stranger, INPUT, refused)
-        await submit(stranger, FORM)
+        await click(stranger, FORM + ' button[type="submit"]')
         await server_check(lambda state: any(e.get("event") == "refused" and e.get("actor") == "user-3" and e.get("code") == "BLOCKED" for e in state["wsEvents"]), "backend refuses the STOMP message")
         await check(stranger, f'document.querySelector({json.dumps(INPUT)}).value === {json.dumps(refused)}', "draft is kept after refusal", timeout=15)
         await check(stranger, '[...document.querySelectorAll("[role=alert]")].some(el => el.textContent.includes("chặn"))', "refusal reason is shown")

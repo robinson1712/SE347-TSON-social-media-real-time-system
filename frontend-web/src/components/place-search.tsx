@@ -7,8 +7,8 @@ import { MapPin, Search, X } from "lucide-react";
 import { api } from "@/lib/api-client";
 import {
   businessStatusLabel, cleanKeyword, EMPTY_PLACE_FILTERS, emptyResultMessage, hasActiveFilters, MIN_RATING_OPTIONS,
-  placeSearchApiPath, placeSearchHref, PLACE_SEARCH_MAX_LENGTH, toggleId, uniquePlaces, withCategory,
-  type PlaceFilters, type PlaceSearchPage,
+  PRICE_LEVEL_OPTIONS, placeSearchApiPath, placeSearchHref, PLACE_SEARCH_MAX_LENGTH, toggleId, uniquePlaces,
+  withCategory, type PlaceFilters, type PlaceSearchPage,
 } from "@/lib/place-search";
 import { useSocial } from "./social-provider";
 import { Button } from "./ui/button";
@@ -16,9 +16,9 @@ import { Input } from "./ui/input";
 
 type Result = { key: string; page?: PlaceSearchPage; failed?: boolean };
 type Option = { id: string; name: string };
-type Catalog = { categories: Option[]; amenities: Option[]; failed?: boolean };
+type Catalog = { categories: Option[]; amenities: Option[]; areas: Option[]; failed?: boolean };
 
-const selectClass = "h-9 rounded-md border border-border bg-background px-2 text-sm";
+const selectClass = "h-9 max-w-full min-w-0 rounded-md border border-border bg-background px-2 text-sm";
 
 export function PlaceSearch({ keyword, page, filters = EMPTY_PLACE_FILTERS }: {
   keyword: string; page: number; filters?: PlaceFilters;
@@ -49,10 +49,11 @@ export function PlaceSearch({ keyword, page, filters = EMPTY_PLACE_FILTERS }: {
     void Promise.all([
       api.request<Option[]>("/api/categories", options),
       api.request<Option[]>("/api/places/amenities", options),
-    ]).then(([categories, amenities]) => {
-      if (!controller.signal.aborted) setCatalog({ categories, amenities });
+      api.request<Option[]>("/api/places/areas", options),
+    ]).then(([categories, amenities, areas]) => {
+      if (!controller.signal.aborted) setCatalog({ categories, amenities, areas });
     }).catch(() => {
-      if (!controller.signal.aborted) setCatalog({ categories: [], amenities: [], failed: true });
+      if (!controller.signal.aborted) setCatalog({ categories: [], amenities: [], areas: [], failed: true });
     });
     return () => controller.abort();
   }, [session]);
@@ -93,24 +94,53 @@ export function PlaceSearch({ keyword, page, filters = EMPTY_PLACE_FILTERS }: {
   const attributes = categoryId ? attributeCatalogs[categoryId] : undefined;
 
   return (
-    <section lang="vi" className="mx-auto grid w-full max-w-2xl gap-5" aria-labelledby="place-search-title">
-      <header className="grid gap-3">
+    <section lang="vi" className="mx-auto grid w-full min-w-0 max-w-2xl gap-5" aria-labelledby="place-search-title">
+      <header className="grid min-w-0 gap-3">
         <h1 id="place-search-title" className="text-2xl font-semibold leading-tight">Tìm địa điểm</h1>
-        <form role="search" className="flex gap-2" onSubmit={submit}>
+        <form role="search" className="flex min-w-0 gap-2" onSubmit={submit}>
           <label htmlFor="place-search-input" className="sr-only">Tên hoặc địa chỉ địa điểm</label>
-          <Input id="place-search-input" type="search" value={draft} maxLength={PLACE_SEARCH_MAX_LENGTH}
+          <Input id="place-search-input" className="min-w-0 flex-1" type="search" value={draft} maxLength={PLACE_SEARCH_MAX_LENGTH}
             placeholder="Tên hoặc địa chỉ, ví dụ: Cà phê Sóc, Lê Lợi" autoComplete="off"
             onChange={event => setDraft(event.target.value)} />
-          <Button id="place-search-submit" type="submit"><Search size={16} aria-hidden="true" /> Tìm</Button>
+          <Button id="place-search-submit" className="shrink-0" type="submit"><Search size={16} aria-hidden="true" /> Tìm</Button>
         </form>
         <p className="text-sm text-muted-foreground">Chỉ tìm theo tên và địa chỉ của từng chi nhánh, không phân biệt dấu và chữ hoa.</p>
       </header>
 
-      <fieldset id="place-filters" className="grid gap-3 rounded-md border border-border p-3">
+      <fieldset id="place-filters" className="grid min-w-0 gap-3 rounded-md border border-border p-3">
         <legend className="px-1 text-sm font-medium">Bộ lọc</legend>
         {catalog?.failed && <p role="alert" className="text-sm text-destructive">Không tải được danh sách bộ lọc.</p>}
-        <div className="flex flex-wrap gap-3">
-          <label className="grid gap-1 text-sm">
+        <div className="flex min-w-0 flex-wrap gap-3">
+          <label className="grid min-w-0 max-w-full gap-1 text-sm [overflow-wrap:anywhere]">
+            <span>Khu vực</span>
+            <select id="place-filter-area" className={selectClass} value={filters.areaId}
+              onChange={event => applyFilters({ ...filters, areaId: event.target.value })}>
+              <option value="">Mọi khu vực</option>
+              {catalog?.areas.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              {filters.areaId && catalog && !catalog.areas.some(item => item.id === filters.areaId) && (
+                <option value={filters.areaId}>{filters.areaId}</option>
+              )}
+            </select>
+          </label>
+          <label className="grid min-w-0 max-w-full gap-1 text-sm [overflow-wrap:anywhere]">
+            <span>Giá từ</span>
+            <select id="place-filter-price-min" className={selectClass}
+              value={filters.minPriceLevel === null ? "" : String(filters.minPriceLevel)}
+              onChange={event => applyFilters({ ...filters, minPriceLevel: event.target.value ? Number(event.target.value) : null })}>
+              <option value="">Mọi mức giá</option>
+              {PRICE_LEVEL_OPTIONS.map(level => <option key={level} value={String(level)}>{"₫".repeat(level)}</option>)}
+            </select>
+          </label>
+          <label className="grid min-w-0 max-w-full gap-1 text-sm [overflow-wrap:anywhere]">
+            <span>Đến</span>
+            <select id="place-filter-price-max" className={selectClass}
+              value={filters.maxPriceLevel === null ? "" : String(filters.maxPriceLevel)}
+              onChange={event => applyFilters({ ...filters, maxPriceLevel: event.target.value ? Number(event.target.value) : null })}>
+              <option value="">Mọi mức giá</option>
+              {PRICE_LEVEL_OPTIONS.map(level => <option key={level} value={String(level)}>{"₫".repeat(level)}</option>)}
+            </select>
+          </label>
+          <label className="grid min-w-0 max-w-full gap-1 text-sm [overflow-wrap:anywhere]">
             <span>Danh mục</span>
             <select id="place-filter-category" className={selectClass} value={categoryId}
               onChange={event => void changeCategory(event.target.value)}>
@@ -121,7 +151,7 @@ export function PlaceSearch({ keyword, page, filters = EMPTY_PLACE_FILTERS }: {
               )}
             </select>
           </label>
-          <label className="grid gap-1 text-sm">
+          <label className="grid min-w-0 max-w-full gap-1 text-sm [overflow-wrap:anywhere]">
             <span>Điểm địa điểm</span>
             <select id="place-filter-rating" className={selectClass}
               value={filters.minRating === null ? "" : String(filters.minRating)}
@@ -195,17 +225,17 @@ export function PlaceSearch({ keyword, page, filters = EMPTY_PLACE_FILTERS }: {
             {current?.page?.totalElements.toLocaleString("vi-VN")} địa điểm{keyword ? ` khớp “${keyword}”` : ""}
             {filtered ? " theo bộ lọc đã chọn" : ""}
           </p>
-          <ul id="place-search-results" className="grid gap-3">
+          <ul id="place-search-results" className="grid min-w-0 gap-3">
             {items.map(place => {
               const status = businessStatusLabel(place.businessStatus);
               return (
-                <li key={place.id} data-place-id={place.id}>
+                <li key={place.id} data-place-id={place.id} className="min-w-0">
                   <Link href={`/places/${encodeURIComponent(place.id)}`}
-                    className="grid gap-1 rounded-md border border-border p-3 transition-colors hover:bg-muted/50 focus-visible:outline-2">
-                    <span className="font-medium">{place.name}</span>
-                    <span className="flex items-start gap-2 text-sm text-muted-foreground">
+                    className="grid min-w-0 gap-1 rounded-md border border-border p-3 transition-colors hover:bg-muted/50 focus-visible:outline-2">
+                    <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{place.name}</span>
+                    <span className="flex min-w-0 items-start gap-2 text-sm text-muted-foreground">
                       <MapPin className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
-                      {place.location?.address || "Chưa có địa chỉ"}
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{place.location?.address || "Chưa có địa chỉ"}</span>
                     </span>
                     {status && <span className="text-xs font-medium text-destructive">{status}</span>}
                   </Link>

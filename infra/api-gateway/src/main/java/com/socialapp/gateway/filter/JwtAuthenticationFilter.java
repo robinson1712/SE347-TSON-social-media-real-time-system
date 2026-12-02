@@ -1,7 +1,10 @@
 package com.socialapp.gateway.filter;
 
+import com.socialapp.common.security.GatewayTrustSignature;
 import com.socialapp.common.security.JwtTokenProvider;
 import com.socialapp.gateway.security.ActuatorAccessPolicy;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
@@ -14,8 +17,10 @@ import org.springframework.util.AntPathMatcher;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Validates the JWT on every request that is not explicitly public, then forwards
@@ -48,11 +53,37 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             "/docs/**"
     );
 
+    private static final String DEFAULT_SECRET = "change-this-social-app-jwt-secret-key-must-be-at-least-256-bits";
+
     private final JwtTokenProvider jwtTokenProvider;
+    private final GatewayTrustSignature trustSignature;
     private final AntPathMatcher pathMatcher = new AntPathMatcher();
 
     public JwtAuthenticationFilter(JwtTokenProvider jwtTokenProvider) {
+        this(jwtTokenProvider, DEFAULT_SECRET);
+    }
+
+    @Autowired
+    public JwtAuthenticationFilter(JwtTokenProvider jwtTokenProvider,
+                                   @Value("${jwt.secret:" + DEFAULT_SECRET + "}") String jwtSecret) {
         this.jwtTokenProvider = jwtTokenProvider;
+        this.trustSignature = new GatewayTrustSignature(jwtSecret);
+    }
+
+    /**
+     * Headers that only api-gateway may write: caller identity, the gateway signature over it,
+     * and any X-Gateway-* / X-Internal-* header a client could use to impersonate the gateway.
+     */
+    static void stripTrustedHeaders(HttpHeaders headers) {
+        headers.remove("X-User-Id");
+        headers.remove("X-User-Roles");
+        List<String> forged = headers.keySet().stream()
+                .filter(name -> {
+                    String lower = name.toLowerCase(Locale.ROOT);
+                    return lower.startsWith("x-gateway-") || lower.startsWith("x-internal-");
+                })
+                .toList();
+        forged.forEach(headers::remove);
     }
 
     @Override
@@ -60,10 +91,7 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         // Identity headers are a private gateway-to-service contract. Remove any values
         // supplied by clients before either the public-route bypass or JWT validation.
         ServerHttpRequest request = exchange.getRequest().mutate()
-                .headers(headers -> {
-                    headers.remove("X-User-Id");
-                    headers.remove("X-User-Roles");
-                })
+                .headers(JwtAuthenticationFilter::stripTrustedHeaders)
                 .build();
         exchange = exchange.mutate().request(request).build();
         String path = request.getURI().getRawPath();
@@ -115,6 +143,8 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
             return forbidden(exchange);
         }
         String rolesHeader = roles == null ? "" : String.join(",", roles);
+        long issuedAt = Instant.now().getEpochSecond();
+        String signature = trustSignature.sign(userId, rolesHeader, issuedAt);
 
         ServerHttpRequest mutatedRequest = request.mutate()
                 .headers(headers -> {
@@ -130,12 +160,33 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                     }
                     headers.set("X-User-Id", userId);
                     headers.set("X-User-Roles", rolesHeader);
+                    headers.set(GatewayTrustSignature.TIMESTAMP_HEADER, Long.toString(issuedAt));
+                    headers.set(GatewayTrustSignature.SIGNATURE_HEADER, signature);
                 })
                 .build();
 
         ServerWebExchange authenticatedExchange = exchange.mutate().request(mutatedRequest).build();
         authenticatedExchange.getAttributes().put(AUTHENTICATED_USER_ID_ATTR, userId);
+        preventSharedCaching(authenticatedExchange);
         return chain.filter(authenticatedExchange);
+    }
+
+    /**
+     * A response built for one signed-in viewer (privacy-filtered posts, feeds, profiles) must not
+     * be served to another viewer by a browser or proxy cache. Upstream Cache-Control wins when set.
+     */
+    static void preventSharedCaching(ServerWebExchange exchange) {
+        exchange.getResponse().beforeCommit(() -> {
+            HttpHeaders headers = exchange.getResponse().getHeaders();
+            if (!headers.containsKey(HttpHeaders.CACHE_CONTROL)) {
+                headers.setCacheControl("no-store, private");
+            }
+            List<String> vary = headers.getVary();
+            if (vary.stream().noneMatch(HttpHeaders.AUTHORIZATION::equalsIgnoreCase)) {
+                headers.add(HttpHeaders.VARY, HttpHeaders.AUTHORIZATION);
+            }
+            return Mono.empty();
+        });
     }
 
     private boolean isPublic(String path) {
@@ -150,7 +201,7 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         if (path == null) {
             return true;
         }
-        String lower = path.toLowerCase(java.util.Locale.ROOT);
+        String lower = path.toLowerCase(Locale.ROOT);
         return lower.contains("..")
                 || lower.contains(";")
                 || lower.contains("\\")
