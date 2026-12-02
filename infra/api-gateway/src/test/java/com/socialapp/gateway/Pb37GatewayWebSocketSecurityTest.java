@@ -271,6 +271,21 @@ class Pb37GatewayWebSocketSecurityTest {
                 .expectBody().jsonPath("$.service").isEqualTo("fanpage-service");
         assertThat(lastFanpage.get().userId()).isEqualTo("owner-a");
 
+        // PB-47: admin ownership-transfer and dispute APIs reach fanpage-service, with JWT required.
+        webTestClient.post().uri("/api/admin/fanpage-disputes")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")
+                .exchange().expectStatus().isUnauthorized();
+        for (String adminPath : List.of("/api/admin/pages/page-a/owner-transfer", "/api/admin/fanpage-disputes",
+                "/api/admin/fanpage-disputes/d-1/resolve")) {
+            webTestClient.post().uri(adminPath)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                    .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectBody().jsonPath("$.service").isEqualTo("fanpage-service");
+            assertThat(lastFanpage.get().userId()).isEqualTo("owner-a");
+        }
+
         // Private /internal/** endpoints are never exposed through Gateway.
         webTestClient.get().uri("/internal/fanpages/page-a/place-access?placeId=place-a&userId=owner-a")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
