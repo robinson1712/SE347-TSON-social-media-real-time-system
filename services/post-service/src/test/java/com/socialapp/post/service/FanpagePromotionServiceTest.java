@@ -87,9 +87,9 @@ class FanpagePromotionServiceTest {
     }
 
     @Test
-    void closedOrRelocatedPlacesRefuseNewPromotions() {
+    void permanentlyClosedOrRelocatedPlacesRefuseNewPromotions() {
         when(access.get("fanpage-1", "place-1", "manager-1")).thenReturn(new FanpagePlaceAccessClient.PlaceAccess(true, true));
-        for (String status : List.of("TEMPORARILY_CLOSED", "PERMANENTLY_CLOSED", "RELOCATED")) {
+        for (String status : List.of("PERMANENTLY_CLOSED", "RELOCATED")) {
             when(posts.place("place-1")).thenReturn(Optional.of(activePlace(status)));
             assertThatThrownBy(() -> service.create(validBody(), "key-1", "fanpage-1"))
                     .isInstanceOf(PostPayloadFailure.class)
@@ -97,6 +97,16 @@ class FanpagePromotionServiceTest {
         }
         verify(promotions, never()).insert(anyString(), anyString(), anyString(), anyString(), anyString(), anyString(),
                 any(), any(), any());
+    }
+
+    @Test
+    void temporarilyClosedPlaceStillAcceptsPromotionsPerTheBaselineRule() {
+        when(posts.place("place-1")).thenReturn(Optional.of(activePlace("TEMPORARILY_CLOSED")));
+        when(access.get("fanpage-1", "place-1", "manager-1")).thenReturn(new FanpagePlaceAccessClient.PlaceAccess(true, true));
+
+        JsonNode result = service.create(validBody(), "key-1", "fanpage-1");
+
+        assertThat(result.path("postType").asText()).isEqualTo("PROMOTION");
     }
 
     @Test

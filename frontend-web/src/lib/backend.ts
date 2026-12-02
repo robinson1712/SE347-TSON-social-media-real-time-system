@@ -14,11 +14,14 @@ export type ProfileDto = {
 };
 export type PostDto = { id: string; authorId: string; content?: string; mediaUrls?: string[]; privacy?: string; customAudienceUserIds?: string[]; pageId?: string; sharedPostId?: string; createdAt?: string; updatedAt?: string | null; reactionCount?: number; commentCount?: number; shareCount?: number; pinned?: boolean;
   /** PROMOTION (PB-48): Fanpage promotion, offer or event; never counted as a REVIEW. */
-  postType?: "SHARE" | "REVIEW" | "PROMOTION"; placeId?: string; publishStatus?: string; publishedAt?: string; version?: number };
+  postType?: "SHARE" | "REVIEW" | "PROMOTION"; placeId?: string; publishStatus?: string; publishedAt?: string; version?: number;
+  promotion?: PromotionInfoDto };
 /** GET /api/feed/me: hasNext is computed after permission filtering, so a short page does not mean the end. */
 export type FeedPageDto = { items: PostDto[]; page: number; size: number; hasNext: boolean; nextPage?: number | null };
 /** GET /api/posts/{id} for a place-linked Post (PB-02 contract): different field names than the legacy entity. */
-export type PlaceLinkedPostDto = { postId: string; postType: "SHARE" | "REVIEW"; author?: { id: string; displayName?: string } | null; authorDisplay?: string; visibility: string; placeId?: string; placeProposalId?: string; publishStatus: string; publishedAt?: string; version?: number; editCount?: number; accessMode?: "FULL" | "OWNER_STATE" | "ANONYMOUS_READ_ONLY"; discardReason?: string; retryAt?: string;
+/** PB-48 AC2/AC3: Fanpage, kind and running state of a PROMOTION post; EXPIRED once ended or past endsAt. */
+export type PromotionInfoDto = { fanpageId: string; kind: "PROMOTION" | "OFFER" | "EVENT"; startsAt?: string | null; endsAt?: string | null; status: "ACTIVE" | "SCHEDULED" | "EXPIRED" };
+export type PlaceLinkedPostDto = { postId: string; postType: "SHARE" | "REVIEW" | "PROMOTION"; promotion?: PromotionInfoDto; author?: { id: string; displayName?: string; type?: "FANPAGE" } | null; authorDisplay?: string; visibility: string; placeId?: string; placeProposalId?: string; publishStatus: string; publishedAt?: string; version?: number; editCount?: number; accessMode?: "FULL" | "OWNER_STATE" | "ANONYMOUS_READ_ONLY"; discardReason?: string; retryAt?: string;
   content?: string; mediaUrls?: string[]; permissions?: { canViewAuthor: boolean; canReact: boolean; canComment: boolean; canRate: boolean }; review?: { authorScore: number; attributes?: { attributeId: string; score: number }[] } };
 export type CategoryDto = { id: string; name: string };
 export type PlaceDto = { id: string; name: string; primaryCategoryId?: string; secondaryCategoryIds?: string[]; businessStatus?: "ACTIVE" | "TEMPORARILY_CLOSED" | "PERMANENTLY_CLOSED" | "RELOCATED" | string; recordStatus?: "ACTIVE" | "MERGED" | "ARCHIVED" | string; location?: { address?: string | null; latitude?: number | null; longitude?: number | null } };

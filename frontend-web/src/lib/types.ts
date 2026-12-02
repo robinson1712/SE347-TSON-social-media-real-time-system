@@ -67,6 +67,8 @@ export type Post = {
   score?: number;
   version?: number;
   reviewAttributes?: ReviewAttributeAnswer[];
+  /** PB-48: publisher Fanpage and running state of a PROMOTION post. */
+  promotion?: { fanpageId: string; kind: "PROMOTION" | "OFFER" | "EVENT"; status: "ACTIVE" | "SCHEDULED" | "EXPIRED" };
 };
 export type Preview = Attachment & { layoutId?: string };
 export type ComposerDraft = {

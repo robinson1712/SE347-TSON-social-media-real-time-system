@@ -18,8 +18,9 @@ import java.util.Map;
 public final class PlaceWriteGuard {
 
     /**
-     * CREATE_PROMOTION (PB-48 AC4): a Fanpage promotion, offer or event is published only while the Place is
-     * ACTIVE; a temporarily closed Place does not advertise, and closed or relocated Places refuse it.
+     * CREATE_PROMOTION (PB-48 AC4): a Fanpage promotion, offer or event follows the baseline rule: refused only
+     * for a PERMANENTLY_CLOSED or RELOCATED Place. A TEMPORARILY_CLOSED Place still accepts it; refusing it is
+     * a separate team decision, not part of this baseline.
      */
     public enum Write { CREATE_SHARE, CREATE_REVIEW, CREATE_PROMOTION, EDIT, INTERACT }
 
@@ -45,7 +46,6 @@ public final class PlaceWriteGuard {
 
     static boolean allows(String businessStatus, Write write) {
         if ("ACTIVE".equals(businessStatus)) return true;
-        if (write == Write.CREATE_PROMOTION) return false;
         if ("TEMPORARILY_CLOSED".equals(businessStatus)) return write != Write.CREATE_REVIEW;
         return false;
     }

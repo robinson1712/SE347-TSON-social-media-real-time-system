@@ -43,6 +43,7 @@ export function normalizePostDto(dto: PostDto | PlaceLinkedPostDto): PostDto & {
     privacy: typed.visibility, createdAt: typed.publishedAt, publishedAt: typed.publishedAt,
     postType: typed.postType, placeId: typed.placeId, publishStatus: typed.publishStatus,
     version: typed.version,
+    promotion: typed.promotion,
     authorScore: typed.review?.authorScore,
     reviewAttributes: typed.review?.attributes,
   };
@@ -60,6 +61,7 @@ export function toPost(input: PostDto | PlaceLinkedPostDto, people: Person[], cu
     ...(dto.placeId ? { placeId: dto.placeId } : {}),
     ...(dto.authorScore ? { score: dto.authorScore } : {}),
     ...(typeof dto.version === "number" ? { version: dto.version } : {}),
+    ...(dto.promotion ? { promotion: { fanpageId: dto.promotion.fanpageId, kind: dto.promotion.kind, status: dto.promotion.status } } : {}),
     ...(dto.reviewAttributes?.length ? { reviewAttributes: dto.reviewAttributes } : {}),
   };
 }

@@ -79,6 +79,34 @@ class FanpagePromotionPostgresTest {
     }
 
     @Test
+    void readAndLockQueriesRunOnRealPostgres() {
+        var promotions = new FanpagePromotionRepository(jdbc, schema);
+        Instant now = Instant.parse("2026-06-01T10:00:00Z");
+        promotions.insert("promo-5", "manager-1", "fanpage-1", "place-1", "Ưu đãi", "OFFER", null, now.plusSeconds(60), now);
+
+        var read = promotions.find("promo-5").orElseThrow();
+        assertThat(read.get("fanpage_id")).isEqualTo("fanpage-1");
+        assertThat(read.get("kind")).isEqualTo("OFFER");
+        assertThat(read.get("business_status")).isEqualTo("ACTIVE");
+
+        var locked = promotions.findForUpdate("promo-5").orElseThrow();
+        assertThat(locked.get("content")).isEqualTo("Ưu đãi");
+        assertThat(promotions.find("missing")).isEmpty();
+    }
+
+    @Test
+    void placeLinkedReadExposesTheFanpageAndExpiryOfAPromotion() {
+        var promotions = new FanpagePromotionRepository(jdbc, schema);
+        Instant now = Instant.parse("2026-06-01T10:00:00Z");
+        promotions.insert("promo-6", "manager-1", "fanpage-1", "place-1", "Sự kiện", "EVENT", null, null, now);
+        promotions.markExpired("promo-6", now);
+
+        var details = new com.socialapp.post.repository.PlaceLinkedPostRepository(jdbc, schema).promotion("promo-6").orElseThrow();
+        assertThat(details.get("fanpage_id")).isEqualTo("fanpage-1");
+        assertThat(details.get("expired_at")).isNotNull();
+    }
+
+    @Test
     void schemaRefusesUnknownPromotionKindsAndInvertedWindows() {
         var promotions = new FanpagePromotionRepository(jdbc, schema);
         Instant now = Instant.parse("2026-06-01T10:00:00Z");

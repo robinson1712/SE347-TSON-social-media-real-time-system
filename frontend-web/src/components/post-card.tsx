@@ -425,7 +425,8 @@ export function PostCard({
         <p className="post-location" data-post-type={post.postType}>
           {post.postType === "REVIEW" ? "Đánh giá" : post.postType === "SHARE" ? "Chia sẻ"
             // PB-48 AC2: a Fanpage promotion is labelled as advertising so it is never read as a customer review.
-            : post.postType === "PROMOTION" ? "Quảng bá của Fanpage" : ""}
+            // PB-48 AC3: an ended promotion says so instead of looking like a running offer.
+            : post.postType === "PROMOTION" ? `Quảng bá của Fanpage${post.promotion?.status === "EXPIRED" ? " · Đã kết thúc" : post.promotion?.status === "SCHEDULED" ? " · Sắp diễn ra" : ""}` : ""}
           {post.postType === "REVIEW" && post.score ? ` ${"★".repeat(post.score)}${"☆".repeat(5 - post.score)}` : ""}
           {post.location && (post.placeId
             ? <> · 📍 <Link className="underline" href={`/places/${encodeURIComponent(post.placeId)}`}>{post.location}</Link></>

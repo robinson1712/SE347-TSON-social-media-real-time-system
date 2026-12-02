@@ -24,9 +24,9 @@ public class FanpagePromotionRepository {
             select p.id, p.author_id, p.content, p.privacy, p.publish_status, p.published_at, p.version,
                    p.place_id, pr.fanpage_id, pr.kind, pr.starts_at, pr.ends_at, pr.expired_at,
                    pl.record_status, pl.business_status
-              from %s posts p
-              join %s fanpage_promotions pr on pr.post_id = p.id
-              join %s places pl on pl.id = p.place_id
+              from %s p
+              join %s pr on pr.post_id = p.id
+              join %s pl on pl.id = p.place_id
              where p.id = ? and p.post_type = 'PROMOTION'
             """;
 
