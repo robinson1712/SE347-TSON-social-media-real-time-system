@@ -600,7 +600,7 @@ class PostServiceTest {
         Pageable pageable = PageRequest.of(0, 20);
         Post post = existingPost("post-1", "author-1");
         Page<Post> page = new PageImpl<>(List.of(post));
-        when(postRepository.findByAuthorId("author-1", pageable)).thenReturn(page);
+        when(postRepository.findByAuthorId(org.mockito.ArgumentMatchers.eq("author-1"), org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class))).thenReturn(page);
 
         Page<Post> result = postService.getPostsByAuthor("author-1", pageable);
 
@@ -615,7 +615,7 @@ class PostServiceTest {
         Pageable pageable = PageRequest.of(0, 20);
         Post privatePost = existingPost("post-1", "author-1");
         privatePost.setPrivacy(Privacy.PRIVATE);
-        when(postRepository.findByAuthorId("author-1", pageable)).thenReturn(new PageImpl<>(List.of(privatePost)));
+        when(postRepository.findByAuthorId(org.mockito.ArgumentMatchers.eq("author-1"), org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class))).thenReturn(new PageImpl<>(List.of(privatePost)));
 
         Page<Post> result = postService.getPostsByAuthor("author-1", pageable);
 
@@ -628,7 +628,7 @@ class PostServiceTest {
         Pageable pageable = PageRequest.of(0, 20);
         Post privatePost = existingPost("post-1", "author-1");
         privatePost.setPrivacy(Privacy.PRIVATE);
-        when(postRepository.findByAuthorId("author-1", pageable)).thenReturn(new PageImpl<>(List.of(privatePost)));
+        when(postRepository.findByAuthorId(org.mockito.ArgumentMatchers.eq("author-1"), org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class))).thenReturn(new PageImpl<>(List.of(privatePost)));
 
         Page<Post> result = postService.getPostsByAuthor("author-1", pageable);
 
@@ -641,7 +641,7 @@ class PostServiceTest {
         Pageable pageable = PageRequest.of(0, 20);
         Post friendsPost = existingPost("post-1", "author-1");
         friendsPost.setPrivacy(Privacy.FRIENDS);
-        when(postRepository.findByAuthorId("author-1", pageable)).thenReturn(new PageImpl<>(List.of(friendsPost)));
+        when(postRepository.findByAuthorId(org.mockito.ArgumentMatchers.eq("author-1"), org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class))).thenReturn(new PageImpl<>(List.of(friendsPost)));
         when(userServiceClient.getFriendIds("author-1")).thenReturn(List.of("friend-1", "friend-2"));
 
         Page<Post> result = postService.getPostsByAuthor("author-1", pageable);
@@ -655,7 +655,7 @@ class PostServiceTest {
         Pageable pageable = PageRequest.of(0, 20);
         Post friendsPost = existingPost("post-1", "author-1");
         friendsPost.setPrivacy(Privacy.FRIENDS);
-        when(postRepository.findByAuthorId("author-1", pageable)).thenReturn(new PageImpl<>(List.of(friendsPost)));
+        when(postRepository.findByAuthorId(org.mockito.ArgumentMatchers.eq("author-1"), org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class))).thenReturn(new PageImpl<>(List.of(friendsPost)));
         when(userServiceClient.getFriendIds("author-1")).thenReturn(List.of("friend-1"));
 
         Page<Post> result = postService.getPostsByAuthor("author-1", pageable);
@@ -669,7 +669,7 @@ class PostServiceTest {
         Post customPost = existingPost("post-1", "author-1");
         customPost.setPrivacy(Privacy.CUSTOM);
         customPost.setCustomAudienceUserIds(List.of("invited-1"));
-        when(postRepository.findByAuthorId("author-1", pageable)).thenReturn(new PageImpl<>(List.of(customPost)));
+        when(postRepository.findByAuthorId(org.mockito.ArgumentMatchers.eq("author-1"), org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class))).thenReturn(new PageImpl<>(List.of(customPost)));
 
         CurrentUserContext.setForTests("invited-1", List.of("USER"));
         assertThat(postService.getPostsByAuthor("author-1", pageable).getContent()).containsExactly(customPost);
@@ -682,7 +682,7 @@ class PostServiceTest {
     void getPostsByAuthor_publicPost_visibleToUnauthenticatedViewer() {
         Pageable pageable = PageRequest.of(0, 20);
         Post publicPost = existingPost("post-1", "author-1");
-        when(postRepository.findByAuthorId("author-1", pageable)).thenReturn(new PageImpl<>(List.of(publicPost)));
+        when(postRepository.findByAuthorId(org.mockito.ArgumentMatchers.eq("author-1"), org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class))).thenReturn(new PageImpl<>(List.of(publicPost)));
 
         Page<Post> result = postService.getPostsByAuthor("author-1", pageable);
 
@@ -752,7 +752,7 @@ class PostServiceTest {
         Post publicPost = existingPost("public", "author");
         Post privateGroupPost = existingPost("group-post", "author");
         privateGroupPost.setGroupId("private-group");
-        when(postRepository.findByContentContainingIgnoreCaseAndPrivacy("hello", Privacy.PUBLIC, pageable))
+        when(postRepository.findByContentContainingIgnoreCaseAndPrivacy(org.mockito.ArgumentMatchers.eq("hello"), org.mockito.ArgumentMatchers.eq(Privacy.PUBLIC), org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(publicPost, privateGroupPost)));
 
         assertThat(postService.searchPublicPosts("hello", pageable).getContent()).containsExactly(publicPost);
@@ -762,7 +762,7 @@ class PostServiceTest {
     void searchPublicPosts_matchingQuery_delegatesToRepositoryWithPublicPrivacy() {
         Pageable pageable = PageRequest.of(0, 20);
         Post post = existingPost("post-1", "author-1");
-        when(postRepository.findByContentContainingIgnoreCaseAndPrivacy("hello", Privacy.PUBLIC, pageable))
+        when(postRepository.findByContentContainingIgnoreCaseAndPrivacy(org.mockito.ArgumentMatchers.eq("hello"), org.mockito.ArgumentMatchers.eq(Privacy.PUBLIC), org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(post)));
 
         Page<Post> result = postService.searchPublicPosts("hello", pageable);

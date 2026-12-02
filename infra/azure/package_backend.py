@@ -45,6 +45,8 @@ def discover(root, cloud, pages_origin):
         "SERVER_ADDRESS": "127.0.0.1", "EUREKA_INSTANCE_HOSTNAME": "127.0.0.1",
         "EUREKA_INSTANCE_PREFER_IP_ADDRESS": "false", "JAVA_OPTS": required(cloud, "JAVA_OPTS"),
         "JWT_SECRET": required(cloud, "JWT_SECRET"),
+        # Services reject X-User-* headers that api-gateway did not sign.
+        "APP_SECURITY_REQUIRE_GATEWAY_AUTH": "true",
     }
     for suffix in ("HOST", "PORT", "USERNAME", "PASSWORD", "SSL_ENABLED"):
         common["CLOUD_REDIS_" + suffix] = required(cloud, "REDIS_" + suffix)

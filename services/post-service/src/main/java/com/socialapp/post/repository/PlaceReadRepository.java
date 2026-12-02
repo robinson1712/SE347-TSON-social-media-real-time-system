@@ -47,6 +47,7 @@ public class PlaceReadRepository {
     private final String attributeSummaryTable;
     private final String amenitiesTable;
     private final String amenityDefinitionsTable;
+    private final String areasTable;
     private final PlaceSummaryRepository summaries;
     private final NamedParameterJdbcTemplate namedJdbc;
 
@@ -63,9 +64,10 @@ public class PlaceReadRepository {
         attributeSummaryTable = quotedSchema + ".place_attribute_summary";
         amenitiesTable = quotedSchema + ".place_declared_amenities";
         amenityDefinitionsTable = quotedSchema + ".amenity_definitions";
+        areasTable = quotedSchema + ".place_areas";
         projection = """
                 select p.id, p.name, p.primary_category_id, p.business_status, p.record_status,
-                       p.address, p.latitude, p.longitude,
+                       p.address, p.latitude, p.longitude, p.price_level, p.area_id,
                        array(select category_id from %s
                              where place_id = p.id order by category_id) as secondary_ids
                 """.formatted(secondaryCategories);
@@ -77,6 +79,16 @@ public class PlaceReadRepository {
     public List<CategoryResponse> categories() {
         return jdbc.query("select id, name from " + categoriesTable + " order by id",
                 (rs, row) -> new CategoryResponse(rs.getString("id"), rs.getString("name")));
+    }
+
+    public List<com.socialapp.post.dto.AreaResponse> areas() {
+        return jdbc.query("select id, name from " + areasTable + " order by id",
+                (rs, row) -> new com.socialapp.post.dto.AreaResponse(rs.getString("id"), rs.getString("name")));
+    }
+
+    public boolean areaExists(String areaId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "select exists(select 1 from " + areasTable + " where id = ?)", Boolean.class, areaId));
     }
 
     public boolean categoryExists(String categoryId) {
@@ -241,6 +253,23 @@ public class PlaceReadRepository {
                     .append(" rs where rs.place_id = p.id and rs.rating is not null and rs.rating >= :minRating)");
             parameters.addValue("minRating", BigDecimal.valueOf(filter.minRating()));
         }
+        if (filter.minPriceLevel() != null || filter.maxPriceLevel() != null) {
+            // PB-67 AC1: only a Place whose price is declared can match a band; a missing price is never "free".
+            where.append(" and p.price_level is not null");
+            if (filter.minPriceLevel() != null) {
+                where.append(" and p.price_level >= :minPriceLevel");
+                parameters.addValue("minPriceLevel", filter.minPriceLevel());
+            }
+            if (filter.maxPriceLevel() != null) {
+                where.append(" and p.price_level <= :maxPriceLevel");
+                parameters.addValue("maxPriceLevel", filter.maxPriceLevel());
+            }
+        }
+        if (filter.areaId() != null) {
+            // PB-67 AC2: the declared area of the Place only; the user's GPS position is never consulted.
+            where.append(" and p.area_id = :areaId");
+            parameters.addValue("areaId", filter.areaId());
+        }
         if (!filter.amenityIds().isEmpty()) {
             // PB-26 AC2/AC7: declared amenities only; attribute scores and REVIEW text are never consulted.
             where.append(" and (select count(*) from ").append(amenitiesTable)
@@ -301,6 +330,8 @@ public class PlaceReadRepository {
             changes.add("latitude = ?"); values.add(patch.location().latitude());
             changes.add("longitude = ?"); values.add(patch.location().longitude());
         }
+        if (patch.priceLevel() != null) { changes.add("price_level = ?"); values.add(patch.priceLevel()); }
+        if (patch.areaId() != null) { changes.add("area_id = ?"); values.add(patch.areaId()); }
         changes.add("updated_at = current_timestamp");
         values.add(id);
         jdbc.update("update " + placesTable + " set " + String.join(", ", changes) + " where id = ?", values.toArray());
@@ -329,7 +360,8 @@ public class PlaceReadRepository {
                 return new PlaceResponse(rs.getString("id"), rs.getString("name"),
                         rs.getString("primary_category_id"), List.copyOf(Arrays.asList((String[]) categories.getArray())),
                         rs.getString("business_status"), rs.getString("record_status"),
-                        new PlaceResponse.Location(rs.getString("address"), hasPin ? latitude : null, hasPin ? longitude : null));
+                        new PlaceResponse.Location(rs.getString("address"), hasPin ? latitude : null, hasPin ? longitude : null),
+                        rs.getObject("price_level", Integer.class), rs.getString("area_id"));
             } finally {
                 categories.free();
             }

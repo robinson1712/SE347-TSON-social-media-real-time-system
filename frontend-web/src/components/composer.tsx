@@ -55,8 +55,10 @@ import type { AttributeDto, PageDto, PlaceDto, ProposalDto } from "@/lib/backend
 import {
   audienceToVisibility,
   composerAudiences,
+  mapPostFieldErrors,
   parseScoreInput,
   placeAudience,
+  placeWriteBlockedReason,
   postKinds,
   validatePlaceLinkedDraft,
   visibilityLabel,
@@ -64,6 +66,7 @@ import {
   type PlaceTarget,
   type ReviewAttributeDraft,
 } from "@/lib/place-post";
+import { businessStatusLabel } from "@/lib/place-search";
 
 const emojis = emojiGroups.flatMap(([id, , group, records]) =>
   records.split("|").map((record) => {
@@ -336,6 +339,7 @@ function LocationDialog({
         >
           {places.map((place) => {
             const active = selected?.kind === "place" && selected.id === place.id;
+            const statusLabel = businessStatusLabel(place.businessStatus);
             return (
               <Button
                 key={`place-${place.id}`}
@@ -343,6 +347,7 @@ function LocationDialog({
                 variant="ghost"
                 className="location-option h-auto whitespace-normal"
                 data-place-id={place.id}
+                data-business-status={place.businessStatus || "ACTIVE"}
                 aria-pressed={active}
                 onClick={() => choose({
                   kind: "place",
@@ -350,14 +355,16 @@ function LocationDialog({
                   name: place.name,
                   detail: place.location?.address || undefined,
                   primaryCategoryId: place.primaryCategoryId,
+                  businessStatus: place.businessStatus,
                 })}
               >
-                <span className="location-pin" aria-hidden="true">
+                <span className="location-pin shrink-0" aria-hidden="true">
                   <MapPin />
                 </span>
-                <span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">
                   <strong>{place.name}</strong>
-                  {place.location?.address && <small>{place.location.address}</small>}
+                  {place.location?.address && <small className="block">{place.location.address}</small>}
+                  {statusLabel && <small className="block font-medium text-destructive">{statusLabel}</small>}
                 </span>
                 {active && <span aria-label="Đã chọn">✓</span>}
               </Button>
@@ -421,7 +428,7 @@ export function Composer({ visible }: { visible: boolean }) {
   const [publishing, setPublishing] = useState(false);
   const publishingRef = useRef(false);
   const [fieldErrors, setFieldErrors] = useState<ComposerFieldErrors>({});
-  const [submitError, setSubmitError] = useState<{ message: string; code?: string } | null>(null);
+  const [submitError, setSubmitError] = useState<{ message: string; code?: string; status?: number } | null>(null);
   const [submitStatus, setSubmitStatus] = useState<{ message: string; publishStatus: string } | null>(null);
   const [attributeCatalogs, setAttributeCatalogs] = useState<Record<string, AttributeDto[]>>({});
   const [attributesLoadingCategory, setAttributesLoadingCategory] = useState<string | null>(null);
@@ -441,6 +448,7 @@ export function Composer({ visible }: { visible: boolean }) {
   } = composerDraft;
   const displayedScoreInput = scoreInput ?? (score !== undefined ? String(score) : "");
   const categoryId = target?.primaryCategoryId;
+  const closedBlockReason = target?.kind === "place" ? placeWriteBlockedReason(target.businessStatus, postType) : null;
   const categoryAttributes = categoryId ? (attributeCatalogs[categoryId] ?? []) : [];
   const activeAttributeIds = new Set(attributes.map((item) => item.attributeId));
   const remainingAttributes = categoryAttributes.filter((item) => !activeAttributeIds.has(item.id));
@@ -694,6 +702,13 @@ export function Composer({ visible }: { visible: boolean }) {
 
   async function publish() {
     if (publishingRef.current) return;
+    if (closedBlockReason) {
+      setFieldErrors((prev) => ({ ...prev, target: closedBlockReason }));
+      setSubmitError({ message: closedBlockReason, code: "PLACE_CLOSED" });
+      setSubmitStatus(null);
+      setToast(closedBlockReason, true);
+      return;
+    }
     const trimmed = text.trim();
     const effectiveScore = displayedScoreInput.trim() ? parseScoreInput(displayedScoreInput) : score;
     const errors = validatePlaceLinkedDraft({
@@ -747,13 +762,20 @@ export function Composer({ visible }: { visible: boolean }) {
         const pendingNotice = `Đã lưu bài ở trạng thái chờ duyệt (${result.publishStatus}). Bài sẽ chỉ hiển thị sau khi đề xuất “${targetName}” được duyệt và chưa xuất hiện trên feed công khai.`;
         setSubmitStatus({ message: pendingNotice, publishStatus: result.publishStatus });
         setToast(pendingNotice, true);
+      } else if ("syncWarning" in result && result.syncWarning) {
+        setToast(`Đã đăng bài tại ${targetName}. Đang đồng bộ lại bảng tin.`, true);
       } else {
         setToast(`🎉 Đã đăng bài tại ${targetName}!`, true);
       }
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Không thể gửi bài viết. Nội dung đã nhập vẫn được giữ lại.";
       const code = cause instanceof ApiError ? cause.code : undefined;
-      setSubmitError({ message, code });
+      const status = cause instanceof ApiError ? cause.status : undefined;
+      if (cause instanceof ApiError && cause.fieldErrors) {
+        const mapped = mapPostFieldErrors(cause.fieldErrors);
+        if (Object.keys(mapped).length > 0) setFieldErrors(mapped);
+      }
+      setSubmitError({ message, code, status });
       setToast(message, true);
     } finally {
       publishingRef.current = false;
@@ -1061,6 +1083,16 @@ export function Composer({ visible }: { visible: boolean }) {
                   Đề xuất địa điểm đang chờ duyệt: bài viết sẽ được lưu ở trạng thái chờ duyệt và chưa xuất hiện trên feed công khai cho đến khi được duyệt.
                 </p>
               )}
+              {closedBlockReason && (
+                <p
+                  id="composerPlaceClosedNotice"
+                  role="status"
+                  data-business-status={target?.businessStatus || ""}
+                  className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                >
+                  {closedBlockReason}
+                </p>
+              )}
               {postType === "REVIEW" && (
                 <div id="reviewAttributesSection" className="rounded-lg border border-border/70 px-2.5 py-2 text-xs">
                   <Button
@@ -1183,6 +1215,7 @@ export function Composer({ visible }: { visible: boolean }) {
                   id="composerSubmitError"
                   role="alert"
                   data-error-code={submitError.code || ""}
+                  data-error-status={submitError.status ?? ""}
                   className="rounded-md border border-red-300 bg-red-50 px-2.5 py-1.5 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
                 >
                   {submitError.message}
@@ -1305,7 +1338,7 @@ export function Composer({ visible }: { visible: boolean }) {
                   type="button"
                   className="send-post-btn ml-auto"
                   onClick={publish}
-                  disabled={publishing}
+                  disabled={publishing || Boolean(closedBlockReason)}
                 >
                   {publishing ? "Đang gửi…" : "Đăng"}
                 </Button>

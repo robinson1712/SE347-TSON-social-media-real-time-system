@@ -2,6 +2,8 @@ package com.socialapp.user.controller;
 
 import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.dto.PageResponse;
+import com.socialapp.common.exception.ForbiddenException;
+import com.socialapp.common.exception.UnauthorizedException;
 import com.socialapp.common.security.CurrentUserContext;
 import com.socialapp.user.dto.FriendshipResponse;
 import com.socialapp.user.dto.FriendshipStatusResponse;
@@ -9,6 +11,8 @@ import com.socialapp.user.dto.UserProfileResponse;
 import com.socialapp.user.service.FriendshipService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -69,9 +73,23 @@ public class FriendshipController {
                 friendshipService.relationshipStatus(CurrentUserContext.getUserId(), targetId)));
     }
 
+    /**
+     * A user's own friend ids. Another user's friend list is private: services read it
+     * through /internal/users/{id}/friend-ids, which api-gateway never routes.
+     */
     @GetMapping("/{id}/friend-ids")
     public ResponseEntity<List<String>> friendIds(@PathVariable String id) {
-        return ResponseEntity.ok(friendshipService.friendIds(id));
+        String viewer = CurrentUserContext.getUserId();
+        if (viewer == null) {
+            throw new UnauthorizedException("Authentication required");
+        }
+        if (!viewer.equals(id)) {
+            throw new ForbiddenException("You can only read your own friend list");
+        }
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore().cachePrivate())
+                .header(HttpHeaders.VARY, HttpHeaders.AUTHORIZATION)
+                .body(friendshipService.friendIds(id));
     }
 
     @PostMapping("/{targetId}/block")

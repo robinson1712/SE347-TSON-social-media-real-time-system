@@ -1,9 +1,10 @@
 {
   "openapi": "3.1.1",
   "info": {
-    "title": "SE347 — Place, Proposal, Post, Review, Rating (hợp đồng tích hợp Sprint 2)",
-    "version": "1.0.0-se347-sprint2",
-    "description": "Bản hợp đồng API dùng chung giữa FE, BE, API Gateway và Migration V1–V7 cho luồng Place/Proposal/Post (PB-20, đối soát với post-service, feed-service, api-gateway và frontend-web). Các thao tác Sprint 1–2 mang x-implementation-status='implemented'; các thao tác thuộc Sprint 3 (chấm điểm cộng đồng, sửa SHARE/REVIEW có giới hạn, tổng hợp ưu/nhược điểm Place) được giữ lại trong hợp đồng với x-implementation-status='planned-sprint-3'."
+    "title": "SE347 — Hợp đồng API tích hợp Auth, Place, Proposal, Post, Rating và Fanpage",
+    "version": "1.0.0-se347-pb44",
+    "description": "Đối chiếu mã nguồn tại SHA trong x-source-revision. Trạng thái implemented ghi nhận route có ở mốc mã này. Kết quả kiểm thử theo từng build nằm trong PB-62 §9.",
+    "x-source-revision": "9826c5cb1b5c12a39e22e6c49698b0fdbe761bc4"
   },
   "servers": [
     {
@@ -44,6 +45,67 @@
     }
   ],
   "paths": {
+    "/api/auth/register": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "register",
+        "summary": "Đăng ký bằng email và số điện thoại",
+        "description": "Email được trim và chuyển chữ thường. SĐT được chuẩn hóa theo E.164. Số Việt Nam có 9 chữ số sau +84 với chữ số đầu khác 0. Email duy nhất không phân biệt hoa thường. SĐT duy nhất trong nhóm tài khoản ACTIVE. Áp dụng giới hạn PB-29 ở Gateway.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          }
+        },
+        "x-srs-references": [
+          "FR-01",
+          "AT-50"
+        ],
+        "responses": {
+          "200": {
+            "description": "Tạo tài khoản thành công.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResultEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "EMAIL_ALREADY_IN_USE hoặc PHONE_ALREADY_IN_USE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR. errors chứa tên trường và lý do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
+    },
     "/api/auth/login": {
       "post": {
         "tags": [
@@ -51,7 +113,7 @@
         ],
         "operationId": "login",
         "summary": "Đăng nhập qua Auth",
-        "description": "Route hiện hữu dùng email và password. Sau login, client gửi accessToken bằng Authorization Bearer. Không đưa token lên URL HTTP.",
+        "description": "Route hiện hữu dùng email và password. Sau login, client gửi accessToken bằng Authorization Bearer. Không đưa token lên URL HTTP. Áp dụng PB-29: tối đa 10 request/client trong cửa sổ trượt 60 giây trên /api/auth/**; request thứ 11 nhận 429 RATE_LIMITED.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -305,12 +367,41 @@
             "description": "PB-26: tiện ích do Fanpage khai báo (place_declared_amenities, xem GET /api/places/amenities), tách nguồn khỏi thuộc tính REVIEW. Place phải có đủ mọi tiện ích đã chọn. Nhận tham số lặp hoặc phân tách bằng dấu phẩy; tối đa 20, không trùng; ID không tồn tại → 400.",
             "style": "form",
             "explode": true
+          },
+          {
+            "name": "minPriceLevel",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4
+            },
+            "description": "PB-67: cận dưới của khoảng giá (1 = ₫ … 4 = ₫₫₫₫), so với price_level đã khai báo. Place chưa khai báo giá không khớp bất kỳ khoảng giá nào và không được coi là miễn phí. Ngoài 1–4, không phải số nguyên hoặc gửi lặp → 400."
+          },
+          {
+            "name": "maxPriceLevel",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4
+            },
+            "description": "PB-67: cận trên của khoảng giá. minPriceLevel lớn hơn maxPriceLevel → 400."
+          },
+          {
+            "name": "areaId",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "description": "PB-67: khu vực đã khai báo của Place (xem GET /api/places/areas). Khu vực được suy từ vị trí GPS của người dùng không bao giờ được dùng. ID không tồn tại → 400."
           }
         ],
         "x-srs-references": [
           "FR-04",
           "FR-07",
-          "AT-38"
+          "AT-38",
+          "PB-67"
         ],
         "responses": {
           "200": {
@@ -1334,8 +1425,8 @@
           "Post"
         ],
         "operationId": "createPost",
-        "summary": "Tạo SHARE, REVIEW hoặc Post legacy",
-        "description": "Nhánh mới yêu cầu đúng một Place hoặc Proposal, có content hoặc media. SHARE không có review. REVIEW cá nhân cần sao tác giả, khóa cooldown theo author/Place. Proposal PENDING tạo PENDING_PLACE và chưa public. Server còn nhận POST legacy trong giai đoạn chuyển đổi. Sau cutover, bài người dùng mới phải theo nhánh có postType và Place hoặc Proposal. Bản ghi legacy hiện có vẫn đọc được qua GET và chỉnh theo PUT legacy.",
+        "summary": "Tạo SHARE hoặc REVIEW gắn Place/Proposal",
+        "description": "Ở cấu hình mặc định, Post mới bắt buộc đúng một Place hoặc Proposal và có content hoặc media. SHARE không có review. REVIEW cá nhân cần sao tác giả và kiểm cooldown theo tác giả/Place. Proposal PENDING tạo PENDING_PLACE và bài chưa công khai. Nhánh tạo legacy chỉ có khi bật cấu hình rollback. Bản ghi legacy vẫn đọc qua GET và chỉnh theo PUT legacy.",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -2317,7 +2408,7 @@
             "$ref": "#/components/responses/RateLimited"
           }
         },
-        "x-implementation-status": "planned-sprint-3"
+        "x-implementation-status": "implemented"
       }
     },
     "/api/reviews/{id}/rating-summary": {
@@ -2425,7 +2516,7 @@
             "$ref": "#/components/responses/RateLimited"
           }
         },
-        "x-implementation-status": "planned-sprint-3"
+        "x-implementation-status": "implemented"
       }
     },
     "/api/pages/{pageId}/verifications": {
@@ -3493,6 +3584,29 @@
         "x-implementation-status": "implemented"
       }
     },
+    "/api/places/areas": {
+      "get": {
+        "tags": [
+          "Place"
+        ],
+        "operationId": "listAreas",
+        "summary": "Danh mục khu vực đã khai báo để lọc Place",
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-srs-references": [
+          "PB-67"
+        ],
+        "responses": {
+          "200": {
+            "description": "Danh sách {id, name} của các khu vực, sắp xếp theo id. Khu vực không khai báo trong bảng place_areas không xuất hiện."
+          }
+        }
+      }
+    },
     "/api/places/amenities": {
       "get": {
         "tags": [
@@ -3695,6 +3809,84 @@
       }
     },
     "schemas": {
+      "RegisterRequest": {
+        "type": "object",
+        "required": [
+          "email",
+          "password",
+          "fullName",
+          "phone"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "minLength": 1
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "writeOnly": true
+          },
+          "fullName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "phone": {
+            "type": "string",
+            "pattern": "^\\+?[0-9 .-]{8,20}$",
+            "description": "8–15 chữ số sau khi chuẩn hóa."
+          },
+          "gender": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dob": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Ngày trong quá khứ."
+          }
+        }
+      },
+      "RegisterError": {
+        "type": "object",
+        "required": [
+          "success",
+          "code",
+          "message",
+          "timestamp"
+        ],
+        "properties": {
+          "success": {
+            "const": false
+          },
+          "code": {
+            "enum": [
+              "EMAIL_ALREADY_IN_USE",
+              "PHONE_ALREADY_IN_USE",
+              "VALIDATION_ERROR"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "errors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "FanpageVerificationStatus": {
         "type": "string",
         "enum": [
@@ -6814,6 +7006,13 @@
       "expect": "Bản ghi cũ không Place đọc qua GET với JWT và đúng ID/author/media/privacy. Người ngoài vẫn không đọc được PRIVATE/CUSTOM ngoài allow-list.",
       "refs": [
         "AT-39"
+      ]
+    },
+    {
+      "id": "registration-email-and-phone",
+      "expect": "Thiếu hoặc sai email/SĐT → 422 VALIDATION_ERROR. Trùng SĐT của tài khoản ACTIVE → 409 PHONE_ALREADY_IN_USE. Trùng email của tài khoản đã tồn tại → 409 EMAIL_ALREADY_IN_USE. Đầu vào hợp lệ → 200.",
+      "refs": [
+        "AT-50"
       ]
     }
   ]

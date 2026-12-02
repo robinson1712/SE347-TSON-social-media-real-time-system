@@ -46,15 +46,19 @@ public class PlaceController {
 
     @GetMapping
     public ApiResponse<PageResponse<PlaceResponse>> listPlaces(@RequestParam MultiValueMap<String, String> params) {
-        Set<String> supported = Set.of("q", "categoryId", "page", "size", "minRating", "attributeIds", "amenityIds");
+        Set<String> supported = Set.of("q", "categoryId", "page", "size", "minRating", "attributeIds", "amenityIds",
+                "minPriceLevel", "maxPriceLevel", "areaId");
         if (!supported.containsAll(params.keySet())) throw new BadRequestException("Unsupported Place filter");
-        for (String single : new String[]{"q", "categoryId", "page", "size", "minRating"}) {
+        for (String single : new String[]{"q", "categoryId", "page", "size", "minRating",
+                "minPriceLevel", "maxPriceLevel", "areaId"}) {
             if (params.getOrDefault(single, List.of()).size() > 1) {
                 throw new BadRequestException("Duplicate Place parameter: " + single);
             }
         }
         var filter = new PlaceFilter(params.getFirst("categoryId"), ratingParam(params),
-                listParam(params, "attributeIds"), listParam(params, "amenityIds"));
+                listParam(params, "attributeIds"), listParam(params, "amenityIds"),
+                optionalIntegerParam(params, "minPriceLevel"), optionalIntegerParam(params, "maxPriceLevel"),
+                params.getFirst("areaId"));
         return ApiResponse.success(places.search(params.getFirst("q"), filter,
                 integerParam(params, "page", 0), integerParam(params, "size", 20)));
     }
@@ -78,6 +82,15 @@ public class PlaceController {
         return values;
     }
 
+    private static Integer optionalIntegerParam(MultiValueMap<String, String> params, String name) {
+        if (!params.containsKey(name)) return null;
+        try {
+            return Integer.parseInt(params.getFirst(name));
+        } catch (NumberFormatException | NullPointerException ex) {
+            throw new BadRequestException("Invalid " + name);
+        }
+    }
+
     private static int integerParam(MultiValueMap<String, String> params, String name, int fallback) {
         if (!params.containsKey(name)) return fallback;
         try {
@@ -85,6 +98,12 @@ public class PlaceController {
         } catch (NumberFormatException ex) {
             throw new BadRequestException("Invalid " + name);
         }
+    }
+
+    /** PB-67: the declared areas offered as a filter; the catalog is the single source for the UI. */
+    @GetMapping("/areas")
+    public ApiResponse<List<com.socialapp.post.dto.AreaResponse>> listAreas() {
+        return ApiResponse.success(places.areas());
     }
 
     @GetMapping("/{id}")
@@ -147,15 +166,19 @@ public class PlaceController {
     public ApiResponse<PlaceResponse> updatePlace(@PathVariable String id, @RequestBody JsonNode body) {
         places.requireAdmin();
         if (body == null || !body.isObject() || body.isEmpty()) throw new BadRequestException("Invalid Place patch");
-        Set<String> allowed = Set.of("name", "primaryCategoryId", "secondaryCategoryIds", "businessStatus", "location");
+        Set<String> allowed = Set.of("name", "primaryCategoryId", "secondaryCategoryIds", "businessStatus", "location",
+                "priceLevel", "areaId");
         body.fieldNames().forEachRemaining(key -> {
             if (!allowed.contains(key)) throw new BadRequestException("Unsupported Place field: " + key);
             if (body.get(key).isNull()) throw new BadRequestException("Place fields cannot be null");
         });
-        for (String field : Set.of("name", "primaryCategoryId", "businessStatus")) {
+        for (String field : Set.of("name", "primaryCategoryId", "businessStatus", "areaId")) {
             if (body.has(field) && !body.get(field).isTextual()) {
                 throw new BadRequestException("Invalid Place field: " + field);
             }
+        }
+        if (body.has("priceLevel") && !(body.get("priceLevel").isIntegralNumber() && body.get("priceLevel").canConvertToInt())) {
+            throw new BadRequestException("Invalid Place field: priceLevel");
         }
         if (body.has("secondaryCategoryIds")) {
             JsonNode categories = body.get("secondaryCategoryIds");

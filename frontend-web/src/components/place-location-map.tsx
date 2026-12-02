@@ -30,11 +30,11 @@ export function PlaceLocationMap({ placeName, address, point }: PlaceLocationMap
 
   if (!point || !directionsUrl) {
     return (
-      <section aria-labelledby="place-map-title" className="grid gap-3">
+      <section aria-labelledby="place-map-title" className="grid min-w-0 gap-3">
         <h2 id="place-map-title" className="text-lg font-semibold">Vị trí trên bản đồ</h2>
-        <div id="place-map-empty" role="status" className="grid gap-1 rounded-md border border-border bg-muted/40 p-3 text-sm text-muted-foreground">
+        <div id="place-map-empty" role="status" className="grid min-w-0 gap-1 rounded-md border border-border bg-muted/40 p-3 text-sm text-muted-foreground">
           <p>Địa điểm này chưa có tọa độ bản đồ.</p>
-          {address && <p className="font-medium text-foreground">Địa chỉ: {address}</p>}
+          {address && <p className="font-medium text-foreground [overflow-wrap:anywhere]">Địa chỉ: {address}</p>}
         </div>
       </section>
     );
@@ -131,10 +131,10 @@ function MapAttempt({
 
   const showFallback = phase === "retryable" || phase === "unavailable";
   return (
-    <section aria-labelledby="place-map-title" className="grid gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <section aria-labelledby="place-map-title" className="grid min-w-0 gap-3">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <h2 id="place-map-title" className="text-lg font-semibold">Vị trí trên bản đồ</h2>
-        <Button asChild className="w-fit">
+        <Button asChild className="w-fit shrink-0">
           <a
             id="place-directions"
             href={directionsUrl}
@@ -147,12 +147,12 @@ function MapAttempt({
         </Button>
       </div>
       {showFallback && (
-        <div id="place-map-fallback" role="status" className="grid gap-2 rounded-md border border-border bg-muted/40 p-3">
+        <div id="place-map-fallback" role="status" className="grid min-w-0 gap-2 rounded-md border border-border bg-muted/40 p-3">
           <p>
             Không tải được Google Maps. Bạn vẫn có thể xem thông tin và địa chỉ địa điểm bên dưới.
           </p>
           {address && (
-            <p id="place-map-fallback-address" className="text-sm font-medium text-foreground">
+            <p id="place-map-fallback-address" className="text-sm font-medium text-foreground [overflow-wrap:anywhere]">
               Địa chỉ: {address}
             </p>
           )}

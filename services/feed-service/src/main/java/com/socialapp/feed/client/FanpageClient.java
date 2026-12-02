@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 @FeignClient(name = "fanpage-service", fallbackFactory = FanpageClientFallbackFactory.class)
 public interface FanpageClient {
 
-    @GetMapping("/api/pages/{id}/followers")
+    @GetMapping("/internal/pages/{id}/followers")
     ApiResponse<PageResponse<PageFollowerDto>> getFollowers(@PathVariable("id") String id,
                                                               @RequestParam("size") int size);
 }

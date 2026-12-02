@@ -18,11 +18,13 @@ import {
   type NormalizedPlaceAttributes,
   type PlaceAttributeGroup,
 } from "@/lib/place-attributes";
+import { businessStatusLabel } from "@/lib/place-search";
+import { dedupeById } from "@/lib/ui-guards";
 import { PlaceLocationMap } from "./place-location-map";
 import { useSocial } from "./social-provider";
 import { Button } from "./ui/button";
 
-type Place = { name: string; location?: PlaceLocation | null };
+type Place = { name: string; businessStatus?: string; recordStatus?: string; location?: PlaceLocation | null };
 type PlacePost = {
   id?: string;
   postId?: string;
@@ -69,8 +71,8 @@ function AttributeGroupCard({
       data-attribute-group={group}
       className={
         isAdvantage
-          ? "grid content-start gap-2.5 rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3.5"
-          : "grid content-start gap-2.5 rounded-md border border-destructive/30 bg-destructive/5 p-3.5"
+          ? "grid min-w-0 content-start gap-2.5 rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3.5"
+          : "grid min-w-0 content-start gap-2.5 rounded-md border border-destructive/30 bg-destructive/5 p-3.5"
       }
     >
       <h3 id={headingId} className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -89,7 +91,7 @@ function AttributeGroupCard({
       {items.length === 0 ? (
         <p className="text-sm text-muted-foreground">{emptyLabel}</p>
       ) : (
-        <ul id={listId} data-testid={listId} aria-labelledby={headingId} className="grid gap-2">
+        <ul id={listId} data-testid={listId} aria-labelledby={headingId} className="grid min-w-0 gap-2">
           {items.map(item => {
             const ratioLabel = formatAttributeRatio(item.ratio, group);
             return (
@@ -100,10 +102,10 @@ function AttributeGroupCard({
                 data-average-score={String(item.averageScore)}
                 data-respondents={String(item.respondents)}
                 {...(item.ratio !== undefined ? { "data-ratio": String(item.ratio) } : {})}
-                className="grid gap-1 rounded-md border border-border bg-card p-2.5"
+                className="grid min-w-0 gap-1 rounded-md border border-border bg-card p-2.5"
               >
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-sm font-medium text-foreground">{item.name}</span>
+                <div className="flex min-w-0 items-baseline justify-between gap-2">
+                  <span className="min-w-0 text-sm font-medium text-foreground [overflow-wrap:anywhere]">{item.name}</span>
                   <span className="shrink-0 text-sm font-semibold text-foreground" data-attribute-average>
                     {formatAttributeAverage(item.averageScore)}
                   </span>
@@ -123,7 +125,8 @@ function AttributeGroupCard({
 
 function PlaceContent({ id, guest }: { id: string; guest: boolean }) {
   const [place, setPlace] = useState<Place | null>(null);
-  const [placeError, setPlaceError] = useState("");
+  const [placeError, setPlaceError] = useState<{ message: string; retryable: boolean } | null>(null);
+  const [placeAttempt, setPlaceAttempt] = useState(0);
   const [reviews, setReviews] = useState<ReviewPage | null>(null);
   const [requestedPage, setRequestedPage] = useState(0);
   const [reviewsError, setReviewsError] = useState(false);
@@ -140,17 +143,25 @@ function PlaceContent({ id, guest }: { id: string; guest: boolean }) {
     const controller = new AbortController();
     const options = { anonymous: guest, signal: controller.signal, retryRateLimit: true };
     void api.request<Place>(path, options).then(value => {
-      if (!controller.signal.aborted) setPlace(value);
+      if (!controller.signal.aborted) {
+        setPlace(value);
+        setPlaceError(null);
+      }
     }).catch(error => {
       if (controller.signal.aborted) return;
-      setPlaceError(error instanceof ApiError && error.status === 404
-        ? "Không tìm thấy địa điểm." : "Không tải được địa điểm. Hãy thử tải lại trang.");
+      if (error instanceof ApiError && error.status === 404) {
+        setPlaceError({ message: "Không tìm thấy địa điểm.", retryable: false });
+      } else if (error instanceof ApiError && error.status === 403) {
+        setPlaceError({ message: "Bạn không có quyền xem địa điểm này.", retryable: false });
+      } else {
+        setPlaceError({ message: "Không tải được địa điểm. Hãy thử tải lại trang.", retryable: true });
+      }
     });
     void api.request<PlaceRating>(path + "/rating", options).then(value => {
       if (!controller.signal.aborted) setRating(value);
     }).catch(() => { if (!controller.signal.aborted) setRatingError(true); });
     return () => controller.abort();
-  }, [path, guest]);
+  }, [path, guest, placeAttempt]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -177,16 +188,37 @@ function PlaceContent({ id, guest }: { id: string; guest: boolean }) {
       if (controller.signal.aborted) return;
       setReviews(previous => ({
         ...value,
-        content: requestedPage === 0 ? value.content : [...(previous?.content ?? []), ...value.content],
+        content: dedupeById(
+          requestedPage === 0 ? value.content : [...(previous?.content ?? []), ...value.content],
+          post => post.postId ?? post.id,
+        ),
       }));
     }).catch(() => { if (!controller.signal.aborted) setReviewsError(true); });
     return () => controller.abort();
   }, [path, guest, requestedPage]);
 
-  if (placeError) return <p lang="vi" role="alert">{placeError}</p>;
+  if (placeError) {
+    return (
+      <div lang="vi" className="mx-auto grid w-full max-w-2xl justify-items-start gap-3">
+        <p role="alert">{placeError.message}</p>
+        <div className="flex flex-wrap gap-2">
+          {placeError.retryable && (
+            <Button type="button" variant="outline" onClick={() => { setPlaceError(null); setPlaceAttempt(v => v + 1); }}>
+              Thử lại
+            </Button>
+          )}
+          <Link className="text-sm font-medium underline underline-offset-4" href="/places">
+            Về tìm kiếm địa điểm
+          </Link>
+        </div>
+      </div>
+    );
+  }
   if (!place) return <p lang="vi" role="status">Đang tải địa điểm…</p>;
   const score = rating?.rating;
   const address = place.location?.address?.trim() ?? "";
+  const statusLabel = businessStatusLabel(place.businessStatus);
+  const permanentlyClosed = place.businessStatus === "PERMANENTLY_CLOSED" || place.businessStatus === "RELOCATED";
   const point = resolvePlacePoint(place.location);
   const attributes = attributesResult?.data ?? null;
   const isAttributesExpanded = attributesResult?.expanded ?? false;
@@ -207,12 +239,34 @@ function PlaceContent({ id, guest }: { id: string; guest: boolean }) {
   );
 
   return (
-    <section lang="vi" className="mx-auto grid w-full max-w-2xl gap-6">
-      <header className="grid gap-3 border-b border-border pb-5">
-        <h1 id="place-name" className="text-2xl font-semibold leading-tight md:text-3xl">{place.name}</h1>
+    <section lang="vi" className="mx-auto grid w-full min-w-0 max-w-2xl gap-6">
+      <header className="grid min-w-0 gap-3 border-b border-border pb-5">
+        <h1 id="place-name" className="min-w-0 text-2xl font-semibold leading-tight [overflow-wrap:anywhere] md:text-3xl">{place.name}</h1>
+        {statusLabel && (
+          <div
+            id="place-business-status"
+            data-testid="place-business-status"
+            data-business-status={place.businessStatus || ""}
+            role="status"
+            className="grid gap-1 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+          >
+            <strong>{statusLabel}</strong>
+            {permanentlyClosed && (
+              <span className="text-xs text-muted-foreground">
+                Địa điểm đã ngừng hoạt động — chỉ xem nội dung cũ, không nhận bài viết hay tương tác mới.
+              </span>
+            )}
+            {place.businessStatus === "TEMPORARILY_CLOSED" && (
+              <span className="text-xs text-muted-foreground">
+                Địa điểm đang tạm đóng cửa — tạm khóa bài Đánh giá mới; bài Chia sẻ và nội dung cũ vẫn khả dụng.
+              </span>
+            )}
+          </div>
+        )}
         {address && (
-          <p id="place-address" className="flex items-start gap-2 text-muted-foreground">
-            <MapPin className="mt-0.5 shrink-0" size={16} aria-hidden="true" /> {address}
+          <p id="place-address" className="flex min-w-0 items-start gap-2 text-muted-foreground">
+            <MapPin className="mt-0.5 shrink-0" size={16} aria-hidden="true" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">{address}</span>
           </p>
         )}
         <div aria-label="Điểm cộng đồng" id="place-rating" className="text-sm">
@@ -229,7 +283,7 @@ function PlaceContent({ id, guest }: { id: string; guest: boolean }) {
         data-testid="place-attributes"
         data-expanded={isAttributesExpanded ? "true" : "false"}
         aria-labelledby="place-attributes-title"
-        className="grid gap-3"
+        className="grid min-w-0 gap-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="place-attributes-title" className="text-lg font-semibold">Ưu điểm &amp; Nhược điểm</h2>
@@ -325,37 +379,48 @@ function PlaceContent({ id, guest }: { id: string; guest: boolean }) {
           </div>
         )}
       </section>
-      <section aria-labelledby="place-reviews-title" className="grid gap-3">
+      <section aria-labelledby="place-reviews-title" className="grid min-w-0 gap-3">
         <h2 id="place-reviews-title" className="text-lg font-semibold">Đánh giá địa điểm</h2>
         {reviewsError && <p role="status">Chưa tải được đánh giá. Hãy thử tải lại trang.</p>}
         {!reviews && !reviewsError && <p role="status">Đang tải đánh giá…</p>}
         {reviews?.last && reviews.content.length === 0 && <p className="text-muted-foreground">Chưa có đánh giá.</p>}
         {!!reviews?.content.length && (
-          <ul className="grid gap-3" id="place-reviews">
+          <ul className="grid min-w-0 gap-3" id="place-reviews">
             {reviews.content.map((post, index) => {
               const anonymous = post.accessMode === "ANONYMOUS_READ_ONLY"
                 || post.permissions?.canViewAuthor === false
                 || post.author === null;
               const mode = post.accessMode ?? (anonymous ? "ANONYMOUS_READ_ONLY" : "FULL");
+              const readOnlyInteraction = anonymous
+                || permanentlyClosed
+                || (post.permissions?.canReact === false && post.permissions?.canComment === false);
               return (
                 <li
                   key={post.postId ?? post.id ?? index}
                   data-access-mode={mode}
-                  className="grid gap-1 rounded-md border border-border p-3"
+                  data-can-react={String(!anonymous && !permanentlyClosed && post.permissions?.canReact !== false)}
+                  data-can-comment={String(!anonymous && !permanentlyClosed && post.permissions?.canComment !== false)}
+                  className="grid min-w-0 gap-1 rounded-md border border-border p-3"
                 >
                   {anonymous ? (
-                    <div className="flex items-center justify-between gap-2 text-sm">
-                      <p className="font-medium">{post.authorDisplay || "Người dùng ẩn danh"}</p>
-                      <span className="text-xs text-muted-foreground">Chỉ đọc</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                      <p className="min-w-0 font-medium [overflow-wrap:anywhere]">{post.authorDisplay || "Người dùng ẩn danh"}</p>
+                      <span className="shrink-0 text-xs text-muted-foreground">Chỉ đọc</span>
                     </div>
                   ) : post.author?.id ? (
-                    <Link className="w-fit font-medium underline-offset-4 hover:underline" href={`/profile/${encodeURIComponent(post.author.id)}`}>
-                      {post.authorDisplay || post.author.displayName || post.author.id}
-                    </Link>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                      <Link className="w-fit min-w-0 font-medium underline-offset-4 [overflow-wrap:anywhere] hover:underline" href={`/profile/${encodeURIComponent(post.author.id)}`}>
+                        {post.authorDisplay || post.author.displayName || post.author.id}
+                      </Link>
+                      {readOnlyInteraction && <span className="shrink-0 text-xs text-muted-foreground">Chỉ đọc</span>}
+                    </div>
                   ) : (post.authorDisplay || post.author?.displayName) ? (
-                    <p className="font-medium">{post.authorDisplay || post.author?.displayName}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                      <p className="min-w-0 font-medium [overflow-wrap:anywhere]">{post.authorDisplay || post.author?.displayName}</p>
+                      {readOnlyInteraction && <span className="shrink-0 text-xs text-muted-foreground">Chỉ đọc</span>}
+                    </div>
                   ) : null}
-                  <p className="whitespace-pre-wrap break-words">{post.content?.trim() || "Đánh giá có ảnh."}</p>
+                  <p className="min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{post.content?.trim() || "Đánh giá có ảnh."}</p>
                 </li>
               );
             })}

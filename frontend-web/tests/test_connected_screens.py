@@ -76,7 +76,7 @@ async def run(browser):
     for text in chat_texts:
         await poll(browser, "!document.querySelector('[name=\"message\"]').disabled", "message sender ready")
         await input_text(browser, '[name="message"]', text)
-        await submit(browser, '[data-form="message"]')
+        await click(browser, '[data-form="message"] button[type="submit"]')
         await check(browser, "document.querySelector('[name=\"message\"]').value === ''", "message confirmed by STOMP echo")
         await server_check(lambda state, text=text: any(m["content"] == text for m in state["messages"]), "message text persisted by backend")
     await navigate(browser, "/messages/user-2", '[data-form="message"]')

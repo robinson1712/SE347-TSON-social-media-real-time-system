@@ -66,7 +66,7 @@ class PostProfilePrivacyTest {
     void pb63Ac5_getPostsByAuthor_returnsEmptyForBlockedViewer() {
         Pageable pageable = PageRequest.of(0, 20);
         Post publicPost = existingPost("pub-1", "author-a");
-        lenient().when(postRepository.findByAuthorId("author-a", pageable))
+        lenient().when(postRepository.findByAuthorId(org.mockito.ArgumentMatchers.eq("author-a"), org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(publicPost), pageable, 1));
         CurrentUserContext.setForTests("blocked-b", List.of("USER"));
         var relationships = mock(PostRelationshipClient.class);
@@ -93,7 +93,7 @@ class PostProfilePrivacyTest {
         friendsShare.setPostType("SHARE");
         friendsShare.setPlaceId("place-p");
         friendsShare.setPrivacy(Privacy.FRIENDS);
-        when(postRepository.findByAuthorId("author-a", pageable))
+        when(postRepository.findByAuthorId(org.mockito.ArgumentMatchers.eq("author-a"), org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(publicShare, friendsReview, friendsShare), pageable, 3));
 
         var relationships = mock(PostRelationshipClient.class);
@@ -136,7 +136,7 @@ class PostProfilePrivacyTest {
         friendsShare.setPrivacy(Privacy.FRIENDS);
         friendsShare.setContent("Private share");
 
-        when(postRepository.findByPlaceIdAndPublishStatus("place-p", "PUBLISHED", pageable))
+        when(postRepository.findByPlaceIdAndPublishStatus(org.mockito.ArgumentMatchers.eq("place-p"), org.mockito.ArgumentMatchers.eq("PUBLISHED"), org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(friendsReview, friendsShare), pageable, 2));
 
         var relationships = mock(PostRelationshipClient.class);
