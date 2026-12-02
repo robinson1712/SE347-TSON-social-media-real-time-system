@@ -179,3 +179,52 @@ AT-43 cần phân biệt URL gốc SE347 sinh ra và URL canonical do Google chu
 Chứng cứ ở `D:/SE347-Swarm/pb-39-candidate/`: `results-final.json`, `build-manifest.json`, `at43-independent.json`, `verify_at43_evidence.py`, các script `run_focused*.py`, `seed-attributes.sql` theo attempt, log và screenshot. `results-final.json` giữ nguyên timestamp/môi trường của các lần có bằng chứng; không gộp các ca này thành PASS của baseline hoặc khẳng định đã sửa các P0 PB-40.
 
 Refs #85
+
+
+## Main mới — hồi quy privacy sau tích hợp PB-40
+
+**9/9 testcase mục tiêu PASS, 0 fail/error/skip trên main `2645fc79b4d9f64f5c3690f5ab41c9a9a6b394bb`.** Lần chạy này xác nhận lại PB40-01 đến PB40-05 ở tầng service/MockMvc sau khi [PR #117](https://github.com/robinson1712/SE347-TSON-social-media-real-time-system/pull/117) đã merge (`f4bf95566ecd85b018182e98cbaf4350f1bdab87` là tổ tiên của SHA kiểm thử). Thực hiện ghi chú reviewer [PR #130](https://github.com/robinson1712/SE347-TSON-social-media-real-time-system/pull/130), không sửa mã sản phẩm hoặc test.
+
+### Môi trường, lệnh và số đếm
+
+- Ngày 02/12/2026, UTC+07:00; Maven kết thúc `2026-12-02T00:04:39+07:00`, tổng thời gian 52,822 s, exit 0, `BUILD SUCCESS`. Các thời lượng method dưới đây lấy từ XML Surefire; XML không ghi timestamp riêng từng method.
+- Checkout riêng `D:/SE347-Swarm/pb39-main-review/repo`, nhánh `pb-39-hoi-quy-privacy-sau-tich-hop`, tách từ đúng SHA main trên. Windows x64, JDK 21.0.10, Maven 3.9.15, Spring Boot 3.3.4, JUnit/Mockito và standalone MockMvc. JDK/Maven cài sẵn chỉ được đọc; build, Git metadata, log, tmp nằm trên D; tái dùng Maven repository `D:/SE347-Swarm/pb-37-ui1/maven-repo` ở chế độ offline.
+- Chạy test có sẵn, không khởi chạy PostgreSQL/MongoDB/Kafka, object storage, Gateway, frontend hoặc service HTTP thật. Repository, quan hệ giữa service, storage và Kafka trong các test này dùng mock. Không cài dependency hoặc thêm hạ tầng.
+
+```powershell
+mvn -B -o '-Dmaven.repo.local=D:/SE347-Swarm/pb-37-ui1/maven-repo' -pl services/post-service,services/media-service,services/user-service -am '-Dtest=PB40*' '-Dsurefire.failIfNoSpecifiedTests=false' test
+```
+
+Runner `D:/SE347-Swarm/pb39-main-review/run-privacy.ps1` đặt `TEMP`/`TMP`, `java.io.tmpdir`, `user.home`, `npm_config_cache` dưới task root D; Python chạy `-B`/UTF-8. Lần gọi đầu lỗi parse tham số PowerShell (`Unknown lifecycle phase ".failIfNoSpecifiedTests=false"`) trước khi chạy test; log giữ tại `logs/attempt1-argument-error.log`. Sau khi quote nguyên tham số `-D...`, lần chạy hợp lệ đạt kết quả dưới đây. Lỗi runner không được đếm là lỗi sản phẩm hoặc testcase đã chạy.
+
+| Lớp có sẵn | Testcase | Fail/error/skip | Thời lượng suite |
+| --- | --- | --- | --- |
+| `PB40SearchAndVisibleTotalsTest` | 3 Pass | 0/0/0 | 1,896 s |
+| `PB40MediaMetadataPrivacyTest` | 3 Pass | 0/0/0 | 1,191 s |
+| `PB40BlockAndDirectReadTest` | 3 Pass | 0/0/0 | 2,427 s |
+
+9 testcase là đơn vị JUnit, không phải 9 ca PB-62. Test tổng Place đã có trên main, nên lớp Post hiện có 3 ca; không sao chép số 8 testcase ở báo cáo PB-40 cũ làm kết quả lần này.
+
+### Actor, input, expected và actual
+
+Mỗi dòng kế thừa SHA, môi trường và thời điểm kết thúc Maven phía trên. Actual là các assertion đã chạy thành công với fixture/mock nêu rõ, không phải quan sát từ staging.
+
+| Mã | Actor, input và bước | Expected | Actual, method và kết quả |
+| --- | --- | --- | --- |
+| PB40-01 | `viewer` có Block với `blocker`; Search `pho` có hai bài PUBLIC của `blocker` (`p1`, `p2`) và một bài của `other` (`p3`). | Chỉ trả `p3`, total=1. | Đúng nội dung `[p3]` và total=1. `PB40SearchAndVisibleTotalsTest#searchLeavesOutPostsOfSomeoneInABlockWithTheSearcher` (0,009 s): Pass. |
+| PB40-02 | `viewer` không là bạn `alice`; hồ sơ Alice có PUBLIC `a1/a4`, PRIVATE `a2`, FRIENDS `a3`, page size=1. Tại `place-1`: REVIEW PUBLIC của `blocker`, SHARE FRIENDS của `other`, REVIEW FRIENDS `r2` và SHARE PUBLIC `s2`; đọc trang 0/1. | Hồ sơ: total=2, hai trang lần lượt `a1/a4`. Place: total=2/totalPages=2, chỉ `r2/s2`; `r2` ẩn danh, không có authorId; không đếm bài bị Block hoặc SHARE FRIENDS ngoài quyền. | Tất cả assertion trên đúng. `PB40SearchAndVisibleTotalsTest#authorListTotalCountsOnlyWhatTheViewerMaySee` (0,012 s) và `#placePostTotalCountsOnlyTheProjectionsTheViewerGets` (0,734 s): 2 Pass. |
+| PB40-03 | Media `chat-1`, purpose CHAT, uploader `alice`, fixture URL `http://storage.test/public-bucket/CHAT/alice/x.png`, PNG 3 byte. Lần lượt gọi `get` khi thiếu viewer, khi viewer=`mallory`, khi viewer=`alice`; gọi `getInternal` khi thiếu viewer. | Thiếu viewer: UnauthorizedException; `mallory`: ownerId=null; chủ tệp và gọi nội bộ: ownerId=`alice`. | Đúng exception và các ownerId. `PB40MediaMetadataPrivacyTest#publicReadWithoutViewerIsRefused` (0,006 s), `#otherViewersNeverLearnTheUploader` (0,293 s), `#ownerAndInternalCallersKeepOwnerId` (0,002 s): 3 Pass. Ca này kiểm service, không thử storage URL hoặc HTTP media thật. |
+| PB40-04 | `mallory` có Block với `alice`; fixture followerCount=7/followingCount=3. MockMvc GET `/api/users/alice/follow-status`; đối chứng `bob` không có Block. | Qua Block: 200, following=false, followerCount=0, followingCount=0. Không Block: giữ followerCount=7. | Đúng toàn bộ giá trị được assertion. `PB40BlockAndDirectReadTest#followStatusShowsNothingAcrossABlock` (0,015 s), `#followStatusShowsCountsWithoutABlock` (0,056 s): 2 Pass. |
+| PB40-05 | Không có viewer trong CurrentUserContext; MockMvc GET `/api/users/alice/follow-status`, `/api/users/alice`, `/api/users/search?q=ali`. | Cả ba 401; không gọi profile service để đọc/tìm hồ sơ. | Cả ba 401 và xác nhận `getProfile/search` không được gọi. `PB40BlockAndDirectReadTest#readsWithoutAViewerAreRefused` (1,206 s): Pass. |
+
+Đối chiếu mã main: `PostService` lọc/project trước khi phân trang và tính total (giới hạn quét 500 ứng viên); `MediaService.get` yêu cầu viewer, `getInternal` giữ metadata nội bộ; ba client `PostMediaClient`/`ProposalMediaClient`/`UserMediaClient` dùng `/internal/media/{id}`. `FollowService.status` ẩn số đếm khi Block; controller đọc/tìm hồ sơ và follow-status yêu cầu viewer. Phần này là đối chiếu mã, không cộng thêm testcase hoặc khẳng định đã chạy ba Feign call trên mạng thật.
+
+### Kết luận cập nhật và chứng cứ
+
+- Ghi chú reviewer PR130 đã được thực hiện: kiểm thử mục tiêu trên main mới có PB-40. PB40-01…05 không tái hiện trong 9 testcase trên; không dùng phát hiện P0 của baseline để khẳng định main còn nguyên năm lỗi đó.
+- Giữ nguyên baseline `9826c5c`: **40 Pass / 1 Fail / 16 Blocked**, cùng candidate 7/7 và SHA/môi trường cũ. Không cộng kết quả từ các build khác nhau hoặc đổi AT-07/AT-30/AT-37/TC-N02 thành Pass chỉ từ nhóm test này.
+- **Kết luận phát hành v1.0 của PB-39 vẫn chưa đạt**: lần này chỉ bổ sung bằng chứng privacy cho AC2/AC6 và cách ghi nhận theo AC4. Không tái chạy đủ 57 ca trên build tích hợp cuối; AT-06/PB39-01 và các khoảng trống notification, Maps, fixture, staging/production còn theo dõi như bảng cũ. Chưa chứng minh AC2 end-to-end, AC3 hoặc AC5 đạt trên main này.
+- Bằng chứng giữ tại `D:/SE347-Swarm/pb39-main-review/`: `logs/privacy-main-maven.log`, `logs/privacy-main-results.json` (9 tên method/thời lượng), `logs/privacy-main-surefire.zip` (3 XML gốc), `logs/attempt1-argument-error.log`, runner `run-privacy.ps1`, `collect-results.py` và `logs/cleanup.json`. Script và JSON/XML giữ để tái chạy/đối chiếu; cache dùng chung không bị dọn.
+- Không còn tiến trình do lượt kiểm thử này sở hữu. Đã lưu và kiểm tra ZIP XML trước khi dọn bốn `target` mới cùng `tmp` dưới canonical task root trên D, giải phóng 2.008 MiB (2105893 byte); giữ repo/Git/script/log/chứng cứ. Không tạo DB và không xóa dữ liệu của task khác.
+
+Refs #85
