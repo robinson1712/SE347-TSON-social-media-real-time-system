@@ -16,6 +16,7 @@ import com.socialapp.fanpage.entity.Fanpage;
 import com.socialapp.fanpage.entity.PageAdmin;
 import com.socialapp.fanpage.repository.FanpageRepository;
 import com.socialapp.fanpage.repository.PageAdminRepository;
+import com.socialapp.fanpage.verification.FanpageVerification;
 import com.socialapp.fanpage.verification.FanpageVerificationRepository;
 import com.socialapp.fanpage.verification.OfficialPlaceFanpage;
 import com.socialapp.fanpage.verification.OfficialPlaceFanpageRepository;
@@ -33,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -200,7 +202,22 @@ public class FanpageAdminService {
             var approved = verifications.findFirstByFanpageIdAndPlaceIdAndStatusOrderByDecidedAtDesc(
                     requester, dispute.getPlaceId(), VerificationStatus.APPROVED);
             if (approved.isEmpty()) {
-                throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "Requester has no approved verification for this Place");
+                // AC4: while another Fanpage is Official, approve() parks the requester's request as CONFLICT after
+                // checking its evidence. The admin's AWARD decision is the review that settles that conflict.
+                var conflicted = verifications.findFirstByFanpageIdAndPlaceIdAndStatusOrderByDecidedAtDesc(
+                        requester, dispute.getPlaceId(), VerificationStatus.CONFLICT);
+                if (conflicted.isPresent() && conflicted.get().evidenceComplete()) {
+                    FanpageVerification settled = conflicted.get();
+                    settled.setStatus(VerificationStatus.APPROVED);
+                    settled.setDecidedBy(actor);
+                    settled.setDecidedAt(now);
+                    settled.setDecisionReason("Awarded by dispute " + disputeId + ": " + reason);
+                    approved = Optional.of(verifications.save(settled));
+                }
+            }
+            if (approved.isEmpty()) {
+                throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Requester has no approved or evidence-complete verification for this Place");
             }
             grant.ifPresent(existing -> {
                 officials.delete(existing);

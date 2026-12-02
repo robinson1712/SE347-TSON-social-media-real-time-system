@@ -184,6 +184,51 @@ class FanpageAdminServiceTest {
     }
 
     @Test
+    void awardSettlesTheRequesterConflictVerificationThatApproveParkedWhileAnotherPageWasOfficial() {
+        FanpageDispute dispute = openDispute("d-5", "place-1", "page-1", "page-2");
+        when(disputes.findByIdForUpdate("d-5")).thenReturn(Optional.of(dispute));
+        when(officials.findByPlaceIdForUpdate("place-1")).thenReturn(Optional.of(grant("place-1", "page-1")));
+        FanpageVerification parked = FanpageVerification.builder().id("ver-2").fanpageId("page-2").placeId("place-1")
+                .sector(com.socialapp.fanpage.verification.VerificationModel.BusinessSector.CAFE_FOOD)
+                .status(VerificationStatus.CONFLICT)
+                .evidence(new java.util.ArrayList<>(List.of(
+                        new FanpageVerification.Evidence(com.socialapp.fanpage.verification.VerificationModel.EvidenceKind.SPACE, "m1"),
+                        new FanpageVerification.Evidence(com.socialapp.fanpage.verification.VerificationModel.EvidenceKind.MENU, "m2"))))
+                .build();
+        when(verifications.findFirstByFanpageIdAndPlaceIdAndStatusOrderByDecidedAtDesc("page-2", "place-1",
+                VerificationStatus.CONFLICT)).thenReturn(Optional.of(parked));
+        when(verifications.save(parked)).thenReturn(parked);
+
+        var view = service.resolveDispute("d-5", new FanpageAdminService.ResolveDisputeRequest(
+                DisputeDecision.AWARD_REQUESTER, "Chủ chi nhánh thật"));
+
+        assertThat(view.status()).isEqualTo(DisputeStatus.RESOLVED);
+        assertThat(parked.getStatus()).isEqualTo(VerificationStatus.APPROVED);
+        assertThat(parked.getDecidedBy()).isEqualTo("platform-admin");
+        ArgumentCaptor<OfficialPlaceFanpage> newGrant = ArgumentCaptor.forClass(OfficialPlaceFanpage.class);
+        verify(officials).saveAndFlush(newGrant.capture());
+        assertThat(newGrant.getValue().getFanpageId()).isEqualTo("page-2");
+        assertThat(newGrant.getValue().getVerificationId()).isEqualTo("ver-2");
+    }
+
+    @Test
+    void awardRefusesAConflictVerificationWhoseEvidenceIsIncomplete() {
+        FanpageDispute dispute = openDispute("d-6", "place-1", "page-1", "page-2");
+        when(disputes.findByIdForUpdate("d-6")).thenReturn(Optional.of(dispute));
+        when(officials.findByPlaceIdForUpdate("place-1")).thenReturn(Optional.of(grant("place-1", "page-1")));
+        FanpageVerification thin = FanpageVerification.builder().id("ver-2").fanpageId("page-2").placeId("place-1")
+                .sector(com.socialapp.fanpage.verification.VerificationModel.BusinessSector.CAFE_FOOD)
+                .status(VerificationStatus.CONFLICT).build();
+        when(verifications.findFirstByFanpageIdAndPlaceIdAndStatusOrderByDecidedAtDesc("page-2", "place-1",
+                VerificationStatus.CONFLICT)).thenReturn(Optional.of(thin));
+
+        assertThatThrownBy(() -> service.resolveDispute("d-6", new FanpageAdminService.ResolveDisputeRequest(
+                DisputeDecision.AWARD_REQUESTER, "reason"))).isInstanceOf(ApiException.class);
+        assertThat(thin.getStatus()).isEqualTo(VerificationStatus.CONFLICT);
+        verify(officials, never()).saveAndFlush(any());
+    }
+
+    @Test
     void revokeOnlyRemovesTheCurrentGrantAndRefusesIfTheGrantChangedMeanwhile() {
         FanpageDispute dispute = openDispute("d-3", "place-1", "page-1", "page-2");
         when(disputes.findByIdForUpdate("d-3")).thenReturn(Optional.of(dispute));
