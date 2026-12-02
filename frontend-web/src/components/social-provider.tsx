@@ -500,7 +500,7 @@ function useSocialState(session: Session | null) {
     const [post] = await hydratePosts([updated]);
     return post;
   }), [perform, hydratePosts]);
-  const editPost = useCallback((id: string, text: string, target?: { postType?: "SHARE" | "REVIEW"; version?: number }) => perform(async () => {
+  const editPost = useCallback((id: string, text: string, target?: { postType?: "SHARE" | "REVIEW" | "PROMOTION"; version?: number }) => perform(async () => {
     if (target?.postType === "SHARE" || target?.postType === "REVIEW") {
       // PB-53 / PB-22: typed PATCH with the version this card loaded; a retry of the same save reuses its key.
       const body = buildSharePatch(text, target.version ?? 1);

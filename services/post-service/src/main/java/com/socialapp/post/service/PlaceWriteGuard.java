@@ -17,7 +17,12 @@ import java.util.Map;
  */
 public final class PlaceWriteGuard {
 
-    public enum Write { CREATE_SHARE, CREATE_REVIEW, EDIT, INTERACT }
+    /**
+     * CREATE_PROMOTION (PB-48 AC4): a Fanpage promotion, offer or event follows the baseline rule: refused only
+     * for a PERMANENTLY_CLOSED or RELOCATED Place. A TEMPORARILY_CLOSED Place still accepts it; refusing it is
+     * a separate team decision, not part of this baseline.
+     */
+    public enum Write { CREATE_SHARE, CREATE_REVIEW, CREATE_PROMOTION, EDIT, INTERACT }
 
     private PlaceWriteGuard() {
     }
