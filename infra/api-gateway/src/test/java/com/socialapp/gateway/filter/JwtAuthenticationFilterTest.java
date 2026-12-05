@@ -158,7 +158,7 @@ class JwtAuthenticationFilterTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
             "/api/places/branch-a", "/api/places/branch-a/posts", "/api/places/branch-a/rating", "/api/places/branch-a/attributes",
-            "/api/places/branch-a/self-declared", "/api/places/amenities"})
+            "/api/places/branch-a/self-declared", "/api/places/amenities", "/api/places/branch-a/redirect"})
     void permitsGuestPlaceDetailWithoutForwardingIdentityHeaders(String path) {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
                 .header("X-User-Id", "admin").header("X-User-Roles", "ADMIN").build());
@@ -210,7 +210,9 @@ class JwtAuthenticationFilterTest {
         var categoryWrite = MockServerWebExchange.from(MockServerHttpRequest.post("/api/categories").build());
         var categoryChild = MockServerWebExchange.from(MockServerHttpRequest.get("/api/categories/cafe").build());
         var selfDeclaredWrite = MockServerWebExchange.from(MockServerHttpRequest.put("/api/places/branch-a/self-declared").build());
-        for (var exchange : List.of(write, remove, child, attributesWrite, categoryWrite, categoryChild, selfDeclaredWrite)) {
+        var merge = MockServerWebExchange.from(MockServerHttpRequest.post("/api/places/branch-a/merge").build());
+        var relocate = MockServerWebExchange.from(MockServerHttpRequest.post("/api/places/branch-a/relocate").build());
+        for (var exchange : List.of(write, remove, child, attributesWrite, categoryWrite, categoryChild, selfDeclaredWrite, merge, relocate)) {
             filter.filter(exchange, chain).block();
             assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         }
