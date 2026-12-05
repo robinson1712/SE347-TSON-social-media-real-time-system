@@ -95,6 +95,7 @@ public class PlaceMergeService {
 
         Instant now = clock.instant();
         long moved = merges.movePosts(sourceId, targetId, now);
+        merges.movePromotions(sourceId, targetId, now);
         merges.moveReviewLedger(sourceId, targetId);
         merges.moveOfficialReplies(sourceId, targetId);
         merges.clearSummaries(sourceId);

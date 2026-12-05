@@ -39,6 +39,12 @@ public class PlaceMergeRepository {
                 targetId, Timestamp.from(now), sourceId);
     }
 
+    /** PB-48 promotion metadata keeps its own place_id, which must follow its Post to the target. */
+    public void movePromotions(String sourceId, String targetId, Instant now) {
+        jdbc.update("update " + schema + "fanpage_promotions set place_id = ?, updated_at = ? where place_id = ?",
+                targetId, Timestamp.from(now), sourceId);
+    }
+
     public void moveReviewLedger(String sourceId, String targetId) {
         jdbc.update("update " + schema + "review_creation_ledger set place_id = ? where place_id = ?", targetId, sourceId);
     }

@@ -105,6 +105,22 @@ class PlaceMergePostgresTest {
     }
 
     @Test
+    void mergeMovesPromotionMetadataWithItsPostAndLeavesOtherPlacesAlone() {
+        promotion("promo-a", "place-a");
+        promotion("promo-closed", "place-closed");
+
+        merges.merge("place-a", body("{\"targetId\":\"place-b\",\"confirmedSamePhysicalPlace\":true}"), "merge-promo");
+
+        assertThat(jdbc.queryForObject("select place_id from posts where id = 'promo-a'", String.class)).isEqualTo("place-b");
+        assertThat(jdbc.queryForObject("select place_id from fanpage_promotions where post_id = 'promo-a'", String.class))
+                .isEqualTo("place-b");
+        assertThat(jdbc.queryForObject("select fanpage_id from fanpage_promotions where post_id = 'promo-a'", String.class))
+                .isEqualTo("page-1");
+        assertThat(jdbc.queryForObject("select place_id from fanpage_promotions where post_id = 'promo-closed'", String.class))
+                .isEqualTo("place-closed");
+    }
+
+    @Test
     void sameKeyReplaysTheStoredResultAndADifferentPayloadIsRefused() throws Exception {
         JsonNode first = merges.merge("place-a", body("{\"targetId\":\"place-b\",\"confirmedSamePhysicalPlace\":true}"), "merge-2");
         JsonNode replay = merges.merge("place-a", body("{\"targetId\":\"place-b\",\"confirmedSamePhysicalPlace\":true}"), "merge-2");
@@ -173,6 +189,14 @@ class PlaceMergePostgresTest {
         jdbc.update("insert into posts(id,author_id,content,privacy,post_type,place_id,publish_status,published_at,version)"
                 + " values (?,?,'review','PUBLIC','REVIEW',?,'PUBLISHED',?,1)", id, author, placeId, java.sql.Timestamp.from(NOW));
         jdbc.update("insert into review_data(post_id, author_score) values (?, ?)", id, score);
+    }
+
+    private void promotion(String id, String placeId) {
+        jdbc.update("insert into posts(id,author_id,content,privacy,post_type,place_id,publish_status,published_at,version)"
+                + " values (?,'manager-1','promo','PUBLIC','PROMOTION',?,'PUBLISHED',?,1)",
+                id, placeId, java.sql.Timestamp.from(NOW));
+        jdbc.update("insert into fanpage_promotions(post_id,place_id,fanpage_id,created_by,kind,updated_at) "
+                + "values (?,?,'page-1','manager-1','OFFER',?)", id, placeId, java.sql.Timestamp.from(NOW));
     }
 
     private JsonNode body(String json) {
