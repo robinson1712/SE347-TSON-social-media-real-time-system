@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { useSocial } from "@/components/social-provider";
+import { Card as AntCard } from "antd";
 import { canViewPostByRelationship, isAcceptedFriend, isBlockedRelation } from "@/lib/relationships";
 import { savedListErrorMessage, selectVisibleSavedPosts } from "@/lib/saved-posts";
 import { chatRequestSender, pendingRequestFrom, pendingRequestTo, type ChatRequestView } from "@/lib/chat-requests";
@@ -1466,171 +1467,212 @@ export function SettingsScreen() {
   return (
     <Screen>
       <p className="page-intro">Make this space your own.</p>
-      <form
-        key={self.id}
-        data-form="settings"
-        className="settings-form"
-        onSubmit={submit}
-        onChange={() => setStatus("Unsaved changes.")}
-      >
-        <section className="settings-section">
-          <h2>Profile</h2>
-          <p className="muted">The details people see on your profile.</p>
-          <label>
-            Display name
-            <Input
-              name="name"
-              disabled={!!action.pending}
-              defaultValue={self.name}
-              required
-              maxLength={100}
-              pattern=".*\S.*"
-              autoComplete="name"
-              onChange={(event) => event.target.setCustomValidity("")}
+      <div className="space-y-5">
+        <AntCard size="small" className="overflow-hidden" styles={{ body: { padding: 0 } }}>
+          <div className="relative h-28 sm:h-36 w-full overflow-hidden" style={{ backgroundColor: "var(--surface-subtle)" }}>
+            <img
+              className="h-full w-full object-cover"
+              src={assetUrl(self.cover || "/assets/post1_photo3.png")}
+              alt=""
             />
-          </label>
-          <label>
-            Bio
-            <Textarea disabled={!!action.pending} name="bio" defaultValue={self.bio} maxLength={500} />
-          </label>
-          <label>
-            Location
-            <Input
-              name="location"
-              disabled={!!action.pending}
-              defaultValue={self.location}
-              maxLength={120}
-              autoComplete="address-level2"
+          </div>
+          <div className="flex flex-wrap items-end gap-4 px-5 pb-5 -mt-8 relative z-10">
+            <img
+              className="h-16 w-16 rounded-full object-cover ring-4"
+              style={{ borderColor: "var(--bg-window)", boxShadow: "var(--shadow-sm)" }}
+              src={assetUrl(self.avatar)}
+              alt={self.name}
             />
-          </label>
-          <label>
-            Workplace
-            <Input
-              name="workplace"
-              disabled={!!action.pending}
-              defaultValue={self.workplace || ""}
-              maxLength={150}
-              autoComplete="organization"
-            />
-          </label>
-          <label>
-            Date of birth (chỉ hiển thị với chủ tài khoản)
-            <Input
-              type="date"
-              name="dob"
-              disabled={!!action.pending}
-              defaultValue={self.dob || ""}
-              max={todayIso}
-            />
-          </label>
-          <label>
-            Gender
-            <select disabled={!!action.pending} name="gender" defaultValue={self.gender || ""}>
-              <option value="">Không chọn</option>
-              <option value="MALE">Nam</option>
-              <option value="FEMALE">Nữ</option>
-              <option value="OTHER">Khác</option>
-            </select>
-          </label>
-          <label className="switch-row">
-            <span>Trạng thái đã xem tin nhắn (chỉ hiển thị với chủ tài khoản)</span>
-            <Input
-              className="h-5 w-5 shadow-none"
-              type="checkbox"
-              name="readReceiptsEnabled"
-              disabled={!!action.pending}
-              defaultChecked={self.readReceiptsEnabled !== false}
-            />
-          </label>
-        </section>
-        <section className="settings-section">
-          <h2>Appearance</h2>
-          <label>
-            Theme
-            <select disabled={!!action.pending} key={theme} name="theme" defaultValue={theme}>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
-          </label>
-        </section>
-        <section className="settings-section">
-          <h2>Preferences</h2>
-          <label>
-            Default post audience
-            <select disabled={!!action.pending} name="audience" defaultValue={preferences.audience}>
-              {["Public", "Friends", "Only Me"].map((audience) => (
-                <option key={audience}>{audience}</option>
-              ))}
-            </select>
-          </label>
-          <label className="switch-row">
-            <span>Show pop-up alerts</span>
-            <Input
-              className="h-5 w-5 shadow-none"
-              type="checkbox"
-              name="notifications"
-              disabled={!!action.pending}
-              defaultChecked={preferences.notifications}
-            />
-          </label>
-          <p className="muted">
-            Preferences are saved on this browser. Default audience applies to new posts.
-          </p>
-        </section>
-        <div className="settings-footer">
-          <p data-settings-status role="status">
-            {status} · {storageStatus}
-          </p>
-          {storageError && <p role="alert">{storageError}</p>}
-          <ActionFeedback {...action} />
-          <Button type="submit" className="primary-btn h-auto" disabled={!!action.pending}>
-            Save changes
-          </Button>
-        </div>
-      </form>
-      <section className="settings-section" aria-label="Profile photos">
-        <h2>Ảnh đại diện và ảnh bìa</h2>
-        <p className="muted">Chỉ nhận ảnh JPEG, PNG, GIF hoặc WebP thuộc chính tài khoản này.</p>
-        <label>
-          Cập nhật ảnh đại diện
-          <Input
-            type="file"
-            accept="image/jpeg,image/png,image/gif,image/webp"
-            data-testid="avatar-upload-input"
-            disabled={!!mediaAction.pending}
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (!file) return;
-              setMediaStatus("");
-              void mediaAction.run("avatar", async () => {
-                await updateAvatar(file);
-                setMediaStatus("Đã cập nhật ảnh đại diện.");
-              });
-            }}
-          />
-        </label>
-        <label>
-          Cập nhật ảnh bìa
-          <Input
-            type="file"
-            accept="image/jpeg,image/png,image/gif,image/webp"
-            data-testid="cover-upload-input"
-            disabled={!!mediaAction.pending}
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (!file) return;
-              setMediaStatus("");
-              void mediaAction.run("cover", async () => {
-                await updateCover(file);
-                setMediaStatus("Đã cập nhật ảnh bìa.");
-              });
-            }}
-          />
-        </label>
-        {mediaStatus && <p data-media-status role="status">{mediaStatus}</p>}
-        <ActionFeedback {...mediaAction} />
-      </section>
-      <ChangePasswordForm />
+            <div className="min-w-0 pt-2">
+              <p className="m-0 text-base font-semibold truncate" style={{ color: "var(--text-main)" }}>
+                {self.name}
+              </p>
+              <p className="m-0 text-xs truncate" style={{ color: "var(--text-sub)" }}>
+                {self.bio || self.location || "Hồ sơ cá nhân VibeSocial"}
+              </p>
+            </div>
+          </div>
+        </AntCard>
+
+        <form
+          key={self.id}
+          data-form="settings"
+          className="settings-form space-y-5"
+          onSubmit={submit}
+          onChange={() => setStatus("Unsaved changes.")}
+        >
+          <AntCard title="Profile" size="small">
+            <section className="settings-section !border-0 !p-0 !m-0 !bg-transparent">
+              <h2 className="sr-only">Profile</h2>
+              <p className="muted">The details people see on your profile.</p>
+              <div className="settings-grid">
+                <label>
+                  Display name
+                  <Input
+                    name="name"
+                    disabled={!!action.pending}
+                    defaultValue={self.name}
+                    required
+                    maxLength={100}
+                    pattern=".*\S.*"
+                    autoComplete="name"
+                    onChange={(event) => event.target.setCustomValidity("")}
+                  />
+                </label>
+                <label>
+                  Location
+                  <Input
+                    name="location"
+                    disabled={!!action.pending}
+                    defaultValue={self.location}
+                    maxLength={120}
+                    autoComplete="address-level2"
+                  />
+                </label>
+                <label className="settings-field-wide">
+                  Bio
+                  <Textarea disabled={!!action.pending} name="bio" defaultValue={self.bio} maxLength={500} />
+                </label>
+                <label>
+                  Workplace
+                  <Input
+                    name="workplace"
+                    disabled={!!action.pending}
+                    defaultValue={self.workplace || ""}
+                    maxLength={150}
+                    autoComplete="organization"
+                  />
+                </label>
+                <label>
+                  Date of birth (chỉ hiển thị với chủ tài khoản)
+                  <Input
+                    type="date"
+                    name="dob"
+                    disabled={!!action.pending}
+                    defaultValue={self.dob || ""}
+                    max={todayIso}
+                  />
+                </label>
+                <label>
+                  Gender
+                  <select disabled={!!action.pending} name="gender" defaultValue={self.gender || ""}>
+                    <option value="">Không chọn</option>
+                    <option value="MALE">Nam</option>
+                    <option value="FEMALE">Nữ</option>
+                    <option value="OTHER">Khác</option>
+                  </select>
+                </label>
+              </div>
+              <label className="switch-row">
+                <span>Trạng thái đã xem tin nhắn (chỉ hiển thị với chủ tài khoản)</span>
+                <Input
+                  className="h-5 w-5 shadow-none"
+                  type="checkbox"
+                  name="readReceiptsEnabled"
+                  disabled={!!action.pending}
+                  defaultChecked={self.readReceiptsEnabled !== false}
+                />
+              </label>
+            </section>
+          </AntCard>
+
+          <AntCard title="Appearance & Preferences" size="small">
+            <section className="settings-section !border-0 !p-0 !m-0 !bg-transparent">
+              <h2 className="sr-only">Appearance</h2>
+              <div className="settings-grid">
+                <label>
+                  Theme
+                  <select disabled={!!action.pending} key={theme} name="theme" defaultValue={theme}>
+                    <option value="light">Light</option>
+                    <option value="dark">Dark</option>
+                  </select>
+                </label>
+                <label>
+                  Default post audience
+                  <select disabled={!!action.pending} name="audience" defaultValue={preferences.audience}>
+                    {["Public", "Friends", "Only Me"].map((audience) => (
+                      <option key={audience}>{audience}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <label className="switch-row">
+                <span>Show pop-up alerts</span>
+                <Input
+                  className="h-5 w-5 shadow-none"
+                  type="checkbox"
+                  name="notifications"
+                  disabled={!!action.pending}
+                  defaultChecked={preferences.notifications}
+                />
+              </label>
+              <p className="muted">
+                Preferences are saved on this browser. Default audience applies to new posts.
+              </p>
+            </section>
+          </AntCard>
+
+          <div className="settings-footer">
+            <p data-settings-status role="status">
+              {status} · {storageStatus}
+            </p>
+            {storageError && <p role="alert">{storageError}</p>}
+            <ActionFeedback {...action} />
+            <Button type="submit" className="primary-btn h-auto" disabled={!!action.pending}>
+              Save changes
+            </Button>
+          </div>
+        </form>
+
+        <AntCard title="Ảnh đại diện và ảnh bìa" size="small">
+          <section className="settings-section !border-0 !p-0 !m-0 !bg-transparent" aria-label="Profile photos">
+            <h2 className="sr-only">Ảnh đại diện và ảnh bìa</h2>
+            <p className="muted">Chỉ nhận ảnh JPEG, PNG, GIF hoặc WebP thuộc chính tài khoản này.</p>
+            <div className="settings-grid">
+              <label>
+                Cập nhật ảnh đại diện
+                <Input
+                  type="file"
+                  accept="image/jpeg,image/png,image/gif,image/webp"
+                  data-testid="avatar-upload-input"
+                  disabled={!!mediaAction.pending}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (!file) return;
+                    setMediaStatus("");
+                    void mediaAction.run("avatar", async () => {
+                      await updateAvatar(file);
+                      setMediaStatus("Đã cập nhật ảnh đại diện.");
+                    });
+                  }}
+                />
+              </label>
+              <label>
+                Cập nhật ảnh bìa
+                <Input
+                  type="file"
+                  accept="image/jpeg,image/png,image/gif,image/webp"
+                  data-testid="cover-upload-input"
+                  disabled={!!mediaAction.pending}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (!file) return;
+                    setMediaStatus("");
+                    void mediaAction.run("cover", async () => {
+                      await updateCover(file);
+                      setMediaStatus("Đã cập nhật ảnh bìa.");
+                    });
+                  }}
+                />
+              </label>
+            </div>
+            {mediaStatus && <p data-media-status role="status">{mediaStatus}</p>}
+            <ActionFeedback {...mediaAction} />
+          </section>
+        </AntCard>
+
+        <ChangePasswordForm />
+      </div>
     </Screen>
   );
 }
