@@ -1,0 +1,385 @@
+/* VibeSocial Noir Champagne Design System (Quiet Luxury Smoked Glass — Zero Gradients) */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --font-bento-sans: var(--font-be-vietnam), "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
+  --font-editorial: var(--font-display-sans), "Plus Jakarta Sans", "Be Vietnam Pro", system-ui, sans-serif;
+  --font-bento-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  /* Warm Matte Limestone (optional light mode; zero glare, zero green, zero gradients) */
+  --surface-canvas: #f2f0ec;
+  --surface-card: rgba(255, 255, 255, 0.82);
+  --surface-subtle: rgba(23, 22, 20, 0.045);
+  --surface-translucent: rgba(255, 255, 255, 0.62);
+  --surface-tray: rgba(23, 22, 20, 0.08);
+  --surface-bezel: transparent;
+  --surface-glass: rgba(246, 244, 240, 0.84);
+  --surface-glass-strong: rgba(252, 251, 249, 0.95);
+
+  --text-main: #171614;
+  --text-sub: #5c5852;
+  --border-subtle: rgba(23, 22, 20, 0.09);
+  --border-strong: rgba(23, 22, 20, 0.17);
+  --border-accent: rgba(140, 106, 59, 0.34);
+
+  /* Matte Bronze & Charcoal Ink (Solid — zero gradients) */
+  --accent: #8c6a3b;
+  --accent-soft: rgba(140, 106, 59, 0.10);
+  --accent-fg: #ffffff;
+  --accent-ink: #70532c;
+  --accent-warm: #8c6a3b;
+  --accent-secondary: #3b6b94;
+  --accent-secondary-soft: rgba(59, 107, 148, 0.10);
+  --cta-bg: #1c1b19;
+  --cta-bg-hover: #2d2b28;
+  --vibe-gradient: #1c1b19;
+  --cta-fg: #f7f4ef;
+  --vibe-aura: none;
+
+  /* Cool Slate Blue for media/open status — ZERO green */
+  --status-open: #3b6b94;
+  --status-open-soft: rgba(59, 107, 148, 0.11);
+  --score-amber: #9a6d28;
+  --score-amber-soft: rgba(154, 109, 40, 0.11);
+
+  --danger: #cc3d53;
+  --danger-hover-bg: #cc3d53;
+  --danger-hover-text: #ffffff;
+
+  --shadow-dock: 0 1px 0 rgba(23, 22, 20, 0.06);
+  --shadow-bento: 0 4px 18px -8px rgba(23, 22, 20, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --shadow-bento-hover: 0 12px 28px -12px rgba(23, 22, 20, 0.12);
+  --shadow-cta: 0 6px 18px -8px rgba(23, 22, 20, 0.28);
+
+  --radius-bento-outer: 18px;
+  --radius-bento-inner: 18px;
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --map-land: #ebe8e2;
+  --map-block: #dfdbd3;
+  --map-park: #e4e1da;
+  --map-water: #d4dce4;
+  --map-water-deep: #c5d1dc;
+  --map-road-major: #faf9f6;
+  --map-road-minor: rgba(250, 249, 246, 0.8);
+  --map-label: #625d56;
+  --map-grid: rgba(23, 22, 20, 0.045);
+}
+
+[data-theme="dark"],
+.dark {
+  color-scheme: dark;
+  /* Noir Champagne — Quiet Luxury Smoked Glass & Solid Brushed Champagne (Zero gradients, Zero green, Zero neon) */
+  --surface-canvas: #0c0d10;
+  --surface-card: rgba(20, 21, 26, 0.76);
+  --surface-subtle: rgba(255, 255, 255, 0.045);
+  --surface-translucent: rgba(255, 255, 255, 0.03);
+  --surface-tray: rgba(255, 255, 255, 0.08);
+  --surface-bezel: transparent;
+  --surface-glass: rgba(14, 15, 19, 0.80);
+  --surface-glass-strong: rgba(18, 19, 24, 0.94);
+
+  --text-main: #f4f1ec;
+  --text-sub: #98948d;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-accent: rgba(214, 182, 133, 0.36);
+
+  --accent: #d6b685;
+  --accent-soft: rgba(214, 182, 133, 0.12);
+  --accent-fg: #11100e;
+  --accent-ink: #e4caa0;
+  --accent-warm: #d6b685;
+  --accent-secondary: #7da8cc;
+  --accent-secondary-soft: rgba(125, 168, 204, 0.12);
+  --cta-bg: #d6b685;
+  --cta-bg-hover: #e2c598;
+  --vibe-gradient: #d6b685;
+  --cta-fg: #11100e;
+  --vibe-aura: none;
+
+  --status-open: #7da8cc;
+  --status-open-soft: rgba(125, 168, 204, 0.12);
+  --score-amber: #d6b685;
+  --score-amber-soft: rgba(214, 182, 133, 0.13);
+
+  --danger: #ff758f;
+  --danger-hover-bg: #ff758f;
+  --danger-hover-text: #0f1014;
+
+  --shadow-dock: 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-bento: 0 14px 34px -16px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-bento-hover: 0 18px 40px -16px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --shadow-cta: 0 8px 20px -10px rgba(0, 0, 0, 0.55);
+
+  --map-land: #111216;
+  --map-block: #18191f;
+  --map-park: #1c1d24;
+  --map-water: #131820;
+  --map-water-deep: #0e1219;
+  --map-road-major: #262830;
+  --map-road-minor: rgba(54, 56, 66, 0.6);
+  --map-label: #8a8680;
+  --map-grid: rgba(255, 255, 255, 0.035);
+}
+
+html,
+body {
+  overflow-x: clip;
+  font-family: var(--font-bento-sans);
+  background-color: var(--surface-canvas);
+  background-image: var(--vibe-aura);
+  background-attachment: fixed;
+  color: var(--text-main);
+  caret-color: var(--accent);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--text-main);
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+select,
+option {
+  background-color: var(--surface-card);
+  color: var(--text-main);
+}
+
+/* Velvet Card Surfaces with Subtle Tactile Motion */
+.bento-shell {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  border-radius: var(--radius-bento-outer);
+  box-shadow: none;
+  min-width: 0;
+}
+
+.bento-shell.is-active .bento-core {
+  border-color: var(--border-accent);
+  box-shadow: var(--shadow-bento-hover);
+}
+
+.bento-core {
+  background: var(--surface-card);
+  backdrop-filter: blur(28px) saturate(155%);
+  -webkit-backdrop-filter: blur(28px) saturate(155%);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-bento-inner);
+  box-shadow: var(--shadow-bento);
+  transition: transform 0.22s var(--ease-spring), border-color 0.2s var(--ease-spring), box-shadow 0.22s var(--ease-spring), background-color 0.2s ease;
+  min-width: 0;
+}
+
+.bento-shell:hover .bento-core {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-bento-hover);
+}
+
+.font-editorial {
+  font-family: var(--font-editorial, var(--font-bento-sans));
+  font-feature-settings: "liga" 1, "kern" 1;
+}
+
+.vibe-cta {
+  background-color: var(--cta-bg);
+  background-image: none;
+  color: var(--cta-fg) !important;
+  border: 1px solid rgba(255, 245, 228, 0.24);
+  box-shadow: var(--shadow-cta);
+  transition: transform 0.18s var(--ease-spring), background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.2s ease;
+}
+
+.vibe-cta:hover:not(:disabled) {
+  background-color: var(--cta-bg-hover);
+  transform: translateY(-1px);
+}
+
+.vibe-cta:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.vibe-avatar-ring {
+  padding: 1.5px;
+  border-radius: 9999px;
+  background-color: rgba(214, 182, 133, 0.45);
+}
+
+/* Social Shell Chrome */
+.pill-dock {
+  background: var(--surface-glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-dock);
+}
+
+.inspector-glass {
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-bento);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* True 3-Column Social Network Layout */
+.social-shell {
+  width: 100%;
+  max-width: 1400px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100dvh;
+}
+
+.social-left-rail {
+  display: none;
+}
+
+.spatial-workbench {
+  width: 100%;
+  min-width: 0;
+  padding: 16px 14px 88px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+@media (min-width: 1024px) {
+  .social-shell {
+    grid-template-columns: 92px minmax(0, 1fr);
+  }
+
+  .social-left-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    position: sticky;
+    top: 20px;
+    height: calc(100dvh - 40px);
+    width: 64px;
+    margin-left: 16px;
+    padding: 14px 8px;
+    border-radius: 24px;
+    border: 1px solid var(--border-subtle);
+    background: var(--surface-glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: var(--shadow-dock);
+    overflow-y: auto;
+  }
+
+  .social-left-rail .social-nav-link {
+    position: relative;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+    gap: 0;
+    border-radius: 14px;
+  }
+
+  .social-left-rail .social-nav-link .badge {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    margin: 0;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    line-height: 16px;
+    font-size: 9.5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .social-left-rail .social-nav-link:hover {
+    transform: scale(1.05);
+    background: var(--surface-subtle);
+  }
+
+  .social-left-rail .nav-item .nav-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .spatial-workbench {
+    padding: 24px 28px 56px;
+  }
+
+  .spatial-workbench[data-split="true"] {
+    grid-template-columns: minmax(0, 1fr) 336px;
+    gap: 30px;
+  }
+}
+
+@media (min-width: 1280px) {
+  .social-shell {
+    grid-template-columns: 92px minmax(0, 1fr);
+  }
+
+  .spatial-workbench[data-split="true"] {
+    grid-template-columns: minmax(0, 680px) 348px;
+    justify-content: center;
+    gap: 36px;
+  }
+}
+
+.social-nav-link {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  min-height: 44px;
+  border-radius: 14px;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--text-sub);
+  text-decoration: none;
+  transition: background-color 0.16s var(--ease-spring), color 0.16s var(--ease-spring), transform 0.16s var(--ease-spring);
+}
+
+.social-nav-link:hover {
+  background: var(--surface-subtle);
+  color: var(--text-main);
+  transform: translateX(2px);
+}
+
+.social-nav-link.active {
+  background: transparent;
+  color: var(--text-main);
+  font-weight: 700;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

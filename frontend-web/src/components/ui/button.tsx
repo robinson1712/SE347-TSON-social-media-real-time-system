@@ -4,19 +4,22 @@ import { cn } from "@/lib/utils";
 import { Slot } from "radix-ui";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "inline-flex shrink-0 items-center justify-center gap-2 rounded-xl text-sm font-medium whitespace-nowrap transition-[transform,background-color,border-color,box-shadow,color,filter] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.975] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/45 disabled:pointer-events-none disabled:opacity-45 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90",
+        default:
+          "bg-[var(--cta-bg)] text-[var(--cta-fg)] border border-[rgba(255,245,228,0.22)] shadow-[0_8px_20px_-10px_rgba(0,0,0,0.55)] hover:bg-[var(--cta-bg-hover)]",
+        glass:
+          "bg-[var(--surface-translucent)] text-foreground border border-[var(--border-strong)] backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_4px_14px_-6px_rgba(0,0,0,0.35)] hover:bg-[var(--surface-tray)] hover:border-white/25",
         destructive:
-          "bg-destructive text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40",
+          "bg-destructive/15 text-destructive border border-destructive/30 backdrop-blur-md hover:bg-destructive/25 focus-visible:ring-destructive/25",
         outline:
-          "border bg-background shadow-xs hover:bg-accent hover:text-accent-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
+          "border border-[var(--border-subtle)] bg-[var(--surface-translucent)] backdrop-blur-md text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]",
         secondary:
-          "bg-secondary text-secondary-foreground hover:bg-secondary/80",
+          "bg-[var(--surface-subtle)] text-secondary-foreground border border-[var(--border-subtle)] backdrop-blur-sm hover:bg-[var(--surface-tray)] hover:border-[var(--border-strong)]",
         ghost:
-          "hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50",
+          "text-foreground/85 hover:bg-[var(--surface-subtle)] hover:text-foreground",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
