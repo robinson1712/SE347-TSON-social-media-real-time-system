@@ -4,18 +4,6 @@
 @import "./legacy-layout.css";
 @import "./assets.css";
 @custom-variant dark (&:is(.dark *));
-.leaflet-container {
-  z-index: 1 !important;
-  font-family: var(--font-bento-sans, system-ui, sans-serif) !important;
-}
-[data-theme="dark"] .leaflet-tile-pane {
-  filter: invert(92%) hue-rotate(196deg) brightness(0.92) contrast(0.94) saturate(0.6);
-}
-.vibesocial-map-pin {
-  background: transparent !important;
-  border: 0 !important;
-  filter: drop-shadow(0 4px 12px rgba(199, 191, 255, 0.34));
-}
 .storage-warning {
   position: fixed; z-index: 150; top: 8px; left: 12px; right: 12px;
   padding: 12px 16px; border: 1px solid var(--danger); border-radius: 12px;

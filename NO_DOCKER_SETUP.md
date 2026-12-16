@@ -2,7 +2,7 @@
 
 Các script PowerShell chạy Kafka, 19 dịch vụ Spring Boot và giao diện Next.js trên máy Windows. Đây là runtime local; VM/backend cloud và website production trên Cloudflare Workers được vận hành riêng. Cấu hình dịch vụ cloud nằm trong file `.runtime/env.ps1` và không được commit.
 
-> Không dùng bộ script này làm đường mở Internet cho người dùng thật. JWT/default security và bucket public còn các blocker trong [PLAN.md](PLAN.md#4-bảo-mật-trước-khi-công-khai-internet). `ADMIN_BOOTSTRAP_TOKEN` để trống theo mặc định; chỉ nạp bí mật ngẫu nhiên tối thiểu 32 byte trong lần bootstrap đầu trên môi trường đóng. Chỉ dùng dữ liệu demo cách ly nếu tiếp tục thử Windows local.
+> Không dùng bộ script này làm đường mở Internet cho người dùng thật. `ADMIN_BOOTSTRAP_TOKEN` để trống theo mặc định; chỉ nạp bí mật ngẫu nhiên tối thiểu 32 byte trong lần bootstrap đầu trên môi trường đóng. Chỉ dùng dữ liệu demo cách ly nếu tiếp tục thử Windows local.
 
 ## Khởi động
 
@@ -101,9 +101,9 @@ Các cặp `SUPABASE_<SERVICE>_USER/PASSWORD` là **tùy chọn**, không phải
 
 Ví dụ, cặp `SUPABASE_AUTH_USER`/`SUPABASE_AUTH_PASSWORD` phải khớp với role `sma_auth_service` và password bạn tự đặt cho role đó. Tạo role riêng và điền biến riêng **chưa tự chứng minh** quyền đã được giới hạn đúng; cần chạy acceptance kiểm tra truy cập schema cho phép/bị từ chối trước khi dùng môi trường public. Mật khẩu Postgres dùng chung phù hợp cho thử nghiệm cách ly, không phải cấu hình production.
 
-Chạy `infra/no-docker/scripts/Doctor.ps1 -SkipNetwork` để kiểm tra cấu hình, runtime tools, Node/Next.js và JAR. Khi đã điền cấu hình cloud, chạy Doctor không có `-SkipNetwork` để kiểm tra kết nối TCP tới Supabase DB, Valkey và Storage. Doctor không xác thực credential với từng nhà cung cấp hoặc nghiệm thu quyền dữ liệu, TLS hostname, billing hay media privacy; xem các gate trong `PLAN.md` và `infra/no-docker/ACCEPTANCE_MATRIX.md`.
+Chạy `infra/no-docker/scripts/Doctor.ps1 -SkipNetwork` để kiểm tra cấu hình, runtime tools, Node/Next.js và JAR. Khi đã điền cấu hình cloud, chạy Doctor không có `-SkipNetwork` để kiểm tra kết nối TCP tới Supabase DB, Valkey và Storage. Doctor không xác thực credential với từng nhà cung cấp hoặc nghiệm thu quyền dữ liệu, TLS hostname, billing hay media privacy.
 
-`media-service` dùng MinIO client trong profile mặc định và AWS S3 adapter trong `cloud-free`. Adapter có endpoint Supabase `/storage/v1/s3`; URL public là `/storage/v1/object/public/...`. Test SDK/config trong report không chứng minh thao tác live, Range hay privacy. Bucket public-by-link không thực thi quyền của post/chat; chỉ dùng cho demo local cách ly hoặc media thật sự công khai. Bảo vệ media riêng tư là gate **bắt buộc** của cloud trong [PLAN.md](PLAN.md#4-bảo-mật-trước-khi-công-khai-internet) và [ME-02](infra/no-docker/ACCEPTANCE_MATRIX.md), không có ngoại lệ nghiệm thu bằng public-by-link.
+`media-service` dùng MinIO client trong profile mặc định và AWS S3 adapter trong `cloud-free`. Adapter có endpoint Supabase `/storage/v1/s3`; URL public là `/storage/v1/object/public/...`. Bucket public-by-link không thực thi quyền của post/chat; chỉ dùng cho demo local cách ly hoặc media thật sự công khai, media riêng tư cần chạy qua private bucket và API có xác thực.
 
 ## Thử nghiệm Windows local, chỉ khi có môi trường demo riêng
 
@@ -124,16 +124,7 @@ Pop-Location
 
 Các địa chỉ **local**: Next.js `http://localhost:3000`; Gateway tại `GATEWAY_PORT` trong `.runtime/env.ps1`; Eureka `http://localhost:8761`; Swagger qua Gateway tại `<gateway>/swagger-ui.html`. Dừng bằng `infra/no-docker/scripts/Stop.ps1`; Kafka data trong `.runtime/data/kafka` được giữ qua restart. Không xem health HTTP đơn lẻ là readiness của toàn hệ.
 
-```powershell
-.\infra\no-docker\scripts\Stop.ps1
-.\infra\no-docker\scripts\Build-RuntimeBundle.ps1
-.\infra\no-docker\scripts\Measure-Disk.ps1
-```
+## Tình trạng kiểm thử và triển khai
 
-`Build-RuntimeBundle.ps1` tạo bundle Windows và kiểm tra ngưỡng khoảng 10 GB của **bundle cũ**. Số đo này không bao gồm ngân sách dài hạn của VM, OS, Kafka retention, backup và nhiều release. Không áp dụng ngưỡng này làm gate cloud; xem ngân sách mới trong [PLAN.md](PLAN.md#31-ngân-sách-tài-nguyên-phải-đo-trên-arm).
-
-## Tình trạng kiểm thử và điều kiện chuyển hướng
-
-- Workflow `.github/workflows/ci-cd.yml` kiểm tra UI Next.js và backend Java; khi đạt, job production deploy UI lên Cloudflare Workers và phát hành backend. Không còn job đóng gói Windows trong Actions; nếu cần thử local, chạy `Build-RuntimeBundle.ps1` thủ công.
-- Thử thật Supabase/Atlas/Storage/Valkey/Grafana và toàn bộ nghiệp vụ theo [ACCEPTANCE_MATRIX.md](infra/no-docker/ACCEPTANCE_MATRIX.md). Những mục này đang pending, không suy ra pass từ test cấu hình. Đặc biệt cần kiểm tra quyền post/feed/search, ADMIN bootstrap, media privacy và Range, STOMP/SockJS và tương thích MongoDB 8. Backend đã có một số kiểm tra quyền và guard STOMP với targeted unit coverage; chúng chưa thay thế acceptance qua Gateway/cloud.
-- Chỉ chuyển sang hướng dẫn cloud sau khi các pha/gate trong [PLAN.md](PLAN.md#8-thứ-tự-thực-hiện-và-cổng-gono-go) có bằng chứng. Bản Windows hiện tại có ích để đối chiếu nhưng không phải giải pháp laptop tắt vẫn phục vụ.
+- Workflow `.github/workflows/ci-cd.yml` kiểm tra UI Next.js và backend Java; khi đạt trên `main`, job production deploy UI lên Cloudflare Workers và workflow `Publish backend release` đóng gói phát hành backend lên Azure VM.
+- Bản chạy Windows local phục vụ phát triển và kiểm thử cục bộ, không thay thế môi trường triển khai trên Azure VM và Cloudflare Workers.

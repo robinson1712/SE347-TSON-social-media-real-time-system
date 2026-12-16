@@ -1,4 +1,4 @@
-import type { Person, Conversation } from "./types";
+import type { Person } from "./types";
 export const initialPeople: Person[] = [
   [
     "Bogdan Nikitin",
@@ -118,68 +118,6 @@ export const emojiGroups = [
     "🏳️ white flag|🏴 black flag|🏁 checkered flag|🚩 red flag|🏳️‍🌈 rainbow pride flag|🏳️‍⚧️ transgender flag|🏴‍☠️ pirate flag|🇻🇳 Vietnam flag|🇯🇵 Japan flag|🇰🇷 South Korea flag|🇨🇳 China flag|🇹🇭 Thailand flag|🇸🇬 Singapore flag|🇮🇩 Indonesia flag|🇲🇾 Malaysia flag|🇵🇭 Philippines flag|🇮🇳 India flag|🇦🇺 Australia flag|🇳🇿 New Zealand flag|🇺🇸 United States flag|🇨🇦 Canada flag|🇲🇽 Mexico flag|🇧🇷 Brazil flag|🇦🇷 Argentina flag|🇬🇧 United Kingdom flag|🇫🇷 France flag|🇩🇪 Germany flag|🇮🇹 Italy flag|🇪🇸 Spain flag|🇵🇹 Portugal flag|🇳🇱 Netherlands flag|🇨🇭 Switzerland flag|🇸🇪 Sweden flag|🇳🇴 Norway flag|🇩🇰 Denmark flag|🇫🇮 Finland flag|🇺🇦 Ukraine flag|🇵🇱 Poland flag|🇹🇷 Turkey flag|🇿🇦 South Africa flag|🇪🇬 Egypt flag",
   ],
 ];
-export const locations = [
-  ["Ho Chi Minh City", "Vietnam · City", "Saigon Sài Gòn"],
-  ["Hanoi", "Vietnam · City", "Hà Nội"],
-  ["Da Nang", "Vietnam · Coastal city", "Đà Nẵng"],
-  ["Da Lat", "Vietnam · Highlands", "Đà Lạt Dalat"],
-  ["Hoi An", "Vietnam · Old town", "Hội An"],
-  ["Phu Quoc", "Vietnam · Island", "Phú Quốc"],
-  ["Alps, Switzerland", "Switzerland · Mountain range", "Swiss Alps"],
-  ["Kyoto", "Japan · City", "京都"],
-  ["Tokyo", "Japan · City", "東京"],
-  ["Seoul", "South Korea · City", "서울"],
-  ["Singapore", "Singapore · City", ""],
-  ["Bangkok", "Thailand · City", ""],
-  ["Paris", "France · City", ""],
-  ["London", "United Kingdom · City", ""],
-  ["Lisbon", "Portugal · City", "Lisboa"],
-  ["New York", "United States · City", "NYC"],
-];
-export const initialConversations: Record<string, Conversation> =
-  Object.fromEntries([
-    [
-      "George Lobko",
-      {
-        unread: 2,
-        messages: [
-          {
-            text: "That mountain view was incredible. We should go back in the autumn.",
-            own: false,
-          },
-          {
-            text: "Count me in. Send me the trail when you get a chance.",
-            own: true,
-          },
-          {
-            text: "Absolutely! I will share the route this evening.",
-            own: false,
-          },
-        ],
-      },
-    ],
-    [
-      "Olya",
-      {
-        unread: 1,
-        messages: [
-          { text: "Are you coming to the photo walk on Saturday?", own: false },
-        ],
-      },
-    ],
-    [
-      "Nick Shelburne",
-      {
-        unread: 3,
-        messages: [
-          {
-            text: "Thanks for the feedback on my latest design. The new version is ready to share.",
-            own: false,
-          },
-        ],
-      },
-    ],
-  ]);
 export const normalize = (text: string) =>
   text
     .toLowerCase()

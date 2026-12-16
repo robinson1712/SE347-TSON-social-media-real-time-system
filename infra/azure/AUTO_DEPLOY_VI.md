@@ -52,6 +52,6 @@ Log chi tiết từng bản ở `/var/log/doan-deploy/<commit>.log`, có thể c
 
 Cloud identities, federation, quyền Blob và GitHub variables đã được cấu hình. Bộ package/updater đã qua 7 regression test local và GitHub CI, gồm module mới, missing credential, archive traversal, digest và rollback.
 
-Agent đã được cài trên VM ngày 06/10/2026. Workflow đã phát hành gói private; VM tự tải, kiểm checksum, build và deploy thành công. Sau reboot, log xác nhận updater chạy trước ứng dụng, timer vẫn hoạt động, toàn bộ service health UP và HTTPS hoạt động. Xem [báo cáo kiểm tra](AUTO_DEPLOY_VERIFICATION_2026-10-06.md).
+Agent đã được cài trên VM ngày 06/10/2026. Workflow đã phát hành gói private; VM tự tải, kiểm checksum, build và deploy thành công. Sau reboot, log xác nhận updater chạy trước ứng dụng, timer vẫn hoạt động, toàn bộ service health UP và HTTPS hoạt động.
 
 Không có tác vụ tự bật VM. Sau lần cài và kiểm tra được chủ VM cho phép, VM được Deallocate lại. Khi bạn bật VM lần sau, cơ chế này đã sẵn sàng sử dụng.

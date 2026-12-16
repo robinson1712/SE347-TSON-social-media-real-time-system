@@ -17,5 +17,6 @@ __pycache__/
 *.py[cod]
 /screenshots/
 /tests/next_results.json
+/tests/connected_results.json
 /tests/connected_failure_state_*.json
 *.log
