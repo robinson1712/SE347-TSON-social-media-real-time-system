@@ -239,4 +239,4 @@ python infra/azure/release_readiness.py --tag v1.0 --deployed-sha <SHA bản liv
 - [SRS SE347 v1.4](docs/sprint0/PB-08_SRS_SE347_v1.4.docx), [kế hoạch Sprint](docs/sprint0/PB-58_Sprint_Plan_SE347.docx).
 - [OpenAPI PB-02](docs/sprint0/PB-02_OpenAPI.json), [rà soát hợp đồng API](docs/sprint0/PB-02_Ra_soat_API_Contract.md).
 - [Ma trận truy vết PB-61](docs/sprint0/PB-61_Ma_tran_truy_vet_SE347.docx), [Acceptance Test Cases PB-62](docs/sprint0/PB-62_AT_Test_Cases_SE347.docx).
-- [Hướng dẫn chạy local](NO_DOCKER_SETUP.md), [kịch bản smoke test PB-05](docs/sprint0/PB-05_Kich_ban_smoke.md), [checklist Next.js PB-06](docs/sprint0/PB-06_Checklist_Nextjs.md), [ma trận nghiệm thu môi trường](infra/no-docker/ACCEPTANCE_MATRIX.md).
+- [Hướng dẫn chạy local](NO_DOCKER_SETUP.md), [kịch bản smoke test PB-05](docs/sprint0/PB-05_Kich_ban_smoke.md), [checklist Next.js PB-06](docs/sprint0/PB-06_Checklist_Nextjs.md).

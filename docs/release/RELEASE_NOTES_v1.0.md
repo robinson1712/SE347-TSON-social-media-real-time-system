@@ -58,7 +58,7 @@ Các hạng mục P1 chưa hợp nhất: gộp địa điểm trùng (PB-46), tr
 
 ### 2.4. Vận hành và bảo mật
 
-- Bản chạy native trên Windows (`infra/no-docker`) chỉ dành cho môi trường demo cách ly, **không** mở cho người dùng Internet. Lý do nằm trong [PLAN.md](../../PLAN.md).
+- Bản chạy native trên Windows (`infra/no-docker`) chỉ dành cho môi trường demo cách ly, **không** mở cho người dùng Internet (xem [NO_DOCKER_SETUP.md](../../NO_DOCKER_SETUP.md)).
 - Mặc định mọi service dùng chung một role PostgreSQL; schema chưa được cách ly quyền theo role riêng.
 - Bucket media public-by-link không thực thi quyền xem của bài và chat. Chỉ dùng cho dữ liệu demo không riêng tư.
 - `comment`, `fanpage`, `media`, `moderation`, `reaction` và `user-service` tự cập nhật schema bằng Hibernate (`ddl-auto: update`), không có migration có phiên bản.

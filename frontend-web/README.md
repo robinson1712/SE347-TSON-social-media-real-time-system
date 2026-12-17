@@ -69,13 +69,9 @@ npm run test:connected
 
 Cần Chrome và Python `websockets`. Runner tự tạo profile Chrome tạm, khởi động/tắt fixture+Next của chính nó. Fixture không phải Java backend thật. Sau kiểm tra, build lại cho gateway thật18080 trước khi dùng production. `npm run test:legacy-demo` giữ bộ kiểm tra lịch sử của bản demo local; không phải bộ nghiệm thu backend hiện hành.
 
-## Nhật ký, báo cáo và vận hành
+## Vận hành và triển khai
 
-- [Nhật ký triển khai](../docs/worklogs/2026-10-24-ui-backend-integration.md)
-- [Hợp đồng backend](../docs/worklogs/2026-10-24-backend-contracts.md)
-- [Báo cáo để trình bày](../docs/reports/2026-10-25-ui-backend-integration.md)
-- [Runtime Node/systemd/Caddy không Docker](../infra/no-docker/nextjs/README.md)
+- [Runtime Node không Docker](../infra/no-docker/nextjs/README.md)
+- [Hướng dẫn kiểm thử UI đã nối backend](tests/README.md)
 
 CI production phát hành UI Next.js lên Cloudflare Workers sau khi backend và UI checks trên `main` đều qua. GitHub cần biến `AZURE_BACKEND_HOST`, `CLOUDFLARE_ACCOUNT_ID` và secret `CLOUDFLARE_API_TOKEN` có quyền Workers Scripts Edit. URL `workers.dev` xuất hiện trong job deploy.
-
-Các file `MIGRATION.md`, `README.source.md`, `UI_REVIEW.md`, `UI_UX_PLAN.md`, `QA_SOCIAL_PLATFORM.md` và test snapshot trước đây là lịch sử nguồn UI; không dùng làm kết quả kiểm tra mới.

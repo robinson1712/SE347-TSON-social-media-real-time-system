@@ -2,7 +2,7 @@
 
 Production deployment, verification and rollback for PB-42: [PRODUCTION_VI.md](PRODUCTION_VI.md).
 
-Current owner-requested state: VM deallocated on 06/10/2026 to save compute credit. See [Vietnamese start/stop guide](VM_CONTROL_VI.md). The Maven parameter-metadata fix and automatic backend updater have been deployed and verified; see [automatic deployment](AUTO_DEPLOY_VI.md) and its [verification report](AUTO_DEPLOY_VERIFICATION_2026-10-06.md).
+Current owner-requested state: VM deallocated on 06/10/2026 to save compute credit. See [Vietnamese start/stop guide](VM_CONTROL_VI.md). The Maven parameter-metadata fix and automatic backend updater have been deployed and verified; see [automatic deployment](AUTO_DEPLOY_VI.md).
 
 ## Resources created on 06/10/2026
 
@@ -20,7 +20,7 @@ The backend runs Java 17 JARs, native Kafka, Grafana Alloy and Caddy under syste
 
 MongoDB Atlas was updated by the owner to allow the VM IP. A probe executed on the VM verified all ten Supabase schemas, all four MongoDB databases, Valkey AUTH/PING and Storage authenticated HeadBucket. The Maven reactor compiled successfully on target Java 17. Cloud runtime health and final frontend integration results are recorded in the deployment report after verification; source/unit evidence is separate from real login, upload and chat acceptance.
 
-All 19 Java health endpoints were UP, backend HTTPS/auth validation/CORS checks passed, and the previous frontend deployment using the real API origin completed. See [verification report](VERIFICATION_REPORT_2026-10-06.md). The current workflow deploys Next.js to Workers after production checks pass. Large Windows CI bundles are optional manual artifacts, retained one day; they are not needed to run the Azure VM.
+The current workflow deploys Next.js to Workers after production checks pass and publishes backend releases to private Azure Blob storage via `.github/workflows/backend-release.yml`.
 
 ## Start and stop
 
@@ -46,8 +46,6 @@ Sources: [Retail Prices API](https://learn.microsoft.com/en-us/rest/api/cost-man
 
 ## Rebuild / redeploy
 
-`infra/no-docker/scripts/Build-LinuxPackage.ps1 -BuildOnVm` packages committed backend source and exported current credentials. It avoids uploading repeated fat-JAR dependencies through a slow uplink. The target installer builds Java, verifies native Kafka/Alloy downloads and writes service units. Use the correct backend hostname and production Worker origin (currently supplied through `AZURE_PAGES_ORIGIN`); keep the resulting package private.
-
-For normal team changes, push or merge into `main`. Successful CI publishes a private source release automatically. The installed VM updater applies it on next boot or on its two-minute timer while running. GitHub does not start the VM. Backend changes and new executable modules use the discovery/configuration rules in `AUTO_DEPLOY_VI.md`.
+Push or merge into `main`. Successful CI triggers `.github/workflows/backend-release.yml`, which builds/packages the backend with `infra/azure/package_backend.py` and publishes a private immutable release to Azure Blob. The installed VM updater (`infra/azure/deploy_agent.py`) applies it on next boot or on its two-minute timer while running. GitHub does not start the VM. Backend changes and new executable modules use the discovery/configuration rules in [AUTO_DEPLOY_VI.md](AUTO_DEPLOY_VI.md).
 
 When the backend origin changes, update the GitHub Actions repository variable `AZURE_BACKEND_HOST` and rerun CI/CD to rebuild and deploy the Worker. Confirm the backend HTTPS routes and CORS before directing users to it.
