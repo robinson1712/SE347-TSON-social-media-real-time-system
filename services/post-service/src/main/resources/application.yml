@@ -7,6 +7,11 @@ spring:
     import: "optional:configserver:${CONFIG_SERVER_URI:http://localhost:8888}"
   cloud:
     openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 3000
+            read-timeout: 6000
       circuitbreaker:
         enabled: true
         group:
@@ -66,13 +71,6 @@ management:
       percentiles-histogram:
         http.server.requests: true
 
-feign:
-  client:
-    config:
-      default:
-        connectTimeout: 3000
-        readTimeout: 3000
-
 resilience4j:
   circuitbreaker:
     configs:
@@ -83,9 +81,15 @@ resilience4j:
         wait-duration-in-open-state: 10s
         permitted-number-of-calls-in-half-open-state: 3
         automatic-transition-from-open-to-half-open-enabled: true
+        ignore-exceptions:
+          - feign.FeignException$NotFound
     instances:
       user-service:
         base-config: default
+  timelimiter:
+    configs:
+      default:
+        timeout-duration: 7s
 
 # PB-16 cutover: new Posts must reference a Place or a pending Proposal.
 # Set POSTS_LEGACY_CREATE_ENABLED=true only to roll back to unlinked legacy creation.
