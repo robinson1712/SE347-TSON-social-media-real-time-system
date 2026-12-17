@@ -3,6 +3,7 @@ package com.socialapp.reaction.service;
 import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.dto.ContentAccessResponse;
 import com.socialapp.common.enums.TargetType;
+import com.socialapp.common.exception.ApiException;
 import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.CodedApiException;
 import com.socialapp.common.exception.ForbiddenException;
@@ -12,6 +13,7 @@ import com.socialapp.reaction.client.CommentAccessClient;
 import com.socialapp.reaction.client.PostAccessClient;
 import feign.FeignException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.Collection;
@@ -19,6 +21,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ReactionTargetAccessService {
@@ -135,12 +138,26 @@ public class ReactionTargetAccessService {
 
     private ContentAccessResponse check(TargetType type, String targetId, String viewerId) {
         String normalizedViewer = viewerId == null ? "" : viewerId;
-        return switch (type) {
-            case POST -> postAccessClient.check(targetId, normalizedViewer);
-            // Reels and Stories were removed from the P0 scope; their enum
-            // values remain only so legacy rows still load. Treat them as gone.
-            case REEL, STORY -> new ContentAccessResponse(false, false, null);
-            case COMMENT -> commentAccessClient.check(targetId, normalizedViewer);
-        };
+        try {
+            return switch (type) {
+                case POST -> postAccessClient.check(targetId, normalizedViewer);
+                // Reels and Stories were removed from the P0 scope; their enum
+                // values remain only so legacy rows still load. Treat them as gone.
+                case REEL, STORY -> new ContentAccessResponse(false, false, null);
+                case COMMENT -> commentAccessClient.check(targetId, normalizedViewer);
+            };
+        } catch (ApiException ex) {
+            throw ex;
+        } catch (FeignException ex) {
+            int status = ex.status();
+            if (status == 400 || status == 403 || status == 404) {
+                throw ex;
+            }
+            log.warn("Downstream reaction access check failed for {} {}: {}", type, targetId, ex.toString());
+            throw new ServiceUnavailableException(VISIBILITY_UNAVAILABLE_MESSAGE);
+        } catch (RuntimeException ex) {
+            log.warn("Downstream reaction access check unavailable for {} {}: {}", type, targetId, ex.toString());
+            throw new ServiceUnavailableException(VISIBILITY_UNAVAILABLE_MESSAGE);
+        }
     }
 }

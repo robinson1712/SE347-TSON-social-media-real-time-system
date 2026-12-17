@@ -3,12 +3,16 @@ package com.socialapp.comment.service;
 import com.socialapp.comment.client.PostAccessClient;
 import com.socialapp.common.dto.ContentAccessResponse;
 import com.socialapp.common.enums.TargetType;
+import com.socialapp.common.exception.ApiException;
 import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.CodedApiException;
 import com.socialapp.common.exception.ResourceNotFoundException;
+import com.socialapp.common.exception.ServiceUnavailableException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class CommentTargetAccessService {
@@ -48,7 +52,16 @@ public class CommentTargetAccessService {
     public ContentAccessResponse check(TargetType type, String targetId, String viewerId) {
         return switch (type) {
             case POST -> {
-                ContentAccessResponse access = postAccessClient.check(targetId, normalizedViewer(viewerId));
+                ContentAccessResponse access;
+                try {
+                    access = postAccessClient.check(targetId, normalizedViewer(viewerId));
+                } catch (ApiException ex) {
+                    throw ex;
+                } catch (RuntimeException ex) {
+                    log.warn("post-service comment-access unavailable for post={} viewer={}: {}",
+                            targetId, normalizedViewer(viewerId), ex.toString());
+                    throw new ServiceUnavailableException("Post access check is temporarily unavailable, please retry");
+                }
                 yield access == null ? new ContentAccessResponse(false, false, null) : access;
             }
             // Reels and Stories were removed from the P0 scope; their enum

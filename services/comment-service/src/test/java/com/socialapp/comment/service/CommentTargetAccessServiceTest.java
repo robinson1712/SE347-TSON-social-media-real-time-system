@@ -36,4 +36,16 @@ class CommentTargetAccessServiceTest {
                 .isInstanceOf(com.socialapp.common.exception.CodedApiException.class)
                 .extracting("code").isEqualTo("PERMISSION_DENIED");
     }
+
+    @org.junit.jupiter.api.Test
+    void postAccessOutage_throwsServiceUnavailableInsteadOf500() {
+        PostAccessClient posts = mock(PostAccessClient.class);
+        org.mockito.Mockito.when(posts.check("post-1", "viewer-1"))
+                .thenThrow(new org.springframework.cloud.client.circuitbreaker.NoFallbackAvailableException(
+                        "No fallback available.", new RuntimeException("timeout")));
+        CommentTargetAccessService service = new CommentTargetAccessService(posts);
+
+        assertThatThrownBy(() -> service.requireReadable(TargetType.POST, "post-1", "viewer-1"))
+                .isInstanceOf(com.socialapp.common.exception.ServiceUnavailableException.class);
+    }
 }

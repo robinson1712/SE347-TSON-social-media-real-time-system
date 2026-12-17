@@ -48,7 +48,7 @@ public class TypedEditSupport {
         String actor = CurrentUserContext.getUserId();
         if (actor == null || actor.isBlank()) fail(401, "UNAUTHENTICATED", "Authentication required");
         if (key == null || key.isBlank() || key.length() > 128) fail(400, "BAD_REQUEST", "Idempotency-Key is required (1–128 characters)");
-        var account = accounts.get(actor);
+        var account = AccountVerification.fetch(accounts, actor);
         if (account == null || !account.success() || account.data() == null
                 || !actor.equals(account.data().id()) || !"ACTIVE".equals(account.data().status())) {
             fail(403, "PERMISSION_DENIED", "Account is not active");
@@ -112,13 +112,15 @@ public class TypedEditSupport {
             ApiResponse<PostMediaClient.Media> response;
             try {
                 response = media.get(id.textValue());
+            } catch (PostPayloadFailure failure) {
+                throw failure;
             } catch (RuntimeException failure) {
                 for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
                     if (cause instanceof feign.FeignException feign && feign.status() == 404) {
                         throw new PostPayloadFailure(422, "INVALID_POST_PAYLOAD", "Media not found");
                     }
                 }
-                throw failure;
+                throw new PostPayloadFailure(503, "SERVICE_UNAVAILABLE", "Cannot verify media right now, please retry");
             }
             if (response == null || !response.success() || response.data() == null) fail(422, "INVALID_POST_PAYLOAD", "Media not found");
             var file = response.data();

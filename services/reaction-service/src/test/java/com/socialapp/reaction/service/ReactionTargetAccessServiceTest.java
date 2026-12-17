@@ -132,4 +132,23 @@ class ReactionTargetAccessServiceTest {
         assertThatThrownBy(() -> service.isTargetCurrentlyReadable(TargetType.COMMENT, "c-timeout", "viewer-1"))
                 .isInstanceOf(ServiceUnavailableException.class);
     }
+
+    @Test
+    void requireReadable_throws503OnUpstreamTimeoutOrOutage() {
+        PostAccessClient posts = mock(PostAccessClient.class);
+        CommentAccessClient comments = mock(CommentAccessClient.class);
+        ReactionTargetAccessService service = new ReactionTargetAccessService(posts, comments);
+
+        when(posts.check("p-timeout", "viewer-1"))
+                .thenThrow(new RetryableException(
+                        -1, "Read timed out", Request.HttpMethod.GET, (Long) null, dummyFeignRequest("/internal/posts/p-timeout/comment-access")));
+        when(comments.check("c-down", "viewer-1"))
+                .thenThrow(new FeignException.ServiceUnavailable(
+                        "503", dummyFeignRequest("/internal/comments/c-down/reaction-access"), null, Map.of()));
+
+        assertThatThrownBy(() -> service.requireReadable(TargetType.POST, "p-timeout", "viewer-1"))
+                .isInstanceOf(ServiceUnavailableException.class);
+        assertThatThrownBy(() -> service.requireReadable(TargetType.COMMENT, "c-down", "viewer-1"))
+                .isInstanceOf(ServiceUnavailableException.class);
+    }
 }
