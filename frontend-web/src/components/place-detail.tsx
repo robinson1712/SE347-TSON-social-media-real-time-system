@@ -409,9 +409,15 @@ function PlaceContent({ id, guest }: { id: string; guest: boolean }) {
                     </div>
                   ) : post.author?.id ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                      <Link className="w-fit min-w-0 font-medium underline-offset-4 [overflow-wrap:anywhere] hover:underline" href={`/profile/${encodeURIComponent(post.author.id)}`}>
-                        {post.authorDisplay || post.author.displayName || post.author.id}
-                      </Link>
+                      {guest ? (
+                        <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
+                          {post.authorDisplay || post.author.displayName || post.author.id}
+                        </span>
+                      ) : (
+                        <Link className="w-fit min-w-0 font-medium underline-offset-4 [overflow-wrap:anywhere] hover:underline" href={`/profile/${encodeURIComponent(post.author.id)}`}>
+                          {post.authorDisplay || post.author.displayName || post.author.id}
+                        </Link>
+                      )}
                       {readOnlyInteraction && <span className="shrink-0 text-xs text-muted-foreground">Chỉ đọc</span>}
                     </div>
                   ) : (post.authorDisplay || post.author?.displayName) ? (

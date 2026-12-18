@@ -52,6 +52,12 @@ export class ApiClient {
   private session: Session | null = null;
   private epoch = 0;
   private refreshPromise: Promise<void> | null = null;
+  private authMeInFlight: {
+    epoch: number;
+    controller: AbortController;
+    consumers: number;
+    promise: Promise<unknown>;
+  } | null = null;
   private listeners = new Set<() => void>();
   private storage?: SessionStorage;
   private logoutStorage?: SessionStorage;
@@ -104,6 +110,8 @@ export class ApiClient {
     this.session = session;
     this.logoutMarker = logoutMarker;
     this.refreshPromise = null;
+    this.authMeInFlight?.controller.abort();
+    this.authMeInFlight = null;
     this.persist();
   }
   restoreSession() {
@@ -120,25 +128,68 @@ export class ApiClient {
       }
     } catch { this.setSession(null); }
   }
+  async ensureFreshAccessToken(minTtlSeconds = 30): Promise<void> {
+    this.checkLogout();
+    const token = this.session?.accessToken;
+    if (!token) return;
+    const parts = token.split(".");
+    if (parts.length !== 3) return;
+    try {
+      const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+      const raw = typeof atob === "function"
+        ? atob(padded)
+        : Buffer.from(padded, "base64").toString("utf8");
+      const payload = JSON.parse(raw) as { exp?: unknown };
+      if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) return;
+      if (payload.exp - Date.now() / 1000 <= minTtlSeconds) {
+        await this.refresh();
+      }
+    } catch { /* Opaque or malformed tokens are left untouched. */ }
+  }
+  private sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    return new Promise((resolve, reject) => {
+      const onAbort = () => { clearTimeout(timer); reject(signal?.reason); };
+      const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(); }, ms);
+      if (typeof timer === "object" && timer && "unref" in timer && typeof (timer as { unref?: () => void }).unref === "function") {
+        (timer as { unref: () => void }).unref();
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
   async requestBlob(path: string, options: { signal?: AbortSignal } = {}): Promise<Blob> {
     if (!/^\/api\/media\/[a-zA-Z0-9-]+\/content\/[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(path)) throw new ApiError("Đường dẫn media không hợp lệ.", 0);
     const epoch = this.epoch;
-    if (!this.session) throw new ApiError("Vui lòng đăng nhập để xem media.", 401);
     const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000);
     try {
+      // Guests request without a token; the backend serves only PUBLIC post media to guests.
       const fetchMedia = () => fetch(`${this.baseUrl}${path}`, {
-        headers: { Authorization: `Bearer ${this.session!.accessToken}`, Accept: "image/*, video/*" },
+        headers: this.session
+          ? { Authorization: `Bearer ${this.session.accessToken}`, Accept: "image/*, video/*" }
+          : { Accept: "image/*, video/*" },
         signal, cache: "no-store", redirect: "error",
       });
-      const accessToken = this.session.accessToken;
+      const accessToken = this.session?.accessToken;
       let response = await fetchMedia();
       if (epoch !== this.epoch) { await response.body?.cancel(); throw new SessionChangedError(); }
-      if (response.status === 401) {
+      if (response.status === 401 && accessToken) {
         await response.body?.cancel();
         if (accessToken === this.session?.accessToken) await this.refresh();
         if (epoch !== this.epoch) throw new SessionChangedError();
         signal.throwIfAborted();
         response = await fetchMedia();
+      }
+      if (response.status === 429) {
+        const retryAfter = response.headers.get("Retry-After") ?? "1";
+        const seconds = Number(retryAfter);
+        const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter) - Date.now();
+        if (Number.isFinite(delay) && delay <= 5000) {
+          await response.body?.cancel();
+          await this.sleepAbortable(Math.max(250, Math.min(2500, delay)), signal);
+          if (epoch !== this.epoch) throw new SessionChangedError();
+          response = await fetchMedia();
+        }
       }
       if (epoch !== this.epoch) { await response.body?.cancel(); throw new SessionChangedError(); }
       // A media ACL denial does not invalidate the login session.
@@ -177,7 +228,60 @@ export class ApiClient {
   }
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
     if (!path.startsWith("/api/")) throw new ApiError("Đường dẫn API không hợp lệ.", 0);
-    const { body, anonymous = false, retryAuth = true, retryRateLimit = false, ...init } = options;
+    const method = (options.method ?? "GET").toUpperCase();
+    const canDedupeAuthMe = path === "/api/auth/me"
+      && method === "GET"
+      && !options.anonymous
+      && options.retryAuth !== false
+      && options.body === undefined
+      && !options.headers;
+    if (canDedupeAuthMe) {
+      if (options.signal?.aborted) throw options.signal.reason;
+      this.checkLogout();
+      const epoch = this.epoch;
+      let shared = this.authMeInFlight;
+      if (!shared || shared.epoch !== epoch || shared.controller.signal.aborted) {
+        const controller = new AbortController();
+        const entry = {
+          epoch,
+          controller,
+          consumers: 0,
+          promise: this.executeRequest<T>(path, { ...options, signal: controller.signal }).finally(() => {
+            if (this.authMeInFlight === entry) this.authMeInFlight = null;
+          }),
+        };
+        this.authMeInFlight = entry;
+        shared = entry;
+      }
+      const entry = shared;
+      entry.consumers++;
+      return new Promise<T>((resolve, reject) => {
+        let settled = false;
+        const release = () => {
+          if (settled) return;
+          settled = true;
+          options.signal?.removeEventListener("abort", onAbort);
+          entry.consumers--;
+          if (entry.consumers <= 0 && !entry.controller.signal.aborted) {
+            if (this.authMeInFlight === entry) this.authMeInFlight = null;
+            entry.controller.abort();
+          }
+        };
+        const onAbort = () => {
+          release();
+          reject(options.signal?.reason);
+        };
+        options.signal?.addEventListener("abort", onAbort, { once: true });
+        entry.promise.then(
+          value => { if (!settled) { release(); resolve(value as T); } },
+          error => { if (!settled) { release(); reject(error); } },
+        );
+      });
+    }
+    return this.executeRequest<T>(path, options);
+  }
+  private async executeRequest<T>(path: string, options: RequestOptions): Promise<T> {
+    const { body, anonymous = false, retryAuth = true, retryRateLimit = true, ...init } = options;
     if (!anonymous) this.checkLogout();
     const epoch = this.epoch;
     const accessToken = this.session?.accessToken;
@@ -202,7 +306,7 @@ export class ApiClient {
     if (response.status === 401 && !anonymous && retryAuth && this.session) {
       if (accessToken === this.session.accessToken) await this.refresh();
       if (epoch !== this.epoch) throw new SessionChangedError();
-      return this.request<T>(path, { ...options, retryAuth: false });
+      return this.executeRequest<T>(path, { ...options, retryAuth: false });
     }
     if (response.status === 401 && !anonymous && accessToken && accessToken === this.session?.accessToken) {
       this.setSession(null);
@@ -213,10 +317,11 @@ export class ApiClient {
       const seconds = Number(retryAfter);
       const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter) - Date.now();
       if (Number.isFinite(delay) && delay <= 5000) {
-        await new Promise(resolve => setTimeout(resolve, Math.max(1000, delay)));
+        await response.body?.cancel().catch(() => {});
+        await this.sleepAbortable(Math.max(250, delay), init.signal ?? undefined);
         if (epoch !== this.epoch) throw new SessionChangedError();
         init.signal?.throwIfAborted();
-        return this.request<T>(path, { ...options, retryRateLimit: false });
+        return this.executeRequest<T>(path, { ...options, retryRateLimit: false });
       }
     }
     if (response.status === 204) return undefined as T;

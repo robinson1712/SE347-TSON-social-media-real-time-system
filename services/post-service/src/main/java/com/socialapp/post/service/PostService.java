@@ -59,6 +59,13 @@ public class PostService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.socialapp.post.repository.FanpagePlaceRepository fanpagePlaceRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.socialapp.post.client.PostAuthorDisplayNameClient authorDisplayNames;
+
+    void setAuthorDisplayNames(com.socialapp.post.client.PostAuthorDisplayNameClient authorDisplayNames) {
+        this.authorDisplayNames = authorDisplayNames;
+    }
+
     public Post createPost(CreatePostRequest request) {
         String authorId = CurrentUserContext.getUserId();
         if (authorId == null || authorId.isBlank()) {
@@ -263,7 +270,49 @@ public class PostService {
             content = new ArrayList<>(projected.subList(from, to));
         }
         attachOfficialReplies(content);
+        attachAuthorDisplayNames(content);
         return new PageImpl<>(content, pageable, projected.size());
+    }
+
+    private void attachAuthorDisplayNames(List<Map<String, Object>> projected) {
+        if (authorDisplayNames == null || projected.isEmpty()) {
+            return;
+        }
+        List<String> authorIds = projected.stream()
+                .filter(item -> "FULL".equals(item.get("accessMode")))
+                .map(item -> item.get("authorId"))
+                .filter(id -> id instanceof String s && !s.isBlank())
+                .map(id -> ((String) id).trim())
+                .distinct()
+                .toList();
+        if (authorIds.isEmpty()) {
+            return;
+        }
+        Map<String, String> fetched;
+        try {
+            fetched = authorDisplayNames.getDisplayNames(String.join(",", authorIds));
+        } catch (RuntimeException ex) {
+            return;
+        }
+        if (fetched == null || fetched.isEmpty()) {
+            return;
+        }
+        for (Map<String, Object> item : projected) {
+            if (!"FULL".equals(item.get("accessMode"))) {
+                continue;
+            }
+            Object rawAuthorId = item.get("authorId");
+            if (!(rawAuthorId instanceof String authorId) || authorId.isBlank()) {
+                continue;
+            }
+            String displayName = fetched.get(authorId.trim());
+            if (displayName != null && !displayName.isBlank()) {
+                Map<String, Object> author = new LinkedHashMap<>();
+                author.put("id", authorId);
+                author.put("displayName", displayName.trim());
+                item.put("author", author);
+            }
+        }
     }
 
     /**

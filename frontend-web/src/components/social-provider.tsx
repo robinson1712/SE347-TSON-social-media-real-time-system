@@ -6,6 +6,8 @@ import { commentErrorMessage, commentTargetOwnerId, isOutcomeUnknown } from "@/l
 import { normalizePostDto, toComment, toFeedPage, toMessage, toPerson, toPost } from "@/lib/adapters";
 import { buildPlaceLinkedPost, buildSharePatch, buildVisibilityPatch, placeLinkedErrorMessage, type PlaceLinkedCreated, type PlaceTarget, type PostKind, type PostVisibility, type ReviewAttributeDraft } from "@/lib/place-post";
 import { StompConnection } from "@/lib/realtime";
+import { sanitizeUiError } from "@/lib/ui-error";
+import { AppShellSkeleton } from "./ui/skeleton";
 import { applyChatRequest, chatAccessFromError, chatRequestErrorMessage, emptyChatRequestBoxes, type ChatAccess, type ChatRequestBoxes, type ChatRequestView } from "@/lib/chat-requests";
 import type { ChatSendErrorDto, CommentDto, ConversationDto, FanpageDto, FeedPageDto, FollowStatusDto, FriendshipDto, FriendshipStatusDto, MessageDto, NotificationDto, PageDto, PlaceDto, PlaceLinkedPostDto, PostDto, ProfileDto, SavedItemDto } from "@/lib/backend";
 import type { Attachment, ComposerDraft, Conversation, Message, Person, Post, Preview } from "@/lib/types";
@@ -365,7 +367,8 @@ function useSocialState(session: Session | null) {
         const value = <T,>(entry: PromiseSettledResult<T>, fallback: T): T => entry.status === "fulfilled" ? entry.value : fallback;
         const self = toPerson(result[0].value); profileCache.current.set(self.id, self);
         const friendProfiles = value(result[2], []), incoming = value(result[3], []), blockedProfiles = value(result[6], []);
-        [...friendProfiles, ...blockedProfiles, ...value(result[4], []).map(item => item.profile)].forEach(profile => profileCache.current.set(profile.id, toPerson(profile)));
+        const suggestionProfiles = value(result[4], []).map(item => item.profile);
+        [...friendProfiles, ...blockedProfiles, ...suggestionProfiles].forEach(profile => profileCache.current.set(profile.id, toPerson(profile)));
         requestCache.current = new Map(incoming.map(item => [item.requesterId, item]));
         const blockedIds = [...new Set(blockedProfiles.map(profile => profile.id))];
         setBlocked(blockedIds);
@@ -397,12 +400,19 @@ function useSocialState(session: Session | null) {
             setSaved(reconcileSavedIds(orderedSavedIds, hydratedSaved));
           }
         }
+        const bootRelTargets = [...new Set([...friendProfiles, ...suggestionProfiles].map(profile => profile.id))]
+          .filter(id => id !== self.id && !blockedIds.includes(id))
+          .slice(0, 3);
         const extra = await Promise.allSettled([refreshNotifications(), loadConversations(), loadChatRequests(),
-          ...[...profileCache.current.keys()].filter(id => id !== self.id).map(id => syncRelationship(id)),
+          ...bootRelTargets.map(id => syncRelationship(id)),
         ]);
         if (version !== api.getVersion()) throw new SessionChangedError();
-        const failures = [...result, ...extra].filter(entry => entry.status === "rejected"); if (failures.length) setError(`Có ${failures.length} phần dữ liệu chưa tải được. Bấm thử lại để tải từ backend.`);
-      } catch (failure) { if (version === api.getVersion()) setError(failure instanceof Error ? failure.message : "Không tải được dữ liệu backend."); throw failure; }
+        if (result[1].status === "rejected") {
+          setError("Không thể tải bảng tin lúc này. Bấm thử lại để cập nhật.");
+        } else {
+          void extra;
+        }
+      } catch (failure) { if (version === api.getVersion()) setError(sanitizeUiError(failure, "Không thể tải dữ liệu lúc này. Vui lòng thử lại.")); throw failure; }
       finally { if (version === api.getVersion()) setLoading(false); if (refreshPending.current?.version === version) refreshPending.current = null; }
     })(); refreshPending.current = { version, promise }; return promise;
   }, [ensureProfiles, hydratePosts, refreshNotifications, loadConversations, loadChatRequests, syncRelationship, setSaved]);
@@ -921,7 +931,7 @@ function useSocialState(session: Session | null) {
     const accessToken = () => api.getSession()?.accessToken || "";
     const boot = () => { void api.request("/api/auth/me").then(() => {
       if (!active) return;
-      const chat = new StompConnection({ url: () => endpoint("/ws"), accessToken, destination: "/user/queue/messages", onStatus: connected => {
+      const chat = new StompConnection({ url: () => endpoint("/ws"), accessToken, prepareToken: () => api.ensureFreshAccessToken(), destination: "/user/queue/messages", onStatus: connected => {
         setChatConnected(connected);
         if (connected) void loadChatRequests().catch(() => {});
         if (connected) void loadConversations().catch(failure => { if (!(failure instanceof SessionChangedError)) writeToast("Đã nối lại chat. Chưa tải bù được lịch sử; hãy mở lại cuộc trò chuyện để thử lại."); });
@@ -933,16 +943,16 @@ function useSocialState(session: Session | null) {
         "/user/queue/chat-requests": data => { void receiveChatRequest(data as ChatRequestView).catch(() => {}); },
         "/user/queue/errors": data => receiveSendError(data as ChatSendErrorDto),
       } });
-      const notify = new StompConnection({ url: () => endpoint("/ws-notifications"), accessToken, destination: "/user/queue/notifications", onMessage: () => { void refreshNotifications().catch(() => {}); } });
+      const notify = new StompConnection({ url: () => endpoint("/ws-notifications"), accessToken, prepareToken: () => api.ensureFreshAccessToken(), destination: "/user/queue/notifications", onMessage: () => { void refreshNotifications().catch(() => {}); } });
       chatSocket.current = chat; notificationSocket.current = notify; void chat.connect().catch(() => {}); void notify.connect().catch(() => {});
-    }).catch(failure => {
+    }).catch(() => {
       if (!active || !api.getSession()) return;
-      if (!(failure instanceof SessionChangedError)) writeToast("Chưa kết nối được realtime. Đang thử lại; bản nháp vẫn được giữ.");
       bootRetry = setTimeout(boot, 5000);
     }); }; boot();
     const polling = setInterval(() => {
       if (!active || !api.getSession()) return;
-      void refreshNotifications().catch(() => {}); if (!chatSocket.current?.isConnected()) { void loadConversations().catch(() => {}); void loadChatRequests().catch(() => {}); }
+      if (!notificationSocket.current?.isConnected()) void refreshNotifications().catch(() => {});
+      if (!chatSocket.current?.isConnected()) { void loadConversations().catch(() => {}); void loadChatRequests().catch(() => {}); }
     }, 15_000);
     const sends = pendingSends.current;
     return () => {
@@ -972,7 +982,7 @@ function useSocialState(session: Session | null) {
     [feedIds, posts, session?.accountId, friends, blocked, relationships],
   );
   return {
-    session, ready, loading: loading || !!session && people[0].id !== session.accountId, error, refreshData, login, register, logout,
+    session, ready, loading: loading || (!!session && !error && people[0].id !== session.accountId), error, refreshData, login, register, logout,
     people, self: people.find(person => person.id === session?.accountId) || emptySelf,
     posts, feedPosts, hasMoreFeed, loadMoreFeed, conversations, friends, requests, following, saved, hasMoreSaved,
     notifications, preferences, setPreferences, theme, setTheme,
@@ -1016,7 +1026,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     ? <SocialSession key={api.getVersion()} session={session} reportSessionInterruption={reportSessionInterruption}>
         {children}
       </SocialSession>
-    : <main className="empty-state" role="status" aria-busy="true">Đang khôi phục phiên…</main>}
+    : <AppShellSkeleton label="Đang khôi phục phiên…" />}
     {sessionNotice && (
       <div className="toast-container" role="status">
         <div className="toast">Phiên đăng nhập đã thay đổi. Hãy kiểm tra đề xuất trước khi gửi lại.</div>

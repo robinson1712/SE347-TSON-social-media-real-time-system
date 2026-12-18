@@ -428,3 +428,76 @@ test('ApiError preserves backend error code and details metadata (retryAt, busin
     error => error instanceof ApiError && error.status === 409 && error.code === 'REVIEW_COOLDOWN' && error.details?.retryAt === '2026-12-25T10:00:00Z',
   );
 });
+
+test('concurrent GET /api/auth/me calls dedupe even with AbortSignals and cancelling one keeps the other alive', async t => {
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  let hits = 0;
+  const { client } = await fixture(t, async () => {
+    hits++;
+    await held;
+    return { body: { success: true, data: { roles: ['ADMIN'] } } };
+  });
+  client.setSession(session);
+  const c1 = new AbortController();
+  const c2 = new AbortController();
+  const p1 = client.request('/api/auth/me', { signal: c1.signal });
+  const p2 = client.request('/api/auth/me', { signal: c2.signal });
+  c1.abort();
+  await assert.rejects(p1, err => err?.name === 'AbortError');
+  release();
+  assert.deepEqual(await p2, { roles: ['ADMIN'] });
+  assert.equal(hits, 1);
+});
+
+test('aborting the sole GET /api/auth/me consumer clears in-flight entry synchronously for the next caller', async t => {
+  let markFirstStarted, releaseFirst;
+  const firstStarted = new Promise(resolve => { markFirstStarted = resolve; });
+  const firstHeld = new Promise(resolve => { releaseFirst = resolve; });
+  let hits = 0;
+  const { client } = await fixture(t, async () => {
+    hits++;
+    if (hits === 1) {
+      markFirstStarted();
+      await firstHeld;
+    }
+    return { body: { success: true, data: { roles: ['USER'], hit: hits } } };
+  });
+  client.setSession(session);
+  const c1 = new AbortController();
+  const p1 = client.request('/api/auth/me', { signal: c1.signal });
+  await firstStarted;
+  c1.abort();
+  const p2 = client.request('/api/auth/me');
+  await assert.rejects(p1, err => err?.name === 'AbortError');
+  releaseFirst();
+  assert.deepEqual(await p2, { roles: ['USER'], hit: 2 });
+  assert.equal(hits, 2);
+});
+
+test('ensureFreshAccessToken refreshes expired JWT and ignores fresh or opaque tokens', async t => {
+  const b64 = obj => Buffer.from(JSON.stringify(obj)).toString('base64url');
+  const expiredJwt = `${b64({ alg: 'HS256' })}.${b64({ exp: Math.floor(Date.now() / 1000) - 10 })}.sig`;
+  const freshJwt = `${b64({ alg: 'HS256' })}.${b64({ exp: Math.floor(Date.now() / 1000) + 3600 })}.sig`;
+  let refreshes = 0;
+  const { client } = await fixture(t, () => {
+    refreshes++;
+    return { body: { success: true, data: { accessToken: freshJwt, refreshToken: 'refresh-2' } } };
+  });
+  client.setSession({ ...session, accessToken: 'opaque-token' });
+  await client.ensureFreshAccessToken();
+  assert.equal(refreshes, 0);
+  client.setSession({ ...session, accessToken: expiredJwt });
+  await client.ensureFreshAccessToken();
+  assert.equal(refreshes, 1);
+  assert.equal(client.getSession()?.accessToken, freshJwt);
+  await client.ensureFreshAccessToken();
+  assert.equal(refreshes, 1);
+});
+
+test('requestBlob allows anonymous guest media fetches without a session', async t => {
+  const { client, calls } = await fixture(t, () => ({ raw: 'public bytes', type: 'image/png' }));
+  const blob = await client.requestBlob('/api/media/media-pub/content/cover.png');
+  assert.equal(await blob.text(), 'public bytes');
+  assert.equal(calls[0].authorization, undefined);
+});

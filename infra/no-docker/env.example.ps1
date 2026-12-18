@@ -70,12 +70,12 @@ $CloudEnvironment = @{
     SMTP_PASSWORD = ""
     SMTP_AUTH = "true"
     SMTP_STARTTLS = "true"
-    RATE_LIMIT_REPLENISH = "50"
-    RATE_LIMIT_BURST = "100"
+    RATE_LIMIT_REPLENISH = "100"
+    RATE_LIMIT_BURST = "200"
     RATE_LIMIT_AUTH_REPLENISH = "1"
     RATE_LIMIT_AUTH_BURST = "5"
-    RATE_LIMIT_WS_REPLENISH = "5"
-    RATE_LIMIT_WS_BURST = "10"
+    RATE_LIMIT_WS_REPLENISH = "20"
+    RATE_LIMIT_WS_BURST = "40"
     JAVA_OPTS = "-Xms32m -Xmx384m -XX:+UseG1GC"
 
     # Values shown in the Grafana Cloud connection pages. Disable only while

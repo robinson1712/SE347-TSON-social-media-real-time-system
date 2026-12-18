@@ -6,6 +6,7 @@ import ts from 'typescript';
 import * as adapters from '../src/lib/adapters.ts';
 import * as relationships from '../src/lib/relationships.ts';
 import * as savedPosts from '../src/lib/saved-posts.ts';
+import * as uiError from '../src/lib/ui-error.ts';
 import { ApiError, SessionChangedError } from '../src/lib/api-client.ts';
 
 // Execute the actual hook with controlled HTTP/socket scheduling. Only expose
@@ -18,7 +19,7 @@ function harness() {
     if (path === '/api/chat/conversations') { const chat = { id: 'chat', type: 'PRIVATE', participantIds: ['self', 'friend'] }; return options?.method === 'POST' ? chat : [chat]; }
     if (path.includes('/messages')) return { content: [], last: true };
   };
-  const api = { getSession: () => session, getVersion: () => 0, subscribe: () => () => {}, request: (...args) => { calls.push(args); return Promise.resolve(request(...args)); } };
+  const api = { getSession: () => session, getVersion: () => 0, subscribe: () => () => {}, ensureFreshAccessToken: async () => {}, request: (...args) => { calls.push(args); return Promise.resolve(request(...args)); } };
   const hooks = {
     createContext: () => ({}), useContext: () => null,
     useState: initial => { const i = cursor++; if (!(i in slots)) slots[i] = initial; return [slots[i], value => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }]; },
@@ -38,7 +39,7 @@ function harness() {
     + '\nexport { useSocialState };';
   const exports = {};
   runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
-    exports, require: name => name === 'react' ? hooks : name.includes('api-client') ? { api, ApiError, SessionChangedError } : name.includes('adapters') ? adapters : name.includes('relationships') ? relationships : name.includes('saved-posts') ? savedPosts : name.includes('realtime') ? { StompConnection: Socket } : {},
+    exports, require: name => name === 'react' ? hooks : name.includes('api-client') ? { api, ApiError, SessionChangedError } : name.includes('adapters') ? adapters : name.includes('relationships') ? relationships : name.includes('saved-posts') ? savedPosts : name.includes('ui-error') ? uiError : name.includes('skeleton') ? { AppShellSkeleton: () => null } : name.includes('realtime') ? { StompConnection: Socket } : {},
     window: { location: { pathname: '/messages/friend', origin: 'http://localhost' } }, process: { env: {} }, URL, URLSearchParams,
     setTimeout: (...args) => { const timer = setTimeout(...args); timer.unref(); return timer; }, clearTimeout,
     setInterval: () => 1, clearInterval,

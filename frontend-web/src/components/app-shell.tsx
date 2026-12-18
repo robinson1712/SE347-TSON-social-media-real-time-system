@@ -23,6 +23,7 @@ import {
   LayoutDashboard,
 } from "lucide-react";
 import { Button } from "./ui/button";
+import { AppShellSkeleton } from "./ui/skeleton";
 import { useSocial } from "./social-provider";
 import { Composer } from "./composer";
 import { Viewers } from "./viewers";
@@ -30,6 +31,7 @@ import { decodeRoute } from "@/lib/route";
 import { rolesFromToken } from "@/lib/admin-dashboard";
 import { assetUrl } from "@/lib/adapters";
 import { isBlockedRelation } from "@/lib/relationships";
+import { sanitizeUiError } from "@/lib/ui-error";
 
 function internalPath(path: string | null | undefined) {
   return path?.startsWith("/") && !path.startsWith("//") && !path.includes("\\")
@@ -167,9 +169,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       await action();
     } catch (cause) {
       setToast(
-        cause instanceof Error
-          ? cause.message
-          : "Request failed. Please retry.",
+        sanitizeUiError(cause, "Yêu cầu thất bại. Vui lòng thử lại."),
         true,
       );
     } finally {
@@ -366,28 +366,21 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   if (!ready || !session)
-    return (
-      <main id="mainContent" className="empty-state" role="status">
-        {ready ? "Opening sign in…" : "Restoring session…"}
-      </main>
-    );
+    return <AppShellSkeleton label={ready ? "Đang mở trang đăng nhập…" : "Đang khôi phục phiên…"} />;
 
-  if (!self.id)
+  if (!self.id) {
+    if (!error) {
+      return <AppShellSkeleton label="Đang tải hồ sơ…" />;
+    }
     return (
       <main id="mainContent" className="empty-state" role="status">
-        {error ? (
-          <>
-            <p role="alert">{error}</p>
-            <Button
-              onClick={() => void runAction("retry", refreshData)}
-              disabled={!!pending}
-            >
-              Thử tải lại
-            </Button>
-          </>
-        ) : (
-          <p>Đang tải hồ sơ từ backend…</p>
-        )}
+        <p role="alert">{error}</p>
+        <Button
+          onClick={() => void runAction("retry", refreshData)}
+          disabled={!!pending}
+        >
+          Thử tải lại
+        </Button>
         <Button
           variant="ghost"
           onClick={() => void runAction("logout", logout)}
@@ -397,6 +390,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </Button>
       </main>
     );
+  }
 
   const primaryDestinations = destinations.filter(([path]) => path !== "settings");
   const isSettingsActive = active === "settings";
@@ -690,15 +684,23 @@ export function AppShell({ children }: { children: ReactNode }) {
           tabIndex={-1}
           className={`social-center-col feed-column ${composerVisible ? "" : "without-composer"}`}
         >
-          {loading && <p role="status">Loading your data…</p>}
-          {error && (
+          {pathname === "/" && loading && (
+            <div role="status" className="mb-3 flex items-center gap-2 text-xs text-muted-foreground">
+              <span
+                aria-hidden="true"
+                className="h-3.5 w-3.5 rounded-full border-2 border-[var(--border-strong)] border-t-[var(--accent)] animate-spin motion-reduce:animate-none shrink-0"
+              />
+              <span>Đang tải bảng tin…</span>
+            </div>
+          )}
+          {pathname === "/" && error && (
             <div role="alert" className="mb-4 rounded-xl border p-3 text-sm">
               <p>{error}</p>
               <Button
                 disabled={loading || !!pending}
                 onClick={() => void runAction("refresh", refreshData)}
               >
-                Retry loading
+                Thử tải lại
               </Button>
             </div>
           )}

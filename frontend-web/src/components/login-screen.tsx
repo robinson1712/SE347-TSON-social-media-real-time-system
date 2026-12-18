@@ -144,7 +144,7 @@ export function LoginScreen() {
       </section>
 
       <section className="login-form-side" aria-labelledby="login-title">
-        <div className="login-guest-link">Chỉ ghé thăm? <Link href="/">Khám phá trước <ArrowUpRight aria-hidden="true" /></Link></div>
+        <div className="login-guest-link">Chỉ ghé thăm? <Link href="/places">Khám phá trước <ArrowUpRight aria-hidden="true" /></Link></div>
 
         <div className="login-form-content">
           <div className="login-greeting" aria-hidden="true"><Sparkles /></div>

@@ -30,8 +30,10 @@ public class UserProfile {
     @Column(nullable = false)
     private String fullName;
 
+    @Column(length = 1024)
     private String avatarUrl;
 
+    @Column(length = 1024)
     private String coverUrl;
 
     @Column(columnDefinition = "text")

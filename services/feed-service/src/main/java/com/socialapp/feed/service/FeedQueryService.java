@@ -106,9 +106,15 @@ public class FeedQueryService {
             }
         }
 
+        Instant now = Instant.now();
+        // Only apply the 7-day unseen flop filter when at least one post in the pool is fresh;
+        // otherwise keep all readable posts ranked so stale feeds and pagination never collapse after markSeen.
+        boolean hasFresh = readable.values().stream()
+                .anyMatch(post -> post.createdAt() == null
+                        || Duration.between(post.createdAt(), now).compareTo(FLOP_AGE) < 0);
         List<PostDto> ranked = readable.values().stream()
-                .filter(post -> !isFlopped(post, seen))
-                .sorted(Comparator.comparingDouble((PostDto post) -> rankScore(post, seen)).reversed()
+                .filter(post -> !hasFresh || !isFlopped(post, seen, now))
+                .sorted(Comparator.comparingDouble((PostDto post) -> rankScore(post, seen, now)).reversed()
                         .thenComparing(PostDto::id))
                 .toList();
         return FeedPage.of(ranked, safePage, safeSize);
@@ -145,17 +151,17 @@ public class FeedQueryService {
         redisTemplate.expire(key, SEEN_TTL);
     }
 
-    private boolean isFlopped(PostDto post, Set<String> seen) {
+    private boolean isFlopped(PostDto post, Set<String> seen, Instant now) {
         if (post.createdAt() == null || seen.contains(post.id())) {
             return false;
         }
-        return Duration.between(post.createdAt(), Instant.now()).compareTo(FLOP_AGE) >= 0;
+        return Duration.between(post.createdAt(), now).compareTo(FLOP_AGE) >= 0;
     }
 
-    private double rankScore(PostDto post, Set<String> seen) {
+    private double rankScore(PostDto post, Set<String> seen, Instant now) {
         double ageHours = post.createdAt() == null
                 ? 0
-                : Duration.between(post.createdAt(), Instant.now()).toMinutes() / 60.0;
+                : Duration.between(post.createdAt(), now).toMinutes() / 60.0;
 
         // Pure time decay — with zero engagement this alone reduces to a plain
         // recency ordering, so a feed of never-reacted-to posts still reads

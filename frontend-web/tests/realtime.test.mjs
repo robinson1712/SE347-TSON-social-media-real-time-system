@@ -82,3 +82,30 @@ test('one STOMP connection subscribes to extra queues and routes each MESSAGE to
   assert.deepEqual(received.requests, [{ destination: '/user/queue/chat-requests' }]);
   assert.deepEqual(received.errors, [{ destination: '/user/queue/errors' }]);
 });
+
+test('StompConnection invokes prepareToken before reading accessToken on connect', async t => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => { for (const socket of server.clients) socket.terminate(); server.close(); });
+  let handshake;
+  server.on('connection', (socket, request) => {
+    handshake = request;
+    socket.on('message', raw => {
+      const { frames: incoming } = realtime.parseFrames(raw.toString());
+      for (const frame of incoming) {
+        if (frame.command === 'CONNECT') socket.send('CONNECTED\nversion:1.2\nheart-beat:0,0\n\n\0');
+      }
+    });
+  });
+  let token = 'expired-token';
+  const connection = new realtime.StompConnection({
+    url: () => `ws://127.0.0.1:${server.address().port}/ws/websocket`,
+    prepareToken: async () => { token = 'refreshed-token'; },
+    accessToken: () => token,
+    destination: '/user/queue/messages',
+    onMessage: () => {},
+  });
+  t.after(() => connection.disconnect());
+  await connection.connect();
+  assert.match(handshake.headers['sec-websocket-protocol'], /auth\.refreshed-token$/);
+});
