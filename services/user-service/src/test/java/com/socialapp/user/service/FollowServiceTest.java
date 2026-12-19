@@ -182,4 +182,32 @@ class FollowServiceTest {
 
         verify(followRepository, org.mockito.Mockito.times(1)).save(any(Follow.class));
     }
+
+    @Test
+    void listFollowing_returnsPaginatedProfilesWithDefaultSort() {
+        com.socialapp.user.repository.UserProfileRepository profiles =
+                mock(com.socialapp.user.repository.UserProfileRepository.class);
+        FollowService serviceWithProfiles = new FollowService(followRepository, blockRepository, profiles, kafkaTemplate);
+        org.springframework.data.domain.Pageable pageable = org.springframework.data.domain.PageRequest.of(0, 10);
+        Follow f1 = Follow.builder().followerId("user-1").followeeId("user-2").build();
+        ArgumentCaptor<org.springframework.data.domain.Pageable> pageableCaptor =
+                ArgumentCaptor.forClass(org.springframework.data.domain.Pageable.class);
+        when(followRepository.findActiveFollowing(eq("user-1"), pageableCaptor.capture()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(java.util.List.of(f1), pageable, 1));
+        com.socialapp.user.entity.UserProfile p2 = com.socialapp.user.entity.UserProfile.builder()
+                .id("user-2").fullName("User Two").createdAt(java.time.Instant.now()).updatedAt(java.time.Instant.now()).build();
+        when(profiles.findByIdIn(java.util.List.of("user-2"))).thenReturn(java.util.List.of(p2));
+
+        var response = serviceWithProfiles.listFollowing("user-1", pageable);
+
+        assertThat(pageableCaptor.getValue().getSort().getOrderFor("createdAt")).isNotNull();
+        assertThat(response.content()).extracting(com.socialapp.user.dto.UserProfileResponse::id)
+                .containsExactly("user-2");
+    }
+
+    @Test
+    void listFollowing_notAuthenticated_throwsUnauthorized() {
+        assertThatThrownBy(() -> followService.listFollowing(null, org.springframework.data.domain.PageRequest.of(0, 10)))
+                .isInstanceOf(UnauthorizedException.class);
+    }
 }

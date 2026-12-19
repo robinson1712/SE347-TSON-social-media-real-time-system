@@ -311,4 +311,65 @@ class ChatServiceTest {
         assertThatThrownBy(() -> chatService.deleteMessage("missing", "alice"))
                 .isInstanceOf(ResourceNotFoundException.class);
     }
+
+    @Test
+    void deleteMessage_recallingLatestMessage_scrubsConversationLastMessagePreview() {
+        Instant sentAt = Instant.parse("2026-12-01T10:00:00Z");
+        Conversation conv = conversation("dm:alice:bob", ConversationType.PRIVATE, List.of("alice", "bob"));
+        conv.setLastMessagePreview("Top secret");
+        conv.setLastMessageAt(sentAt);
+        Message msg = Message.builder()
+                .id("m-last").conversationId("dm:alice:bob").senderId("alice")
+                .content("Top secret").sentAt(sentAt).build();
+        when(messageRepository.findById("m-last")).thenReturn(Optional.of(msg));
+        when(messageRepository.save(any(Message.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(conversationRepository.findById("dm:alice:bob")).thenReturn(Optional.of(conv));
+        when(messageRepository.findTopByConversationIdOrderBySentAtDesc("dm:alice:bob")).thenReturn(Optional.of(msg));
+
+        chatService.deleteMessage("m-last", "alice");
+
+        assertThat(conv.getLastMessagePreview()).isEqualTo(ChatService.RECALLED_MESSAGE_PREVIEW);
+        verify(conversationRepository).save(conv);
+    }
+
+    @Test
+    void deleteMessage_recallingOlderMessage_preservesLatestPreview() {
+        Conversation conv = conversation("dm:alice:bob", ConversationType.PRIVATE, List.of("alice", "bob"));
+        conv.setLastMessagePreview("Latest visible");
+        conv.setLastMessageAt(Instant.parse("2026-12-01T10:05:00Z"));
+        Message older = Message.builder()
+                .id("m-old").conversationId("dm:alice:bob").senderId("alice")
+                .content("Old secret").sentAt(Instant.parse("2026-12-01T10:00:00Z")).build();
+        Message newer = Message.builder()
+                .id("m-new").conversationId("dm:alice:bob").senderId("bob")
+                .content("Latest visible").sentAt(Instant.parse("2026-12-01T10:05:00Z")).build();
+        when(messageRepository.findById("m-old")).thenReturn(Optional.of(older));
+        when(messageRepository.save(any(Message.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(conversationRepository.findById("dm:alice:bob")).thenReturn(Optional.of(conv));
+        when(messageRepository.findTopByConversationIdOrderBySentAtDesc("dm:alice:bob")).thenReturn(Optional.of(newer));
+
+        chatService.deleteMessage("m-old", "alice");
+
+        assertThat(conv.getLastMessagePreview()).isEqualTo("Latest visible");
+        verify(conversationRepository, never()).save(conv);
+    }
+
+    @Test
+    void markRead_skipsOwnAndDeletedMessages() {
+        Conversation conv = conversation("dm:alice:bob", ConversationType.PRIVATE, List.of("alice", "bob"));
+        Message ownMsg = Message.builder()
+                .id("m-own").conversationId("dm:alice:bob").senderId("alice")
+                .content("mine").sentAt(Instant.now()).readBy(new HashSet<>()).build();
+        Message deletedMsg = Message.builder()
+                .id("m-del").conversationId("dm:alice:bob").senderId("bob")
+                .deleted(true).content(null).sentAt(Instant.now()).readBy(new HashSet<>()).build();
+        when(conversationRepository.findById("dm:alice:bob")).thenReturn(Optional.of(conv));
+        when(messageRepository.findByConversationId("dm:alice:bob")).thenReturn(List.of(ownMsg, deletedMsg));
+
+        chatService.markRead("dm:alice:bob", "alice");
+
+        verify(messageRepository, never()).save(any(Message.class));
+        assertThat(ownMsg.getReadBy()).isEmpty();
+        assertThat(deletedMsg.getReadBy()).isEmpty();
+    }
 }

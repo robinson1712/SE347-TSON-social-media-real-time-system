@@ -67,6 +67,12 @@ public class FriendshipController {
                 friendshipService.listFriendRequests(CurrentUserContext.getUserId(), pageable)));
     }
 
+    @GetMapping("/me/friend-requests/sent")
+    public ResponseEntity<ApiResponse<PageResponse<FriendshipResponse>>> listSentFriendRequests(Pageable pageable) {
+        return ResponseEntity.ok(ApiResponse.success(
+                friendshipService.listSentFriendRequests(CurrentUserContext.getUserId(), pageable)));
+    }
+
     @GetMapping("/{targetId}/friendship-status")
     public ResponseEntity<ApiResponse<FriendshipStatusResponse>> friendshipStatus(@PathVariable String targetId) {
         return ResponseEntity.ok(ApiResponse.success(

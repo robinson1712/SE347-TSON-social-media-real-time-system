@@ -361,27 +361,41 @@ function useSocialState(session: Session | null) {
         const result = await Promise.allSettled([
           api.request<ProfileDto>("/api/users/me", { retryRateLimit: true }), api.request<FeedPageDto | PostDto[]>(`/api/feed/me?page=0&size=${FEED_PAGE_SIZE}`), pages<ProfileDto>("/api/users/me/friends"), pages<FriendshipDto>("/api/users/me/friend-requests"),
           api.request<{ profile: ProfileDto }[]>("/api/users/me/suggestions?limit=20"), api.request<PageDto<SavedItemDto>>(`/api/saved/mine?page=0&size=${SAVED_PAGE_SIZE}`), pages<ProfileDto>("/api/users/me/blocked"),
+          pages<ProfileDto>("/api/users/me/following"),
+          pages<FriendshipDto>("/api/users/me/friend-requests/sent"),
         ] as const);
         if (version !== api.getVersion()) throw new SessionChangedError();
         if (result[0].status === "rejected") throw result[0].reason;
         const value = <T,>(entry: PromiseSettledResult<T>, fallback: T): T => entry.status === "fulfilled" ? entry.value : fallback;
         const self = toPerson(result[0].value); profileCache.current.set(self.id, self);
         const friendProfiles = value(result[2], []), incoming = value(result[3], []), blockedProfiles = value(result[6], []);
+        const followingLoaded = result[7].status === "fulfilled";
+        const followingProfiles = value(result[7], []);
+        const sentLoaded = result[8].status === "fulfilled";
+        const outgoingRequests = value(result[8], []);
         const suggestionProfiles = value(result[4], []).map(item => item.profile);
-        [...friendProfiles, ...blockedProfiles, ...suggestionProfiles].forEach(profile => profileCache.current.set(profile.id, toPerson(profile)));
+        [...friendProfiles, ...blockedProfiles, ...suggestionProfiles, ...followingProfiles].forEach(profile => profileCache.current.set(profile.id, toPerson(profile)));
         requestCache.current = new Map(incoming.map(item => [item.requesterId, item]));
         const blockedIds = [...new Set(blockedProfiles.map(profile => profile.id))];
+        const activeFollowing = followingProfiles.filter(profile => profile.id !== self.id && !blockedIds.includes(profile.id));
+        const activeOutgoing = outgoingRequests.filter(item => item.addresseeId && !blockedIds.includes(item.addresseeId));
         setBlocked(blockedIds);
         setFriends([...new Set(friendProfiles.map(profile => profile.id).filter(id => !blockedIds.includes(id)))]);
         setRequests([...new Set(incoming.map(item => item.requesterId).filter(id => !blockedIds.includes(id)))]);
+        if (followingLoaded) {
+          setFollowing([...new Set(activeFollowing.map(profile => profile.id))]);
+        }
         setRelationships(current => {
           const next: RelationshipMap = { ...current };
           for (const profile of friendProfiles) next[profile.id] = { status: "FRIENDS", friendshipId: next[profile.id]?.friendshipId ?? null, blocked: false };
           for (const item of incoming) next[item.requesterId] = { status: "PENDING_RECEIVED", friendshipId: item.id, blocked: false };
+          if (sentLoaded) {
+            for (const item of activeOutgoing) next[item.addresseeId] = { status: "PENDING_SENT", friendshipId: item.id, blocked: false };
+          }
           for (const profile of blockedProfiles) next[profile.id] = { status: "NONE", friendshipId: null, blocked: true };
           return next;
         });
-        await ensureProfiles(incoming.map(item => item.requesterId));
+        await ensureProfiles([...incoming.map(item => item.requesterId), ...activeOutgoing.map(item => item.addresseeId)]);
         const feed = toFeedPage(value(result[1], []), FEED_PAGE_SIZE); await hydratePosts(feed.items); setFeedIds([...new Set(feed.items.map(post => post.id))]); feedPage.current = 0; setHasMoreFeed(feed.hasNext);
         if (result[5].status === "fulfilled") {
           const savedResponse = result[5].value;

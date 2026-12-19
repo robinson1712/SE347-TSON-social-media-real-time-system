@@ -29,6 +29,8 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class ChatService {
 
+    public static final String RECALLED_MESSAGE_PREVIEW = "Tin nhắn đã được thu hồi";
+
     private final ConversationRepository conversationRepository;
     private final MessageRepository messageRepository;
     private final StringRedisTemplate redisTemplate;
@@ -143,7 +145,9 @@ public class ChatService {
         String reader = access.requireMember(getConversationOrThrow(conversationId), userId);
         List<Message> messages = messageRepository.findByConversationId(conversationId);
         for (Message message : messages) {
-            if (message.getReadBy().add(reader)) {
+            if (!reader.equals(message.getSenderId())
+                    && !message.isDeleted()
+                    && message.getReadBy().add(reader)) {
                 messageRepository.save(message);
             }
         }
@@ -205,7 +209,24 @@ public class ChatService {
         message.setDeleted(true);
         message.setContent(null);
         message.setMediaUrl(null);
-        return messageRepository.save(message);
+        Message saved = messageRepository.save(message);
+        scrubConversationPreviewIfLatest(saved);
+        return saved;
+    }
+
+    private void scrubConversationPreviewIfLatest(Message deleted) {
+        if (deleted.getConversationId() == null) {
+            return;
+        }
+        Conversation conversation = conversationRepository.findById(deleted.getConversationId()).orElse(null);
+        if (conversation == null) {
+            return;
+        }
+        Message latest = messageRepository.findTopByConversationIdOrderBySentAtDesc(deleted.getConversationId()).orElse(null);
+        if (latest != null && deleted.getId() != null && deleted.getId().equals(latest.getId())) {
+            conversation.setLastMessagePreview(RECALLED_MESSAGE_PREVIEW);
+            conversationRepository.save(conversation);
+        }
     }
 
     private boolean sentAsManagedFanpage(Message message, String userId) {

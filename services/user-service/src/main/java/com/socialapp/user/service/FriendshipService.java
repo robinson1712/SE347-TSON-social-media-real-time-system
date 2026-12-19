@@ -166,6 +166,19 @@ public class FriendshipService {
         return PageResponse.from(responsePage);
     }
 
+    public PageResponse<FriendshipResponse> listSentFriendRequests(String currentUserId, Pageable pageable) {
+        requireAuth(currentUserId);
+        Pageable effectivePageable = (pageable == null || pageable.getSort().isUnsorted())
+                ? org.springframework.data.domain.PageRequest.of(
+                        pageable == null ? 0 : pageable.getPageNumber(),
+                        pageable == null ? 20 : pageable.getPageSize(),
+                        org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "createdAt"))
+                : pageable;
+        Page<Friendship> page = friendshipRepository.findByRequesterIdAndStatus(currentUserId, FriendshipStatus.PENDING, effectivePageable);
+        Page<FriendshipResponse> responsePage = page.map(FriendshipResponse::from);
+        return PageResponse.from(responsePage);
+    }
+
     public List<String> friendIds(String userId) {
         return friendshipRepository.findAcceptedFriendships(userId).stream()
                 .map(f -> otherParty(f, userId))

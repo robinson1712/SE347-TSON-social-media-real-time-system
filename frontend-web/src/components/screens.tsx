@@ -17,6 +17,7 @@ import { savedListErrorMessage, selectVisibleSavedPosts } from "@/lib/saved-post
 import { chatRequestSender, pendingRequestFrom, pendingRequestTo, type ChatRequestView } from "@/lib/chat-requests";
 import { motion, useAnimationControls } from "motion/react";
 import { PostCard } from "@/components/post-card";
+import { SecureImage, SecureVideo } from "@/components/secure-media";
 import { ChangePasswordForm } from "@/components/change-password-form";
 import { MediaGrid } from "@/components/viewers";
 import { Button } from "@/components/ui/button";
@@ -520,13 +521,49 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
                 aria-relevant="additions text"
               >
                 {chat?.messages.length ? (
-                  chat.messages.map((message, index) => (
+                  chat.messages.map((message, index) => {
+                    const mediaUrl = message.mediaUrl?.trim();
+                    const isVideoAttachment = Boolean(mediaUrl && /\.(mp4|webm|mov|m4v)(?:$|[?#])/i.test(mediaUrl));
+                    const isImageAttachment = Boolean(mediaUrl && /\.(png|jpe?g|gif|webp|avif|bmp)(?:$|[?#])/i.test(mediaUrl));
+                    const attachmentFileName = mediaUrl
+                      ? (() => {
+                          try {
+                            return decodeURIComponent(mediaUrl.split("/").at(-1)?.split("?")[0] || "Tệp đính kèm");
+                          } catch {
+                            return "Tệp đính kèm";
+                          }
+                        })()
+                      : "";
+                    return (
                     <div
                       key={message.id || index}
                       className={`message-bubble${message.own ? " outgoing" : ""}${message.sharedPost ? " shared-post-message" : ""}`}
                       data-testid={message.sharedPost ? "shared-post-message" : undefined}
                     >
                       <MessageText text={message.text} />
+                      {mediaUrl && (
+                        <div className="message-media mt-1.5" data-testid="message-media-attachment">
+                          {isImageAttachment ? (
+                            <SecureImage
+                              src={mediaUrl}
+                              alt={attachmentFileName}
+                              className="max-h-64 max-w-full rounded-xl object-cover"
+                            />
+                          ) : isVideoAttachment ? (
+                            <SecureVideo
+                              src={mediaUrl}
+                              controls
+                              playsInline
+                              preload="metadata"
+                              className="max-h-64 max-w-full rounded-xl"
+                            />
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-xs font-medium">
+                              📎 {attachmentFileName}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       {message.sharedPost && (
                         <Link
                           className="shared-post-link"
@@ -545,7 +582,8 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
                           : person.name}
                       </span>
                     </div>
-                  ))
+                    );
+                  })
                 ) : (
                   <Empty title="Say hello">
                     Your first message starts here.

@@ -23,6 +23,8 @@ public interface FriendshipRepository extends JpaRepository<Friendship, String> 
 
     Page<Friendship> findByAddresseeIdAndStatus(String addresseeId, FriendshipStatus status, Pageable pageable);
 
+    Page<Friendship> findByRequesterIdAndStatus(String requesterId, FriendshipStatus status, Pageable pageable);
+
     Optional<Friendship> findByRequesterIdAndAddresseeIdAndStatus(String requesterId, String addresseeId, FriendshipStatus status);
 
     @Query("select f from Friendship f where f.status = com.socialapp.user.entity.FriendshipStatus.ACCEPTED "
