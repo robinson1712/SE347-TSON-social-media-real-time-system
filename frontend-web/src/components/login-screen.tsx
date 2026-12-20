@@ -12,7 +12,8 @@ import { Input } from "./ui/input";
 import { PasswordResetDialog } from "./password-reset-dialog";
 import { initialPeople } from "@/lib/data";
 import { useSocial } from "./social-provider";
-import { authErrorMessage } from "@/lib/api-client";
+import { ApiError, authErrorMessage } from "@/lib/api-client";
+import { userSafeError } from "@/lib/ui-error";
 
 const vibes = [
   { name: "Chill thôi", icon: Music2, message: "Cứ thong thả. Tụi mình ở đây." },
@@ -52,7 +53,19 @@ export function LoginScreen() {
       setPassword("");
       router.replace("/");
     } catch (cause) {
-      setError(authErrorMessage(cause));
+      const fallback = registering
+        ? "Không thể đăng ký lúc này. Vui lòng kiểm tra thông tin và thử lại."
+        : "Không thể đăng nhập lúc này. Vui lòng thử lại.";
+      const mapped =
+        cause instanceof ApiError &&
+        (cause.code === "PHONE_ALREADY_IN_USE" ||
+          cause.code === "EMAIL_ALREADY_IN_USE" ||
+          cause.code === "VALIDATION_ERROR" ||
+          cause.status === 409 ||
+          cause.status === 401)
+          ? authErrorMessage(cause)
+          : userSafeError(cause, fallback);
+      setError(mapped);
       passwordRef.current?.focus();
     } finally { submitting.current = false; setPending(false); }
   }

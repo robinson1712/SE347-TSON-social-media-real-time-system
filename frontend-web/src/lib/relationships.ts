@@ -3,6 +3,14 @@ import type { Post } from "./types";
 
 export type RelationshipMap = Record<string, FriendshipStatusDto | undefined>;
 
+/** HTTP 409 when a friend request was already accepted, declined or cancelled elsewhere. */
+export function isRequestAlreadyHandled(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const status = (error as { status?: unknown }).status;
+  const message = typeof (error as { message?: unknown }).message === "string" ? (error as { message: string }).message : "";
+  return status === 409 && /not pending/i.test(message);
+}
+
 export function isBlockedRelation(
   userId: string | undefined,
   blocked: string[],

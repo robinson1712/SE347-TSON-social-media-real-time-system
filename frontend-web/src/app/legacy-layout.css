@@ -3370,3 +3370,36 @@ body:has(
     min-height: 44px;
   }
 }
+
+
+/* Friends list rows: long names/addresses wrap, actions never squeeze the text (scoped to .friend-row). */
+.friend-row .row-copy .text-link,
+.friend-row .row-copy p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.friend-row .row-actions {
+  flex-shrink: 0;
+}
+.friend-row .row-actions :is(button, a) {
+  min-height: 44px;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .friend-row .row-copy {
+    flex: 1 1 0;
+  }
+  .friend-row .row-actions {
+    flex: 1 1 100%;
+    margin-left: 0;
+    flex-shrink: 1;
+  }
+  .friend-row .row-actions :is(button, a) {
+    flex: 1 1 auto;
+    justify-content: center;
+    min-width: 44px;
+  }
+}

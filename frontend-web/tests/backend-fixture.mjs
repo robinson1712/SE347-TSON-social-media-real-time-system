@@ -949,7 +949,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         state.wsEvents.push({ event: 'frame', actor: socket.actor, endpoint: socket.endpoint, command, destination: headers.destination, at: stamp() });
         try {
           if (command === 'CONNECT' || command === 'STOMP') frame(socket, 'CONNECTED', { version: '1.2', 'heart-beat': '0,0', session: id('session') });
-          else if (command === 'SUBSCRIBE') { valid(socket.endpoint.startsWith('/ws-notifications') ? headers.destination === '/user/queue/notifications' : ['/user/queue/messages', '/user/queue/chat-requests', '/user/queue/errors'].includes(headers.destination), 'Unsupported subscription'); socket.subscriptions.set(headers.id, headers.destination); }
+          else if (command === 'SUBSCRIBE') { valid(socket.endpoint.startsWith('/ws-notifications') ? headers.destination === '/user/queue/notifications' : ['/user/queue/messages', '/user/queue/chat-requests', '/user/queue/read-receipts', '/user/queue/errors'].includes(headers.destination), 'Unsupported subscription'); socket.subscriptions.set(headers.id, headers.destination); }
           else if (command === 'UNSUBSCRIBE') socket.subscriptions.delete(headers.id);
           else if (command === 'DISCONNECT') { if (headers.receipt) frame(socket, 'RECEIPT', { 'receipt-id': headers.receipt }); socket.close(); continue; }
           else if (command === 'SEND') {

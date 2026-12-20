@@ -1,6 +1,13 @@
 const DEFAULT_FALLBACK_VI = "Hệ thống đang gặp sự cố tạm thời. Vui lòng thử lại sau.";
 const MAX_SAFE_ERROR_LENGTH = 280;
 
+/** Stable code the API client puts on a request that never reached the server. */
+export const NETWORK_OFFLINE_CODE = "NETWORK_OFFLINE";
+
+const OFFLINE_COPY_VI = "Không có kết nối mạng. Hãy kiểm tra kết nối rồi thử lại.";
+const SERVICE_COPY_VI = "Hệ thống đang bận hoặc tạm gián đoạn. Vui lòng thử lại sau ít phút.";
+const FETCH_FAILURE = /failed\s+to\s+fetch|fetch\s+failed|network\s*error|load\s+failed|networkerror/i;
+
 const RAW_HTTP_STATUS_PHRASE =
   /^(bad request|unauthorized|forbidden|not found|method not allowed|not acceptable|request timeout|conflict|gone|payload too large|unsupported media type|unprocessable entity|too many requests|internal server error|not implemented|bad gateway|service unavailable|gateway timeout)$/i;
 
@@ -29,6 +36,40 @@ const TECHNICAL_LEAK_PATTERNS: readonly RegExp[] = [
   /\bfile\s+"[^"]+",\s+line\s+\d+/i,
 ];
 
+/** Known server messages worth keeping as guidance, rewritten cleanly in Vietnamese. */
+const KNOWN_MESSAGES: readonly { test: RegExp; vi: (match: RegExpMatchArray) => string }[] = [
+  {
+    test: /not pending/i,
+    vi: () => "Lời mời này đã được xử lý trước đó.",
+  },
+  {
+    test: /exceeds the (\d+) character limit|at most (\d+) characters/i,
+    vi: (match) => `Nội dung quá dài. Tối đa ${match[1] ?? match[2]} ký tự.`,
+  },
+  {
+    test: /violates community guidelines/i,
+    vi: () => "Nội dung này vi phạm tiêu chuẩn cộng đồng.",
+  },
+  {
+    test: /\bcannot (follow|block|send a friend request to) yourself/i,
+    vi: () => "Bạn không thể thực hiện thao tác này với chính mình.",
+  },
+  {
+    test: /email\s+already\s+(in\s+use|exists|registered)/i,
+    vi: () => "Email này đã được sử dụng. Hãy dùng email khác hoặc đăng nhập.",
+  },
+  {
+    test: /phone(\s+number)?\s+already\s+(in\s+use|exists|registered)/i,
+    vi: () => "Số điện thoại này đã được sử dụng. Hãy kiểm tra lại hoặc dùng số khác.",
+  },
+  {
+    test: /phone\s+number\s+is\s+required\s+and\s+must\s+be\s+valid/i,
+    vi: () => "Số điện thoại chưa hợp lệ. Hãy kiểm tra lại.",
+  },
+];
+
+const VIETNAMESE_LETTER = /[ăâđêôơưàáạảãằắặẳẵầấậẩẫèéẹẻẽềếệểễìíịỉĩòóọỏõồốộổỗờớợởỡùúụủũừứựửữỳýỵỷỹ]/i;
+
 function resolveFallback(fallback: string): string {
   const trimmed = typeof fallback === "string" ? fallback.trim() : "";
   return trimmed || DEFAULT_FALLBACK_VI;
@@ -38,6 +79,12 @@ function readErrorStatus(cause: unknown): number | null {
   if (!cause || typeof cause !== "object") return null;
   const status = (cause as { status?: unknown }).status;
   return typeof status === "number" && Number.isFinite(status) ? status : null;
+}
+
+function readErrorCode(cause: unknown): string {
+  if (!cause || typeof cause !== "object") return "";
+  const code = (cause as { code?: unknown }).code;
+  return typeof code === "string" ? code.trim().toUpperCase() : "";
 }
 
 function readErrorMessage(cause: unknown): string {
@@ -55,8 +102,43 @@ function looksTechnicalOrUnsafe(message: string): boolean {
   return TECHNICAL_LEAK_PATTERNS.some((pattern) => pattern.test(message));
 }
 
+/**
+ * Offline or temporarily failing service in Vietnamese. Returns null for any other
+ * failure so callers can fall through to their own business-error mapping.
+ */
+export function transportErrorMessage(cause: unknown): string | null {
+  const status = readErrorStatus(cause);
+  const code = readErrorCode(cause);
+  if (code === NETWORK_OFFLINE_CODE) return OFFLINE_COPY_VI;
+  if (status === null && cause instanceof Error && FETCH_FAILURE.test(cause.message)) return OFFLINE_COPY_VI;
+  if (status !== null && status >= 500) return SERVICE_COPY_VI;
+  return null;
+}
+
+function offlineMessage(cause: unknown): string | null {
+  const transport = transportErrorMessage(cause);
+  return transport === SERVICE_COPY_VI ? null : transport;
+}
+
+function serverMessageForUser(message: string): string | null {
+  for (const known of KNOWN_MESSAGES) {
+    const match = message.match(known.test);
+    if (match) return known.vi(match);
+  }
+  return VIETNAMESE_LETTER.test(message) ? message : null;
+}
+
+/**
+ * Normalizes an API or runtime error into user-safe UI copy.
+ * Strips HTTP >= 500 details, Resilience4j/Feign/Spring/SQL/Python traces,
+ * network errors, and raw HTTP status phrases while preserving legitimate
+ * user-facing 4xx / client validation messages.
+ */
 export function sanitizeUiError(cause: unknown, fallback = DEFAULT_FALLBACK_VI): string {
   const safeFallback = resolveFallback(fallback);
+  const offline = offlineMessage(cause);
+  if (offline) return offline;
+
   const status = readErrorStatus(cause);
   if (status !== null && status >= 500) {
     return safeFallback;
@@ -67,5 +149,39 @@ export function sanitizeUiError(cause: unknown, fallback = DEFAULT_FALLBACK_VI):
     return safeFallback;
   }
 
+  return raw;
+}
+
+/**
+ * Stricter variant for user actions (login, register, comment, post, friends, chat, profile).
+ * Offline and failing service get dedicated copy; HTTP 409 duplicate email/phone and known
+ * server messages are localized cleanly; raw 4xx English/internal text falls back to `fallback`.
+ */
+export function userSafeError(cause: unknown, fallback = DEFAULT_FALLBACK_VI): string {
+  const safeFallback = resolveFallback(fallback);
+  const transport = transportErrorMessage(cause);
+  if (transport) return transport;
+
+  const code = readErrorCode(cause);
+  if (code === "EMAIL_ALREADY_IN_USE") {
+    return "Email này đã được sử dụng. Hãy dùng email khác hoặc đăng nhập.";
+  }
+  if (code === "PHONE_ALREADY_IN_USE") {
+    return "Số điện thoại này đã được sử dụng. Hãy kiểm tra lại hoặc dùng số khác.";
+  }
+
+  const raw = readErrorMessage(cause);
+  if (!raw) return safeFallback;
+
+  for (const known of KNOWN_MESSAGES) {
+    const match = raw.match(known.test);
+    if (match) return known.vi(match);
+  }
+  if (looksTechnicalOrUnsafe(raw)) return safeFallback;
+
+  const status = readErrorStatus(cause);
+  if (status !== null && status >= 400) {
+    return serverMessageForUser(raw) ?? safeFallback;
+  }
   return raw;
 }

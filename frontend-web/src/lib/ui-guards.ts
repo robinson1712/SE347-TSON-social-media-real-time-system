@@ -34,6 +34,7 @@ export type ResolvedPostPermissions = {
   canViewAuthor: boolean;
   canReact: boolean;
   canComment: boolean;
+  canRate: boolean;
   canEdit: boolean;
   canChangeVisibility: boolean;
   canSave: boolean;
@@ -88,6 +89,11 @@ export function resolvePostPermissions(
     !ownerState &&
     !placeClosedReadOnly &&
     post.permissions?.canComment !== false;
+  const canRate =
+    !anonymousReadOnly &&
+    !ownerState &&
+    !placeClosedReadOnly &&
+    post.permissions?.canRate !== false;
   const canEdit = Boolean(post.own) && !ownerState && !placeClosedReadOnly;
   const canChangeVisibility = Boolean(post.own) && !ownerState && !placeClosedReadOnly;
   const canSave = !anonymousReadOnly && !ownerState;
@@ -129,6 +135,7 @@ export function resolvePostPermissions(
     canViewAuthor,
     canReact,
     canComment,
+    canRate,
     canEdit,
     canChangeVisibility,
     canSave,

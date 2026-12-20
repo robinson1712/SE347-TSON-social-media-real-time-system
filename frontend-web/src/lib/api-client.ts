@@ -1,4 +1,5 @@
 export type Session = { accountId: string; email: string; accessToken: string; refreshToken: string };
+const NETWORK_OFFLINE_CODE = "NETWORK_OFFLINE";
 type SessionStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export type RequestOptions = Omit<RequestInit, "body"> & {
   body?: unknown;
@@ -31,17 +32,38 @@ export class ApiError extends Error {
 
 /** Thông báo tiếng Việt cho lỗi đăng ký/đăng nhập theo mã lỗi của backend. */
 export function authErrorMessage(error: unknown): string {
-  if (!(error instanceof ApiError)) return error instanceof Error ? error.message : "Không thể kết nối. Hãy thử lại.";
-  if (error.code === "PHONE_ALREADY_IN_USE") return "Số điện thoại này đã gắn với một tài khoản đang hoạt động.";
-  if (error.code === "EMAIL_ALREADY_IN_USE") return "Email này đã được dùng cho một tài khoản khác.";
+  if (!(error instanceof ApiError)) {
+    const raw = error instanceof Error ? error.message : "";
+    if (/failed\s+to\s+fetch|fetch\s+failed|network\s*error|load\s+failed/i.test(raw)) {
+      return "Không có kết nối mạng. Hãy kiểm tra kết nối rồi thử lại.";
+    }
+    return "Không thể kết nối. Hãy thử lại.";
+  }
+  if (error.code === NETWORK_OFFLINE_CODE) {
+    return "Không có kết nối mạng. Hãy kiểm tra kết nối rồi thử lại.";
+  }
+  if (error.code === "PHONE_ALREADY_IN_USE" || /phone(\s+number)?\s+already\s+(in\s+use|exists|registered)/i.test(error.message)) {
+    return "Số điện thoại này đã gắn với một tài khoản đang hoạt động.";
+  }
+  if (error.code === "EMAIL_ALREADY_IN_USE" || /email\s+already\s+(in\s+use|exists|registered)/i.test(error.message)) {
+    return "Email này đã được dùng cho một tài khoản khác.";
+  }
   if (error.code === "VALIDATION_ERROR") {
     const fields = Object.keys(error.fieldErrors ?? {});
     const labels: Record<string, string> = { email: "email", phone: "số điện thoại", password: "mật khẩu", fullName: "họ và tên" };
     const named = fields.map(field => labels[field]).filter(Boolean);
     return named.length ? `Vui lòng kiểm tra lại ${named.join(", ")}.` : "Thông tin chưa hợp lệ. Vui lòng kiểm tra lại.";
   }
-  if (error.code === "UNAUTHORIZED" && error.status === 401) return "Email hoặc mật khẩu không đúng, hoặc tài khoản đang bị hạn chế.";
-  return error.message;
+  if ((error.code === "UNAUTHORIZED" && error.status === 401) || /invalid credentials|bad credentials|unauthorized/i.test(error.message)) {
+    return "Email hoặc mật khẩu không đúng, hoặc tài khoản đang bị hạn chế.";
+  }
+  if (/phone\s+number\s+is\s+required\s+and\s+must\s+be\s+valid/i.test(error.message)) {
+    return "Số điện thoại chưa hợp lệ. Hãy kiểm tra lại.";
+  }
+  if (error.status === 409) {
+    return "Email hoặc số điện thoại này đã được sử dụng. Vui lòng kiểm tra lại.";
+  }
+  return error.message || "Không thể kết nối. Hãy thử lại.";
 }
 export class SessionChangedError extends Error {
   constructor() { super("Phiên đăng nhập đã thay đổi. Vui lòng thử lại."); this.name = "SessionChangedError"; }
@@ -223,7 +245,7 @@ export class ApiClient {
       if (epoch !== this.epoch) throw new SessionChangedError();
       if (signal.aborted) throw signal.reason;
       if (error instanceof ApiError || error instanceof SessionChangedError) throw error;
-      throw new ApiError("Không kết nối được backend để tải media.", 0);
+      throw new ApiError("Không có kết nối mạng để tải tệp.", 0, NETWORK_OFFLINE_CODE);
     }
   }
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -300,7 +322,7 @@ export class ApiClient {
     } catch (error) {
       if (epoch !== this.epoch) throw new SessionChangedError();
       if (error instanceof Error && error.name === "AbortError") throw error;
-      throw new ApiError("Không kết nối được backend. Kiểm tra kết nối hoặc thử lại.", 0);
+      throw new ApiError("Không có kết nối mạng. Kiểm tra kết nối hoặc thử lại.", 0, NETWORK_OFFLINE_CODE);
     }
     if (epoch !== this.epoch) throw new SessionChangedError();
     if (response.status === 401 && !anonymous && retryAuth && this.session) {

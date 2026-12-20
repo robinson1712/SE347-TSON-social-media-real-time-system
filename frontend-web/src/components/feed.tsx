@@ -2,17 +2,20 @@
 import { useEffect, useRef, useState } from "react";
 import { motion, useAnimationControls } from "motion/react";
 import { Button } from "./ui/button";
+import { LoadError } from "./load-error";
 import { PostCard } from "./post-card";
 import { useSocial } from "./social-provider";
 import { filterFeedByRelationship } from "@/lib/relationships";
+import { userSafeError } from "@/lib/ui-error";
 export function Feed() {
-  const { feedPosts: posts, self, friends, blocked, relationships, loading, hasMoreFeed, loadMoreFeed, setToast } = useSocial();
+  const { feedPosts: posts, self, friends, blocked, relationships, loading, hasMoreFeed, loadMoreFeed, setToast, loadStates, regionStatus, retryRegion } = useSocial();
+  const feedStatus = regionStatus?.("feed") ?? "ready";
   const [loadingMore, setLoadingMore] = useState(false);
   const loadingMoreRef = useRef(false);
   async function loadMore() {
     if (loadingMoreRef.current) return;
     loadingMoreRef.current = true; setLoadingMore(true);
-    try { await loadMoreFeed(); } catch (cause) { setToast(cause instanceof Error ? cause.message : "Could not load more posts. Please retry.", true); }
+    try { await loadMoreFeed(); } catch (cause) { setToast(userSafeError(cause, "Chưa tải thêm được bài viết. Vui lòng thử lại."), true); }
     finally { loadingMoreRef.current = false; setLoadingMore(false); }
   }
   const [filter, setFilter] = useState("recents");
@@ -48,24 +51,33 @@ export function Feed() {
         </nav>
       </header>
       <div id="feedStream" className="feed-stream">
+        {feedStatus === "error" && (
+          <LoadError
+            testId="feed-load-error"
+            message="Chưa tải được bảng tin."
+            hint={posts.length ? "Đang hiển thị dữ liệu đã tải trước đó." : undefined}
+            retrying={Boolean(loadStates?.feed?.retrying)}
+            onRetry={() => void retryRegion?.("feed")}
+          />
+        )}
         {filter === "friends" && <p role="status">Your server feed includes posts available from your connections.</p>}
         <motion.div id="dynamicPostsFeed" animate={contentMotion}>
           {list.length ? (
             list.map((post) => (
-              <PostCard key={post.id} post={post} />
+              <PostCard key={post.id} post={post} inFeed />
             ))
-          ) : (
+          ) : feedStatus === "error" ? null : (
             <div className="empty-state" data-feed-empty role="status">
               <span className="empty-symbol" aria-hidden="true">
                 ✳
               </span>
               <h2>
-                {loading ? "Loading posts…" : "No posts yet"}
+                {loading || feedStatus === "loading" ? "Đang tải bài viết…" : "Chưa có bài viết nào"}
               </h2>
               <p>
                 {filter === "friends"
-                  ? "See recent posts to catch what’s new."
-                  : "Share something with your community."}
+                  ? "Xem bảng tin đề xuất để cập nhật bài viết mới."
+                  : "Hãy chia sẻ trải nghiệm đầu tiên của bạn."}
               </p>
               {filter === "friends" && (
                 <Button
@@ -74,13 +86,13 @@ export function Feed() {
                   data-action="show-recents"
                   onClick={() => setFilter("recents")}
                 >
-                  View recent posts
+                  Xem bài viết gần đây
                 </Button>
               )}
             </div>
           )}
         </motion.div>
-        {hasMoreFeed && <Button variant="outline" disabled={loadingMore || loading} onClick={loadMore}>{loadingMore ? "Loading…" : "Load more posts"}</Button>}
+        {hasMoreFeed && <Button variant="outline" disabled={loadingMore || loading} onClick={loadMore}>{loadingMore ? "Đang tải…" : "Xem thêm bài viết"}</Button>}
       </div>
     </>
   );

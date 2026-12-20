@@ -7,6 +7,7 @@ export type PlaceSearchItem = {
   primaryCategoryId?: string;
   businessStatus?: string;
   location?: { address?: string | null };
+  coverImageUrl?: string | null;
 };
 export type PlaceSearchPage = {
   content: PlaceSearchItem[];
@@ -156,6 +157,26 @@ export function uniquePlaces(items: PlaceSearchItem[]): PlaceSearchItem[] {
 
 export function businessStatusLabel(status?: string): string | null {
   return ({ TEMPORARILY_CLOSED: "Tạm đóng cửa", PERMANENTLY_CLOSED: "Đã đóng cửa vĩnh viễn", RELOCATED: "Đã chuyển địa điểm" } as Record<string, string>)[status ?? ""] ?? null;
+}
+
+export function isSafePlaceCoverImageUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\u0000-\u001f\u007f\s]/.test(trimmed)) return false;
+  if (trimmed.startsWith("/api/media/")) return true;
+  return /^https?:\/\//i.test(trimmed);
+}
+
+export function resolveVisiblePlaceCoverImageUrl(
+  coverImageUrl: string | null | undefined,
+  authenticated: boolean,
+): string | null {
+  if (!isSafePlaceCoverImageUrl(coverImageUrl)) return null;
+  const trimmed = coverImageUrl.trim();
+  if (trimmed.startsWith("/api/media/")) {
+    return authenticated ? trimmed : null;
+  }
+  return trimmed;
 }
 
 export function emptyResultMessage(keyword: string, filtered = false): string {

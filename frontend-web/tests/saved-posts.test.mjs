@@ -5,9 +5,11 @@ import { canViewPostByRelationship } from '../src/lib/relationships.ts';
 import {
   applyConfirmedSavedState,
   extractSavedPostIds,
+  foldVietnamese,
   hasNextSavedPage,
   isSavedAccessRevoked,
   isSavedOutcomeUnknown,
+  matchesSavedPostQuery,
   reconcileSavedIds,
   savedActionErrorMessage,
   savedListErrorMessage,
@@ -123,4 +125,21 @@ test('PB-66 AC3/AC5: error classification and messages never claim fake success 
   assert.equal(hasNextSavedPage({ last: true, totalPages: 2 }, 1), false);
   assert.equal(hasNextSavedPage({ totalPages: 2 }, 0), true);
   assert.equal(hasNextSavedPage({ totalPages: 2 }, 1), false);
+});
+
+test('foldVietnamese and matchesSavedPostQuery match Vietnamese diacritics including đ/Đ', () => {
+  assert.equal(foldVietnamese('Quán Cà Phê Đẹp ở Đà Lạt'), 'quan ca phe dep o da lat');
+  assert.equal(foldVietnamese('Đường Điện Biên Phủ'), 'duong dien bien phu');
+
+  const sample = {
+    ...post('p-vi', 'u-1'),
+    author: 'Nguyễn Minh Đức',
+    text: 'Cà phê trứng rất ngon ở phố cổ',
+    location: 'Quán Giảng, Hoàn Kiếm',
+  };
+  assert.equal(matchesSavedPostQuery(sample, 'ca phe trung'), true);
+  assert.equal(matchesSavedPostQuery(sample, 'minh duc'), true);
+  assert.equal(matchesSavedPostQuery(sample, 'hoan kiem'), true);
+  assert.equal(matchesSavedPostQuery(sample, '   '), true);
+  assert.equal(matchesSavedPostQuery(sample, 'bun bo hue'), false);
 });

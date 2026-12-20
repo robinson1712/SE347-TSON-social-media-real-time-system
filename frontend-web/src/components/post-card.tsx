@@ -30,7 +30,10 @@ import { assetUrl } from "@/lib/adapters";
 import { ApiError } from "@/lib/api-client";
 import { visibilityLabel, type PostVisibility } from "@/lib/place-post";
 import { resolvePostPermissions } from "@/lib/ui-guards";
+import { userSafeError } from "@/lib/ui-error";
 import { SecureImage, SecureVideo } from "./secure-media";
+import { ReviewCommunityRating } from "./review-community-rating";
+import { ExpandableText, PlacePhotoFallback, PostEngagement } from "./post-card-engagement";
 const reactions = [
   ["like", "👍", "Like"],
   ["love", "❤️", "Love"],
@@ -81,17 +84,21 @@ function PostVideo({
 }
 export function PostCard({
   post,
-}: { post: Post }) {
+  inFeed = true,
+}: { post: Post; inFeed?: boolean }) {
+  const social = useSocial();
   const {
-    people,
+    people = [],
     self,
+    session,
+    placesById = {},
     reactToPost,
     setPreview,
-    saved,
+    saved = [],
     toggleSave,
     setToast,
     deletePost,
-    friends,
+    friends = [],
     sharePost,
     editPost,
     updatePostVisibility,
@@ -100,23 +107,35 @@ export function PostCard({
     reportPost,
     addComment,
     loadComments,
-  } = useSocial();
+  } = social;
   const access = resolvePostPermissions(post);
-  const own = !access.anonymousReadOnly && (post.own === true || (!!self.id && post.authorId === self.id));
+  const own = !access.anonymousReadOnly && (post.own === true || (!!self?.id && post.authorId === self.id));
   const person = access.canViewAuthor ? (own ? self : people.find((p) => p.id === post.authorId)) : undefined;
+  const place = post.placeId ? placesById[post.placeId] : undefined;
+  const isAuthenticated = Boolean(session || self?.id);
+  const isPlaceClosed = post.placeBusinessStatus === "PERMANENTLY_CLOSED" || post.placeBusinessStatus === "RELOCATED";
+  const feedReasonLabel = !inFeed ? null
+    : post.feedReason === "FRIEND_RATED"
+      ? typeof post.score === "number" ? `Bạn bè đánh giá ${post.score}★` : "Bạn bè đánh giá"
+      : post.feedReason === "FRIEND_LIKED"
+        ? "Bạn bè đã thích"
+        : post.feedReason === "DISCOVER"
+          ? "Từ cộng đồng"
+          : null;
   const [pending, setPending] = useState("");
   const pendingRef = useRef(false);
   const [actionError, setActionError] = useState("");
   const [actionErrorCode, setActionErrorCode] = useState("");
+  const dialogRef = useRef<"report" | "copy" | "delete" | "comments" | "edit" | "visibility" | null>(null);
   async function runAction(key: string, action: () => Promise<unknown>): Promise<boolean> {
     if (pendingRef.current) return false;
     pendingRef.current = true; setPending(key); setActionError(""); setActionErrorCode("");
     try { return (await action()) !== false; }
     catch (cause) {
-      const message = cause instanceof Error ? cause.message : "Request failed. Please retry.";
+      const message = userSafeError(cause, "Thao tác thất bại. Vui lòng thử lại.");
       setActionError(message);
       setActionErrorCode(cause instanceof ApiError && cause.code ? cause.code : "");
-      setToast(message, true);
+      if (dialogRef.current === null) setToast?.(message, true);
       return false;
     }
     finally { pendingRef.current = false; setPending(""); }
@@ -137,12 +156,39 @@ export function PostCard({
   const commentInputRef = useRef<HTMLInputElement>(null);
   const commentDeleteTrigger = useRef<HTMLButtonElement>(null);
   const replyTarget = post.comments.find((item) => item.id === replyTo);
-  const [commentSort, setCommentSort] = useState<"relevant" | "newest" | "all">("relevant");
+  const [commentSort, setCommentSort] = useState<"newest" | "oldest">("newest");
+  type CommentBranch = { open: boolean; loading: boolean; error: boolean; loaded: boolean; next: number; last: boolean };
+  const [branches, setBranches] = useState<Record<string, CommentBranch>>({});
+  const branchesRef = useRef<Record<string, CommentBranch>>({});
+  const sendingRef = useRef(false);
+  const [failedSend, setFailedSend] = useState<{ text: string; editId: string | null; parentId?: string } | null>(null);
+  function updateBranch(key: string, patch: Partial<CommentBranch>) {
+    const base: CommentBranch = { open: false, loading: false, error: false, loaded: false, next: 0, last: false };
+    const next = { ...branchesRef.current, [key]: { ...base, ...branchesRef.current[key], ...patch } };
+    branchesRef.current = next;
+    setBranches(next);
+  }
+  async function loadBranch(key: string, parentId?: string) {
+    const current = branchesRef.current[key];
+    if (current?.loading || typeof loadComments !== "function") return;
+    const page = current?.next ?? 0;
+    updateBranch(key, { open: true, loading: true, error: false });
+    try {
+      const result = await loadComments(post.id, { parentId, page });
+      updateBranch(key, { loading: false, loaded: true, next: (result?.page ?? page) + 1, last: result?.last ?? true });
+    } catch (cause) {
+      updateBranch(key, { loading: false, error: (cause as Error)?.name !== "SessionChangedError" });
+    }
+  }
   const [shareOpen, setShareOpen] = useState(false);
   const [shareRecipients, setShareRecipients] = useState<string[]>([]);
   const [picker, setPicker] = useState(false),
     [dismissed, setDismissed] = useState(false);
-  const [dialog, setDialog] = useState<"report" | "copy" | "delete" | "comments" | "edit" | "visibility" | null>(null);
+  const [dialog, setDialogState] = useState<"report" | "copy" | "delete" | "comments" | "edit" | "visibility" | null>(null);
+  function setDialog(next: "report" | "copy" | "delete" | "comments" | "edit" | "visibility" | null) {
+    dialogRef.current = next;
+    setDialogState(next);
+  }
   const [floatKey, setFloatKey] = useState(0);
   const likeRef = useRef<HTMLButtonElement>(null),
     reactionRef = useRef<HTMLDivElement>(null);
@@ -157,12 +203,11 @@ export function PostCard({
     setActionErrorCode("");
     try {
       const confirmed = await toggleSave(post.id, desiredSaved);
-      setToast(confirmed ? "Đã lưu bài viết." : "Đã bỏ lưu bài viết.");
+      setToast?.(confirmed ? "Đã lưu bài viết." : "Đã bỏ lưu bài viết.");
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Không thể cập nhật trạng thái lưu. Vui lòng thử lại.";
       setActionError(message);
       setActionErrorCode(cause instanceof ApiError && cause.code ? cause.code : "");
-      setToast(message, true);
     } finally {
       pendingRef.current = false;
       setPending("");
@@ -175,8 +220,19 @@ export function PostCard({
       ...media,
       layoutId,
       postId: post.id,
-      ...(person ? { author: person } : {}),
+      ...(post.pageId ? { pageId: post.pageId } : (person ? { author: person } : {})),
     };
+  }
+  function openComments(replyToId?: string) {
+    setActionError("");
+    setActionErrorCode("");
+    setDialog("comments");
+    if (replyToId) {
+      setEditingComment(null);
+      setReplyTo(replyToId);
+    }
+    updateBranch("root", { loaded: false, error: false, next: 0, last: false });
+    void loadBranch("root");
   }
   useEffect(() => {
     if (!picker) return;
@@ -204,21 +260,40 @@ export function PostCard({
       setDialog("copy");
     }
   }
+  async function sendComment(submission: { text: string; editId: string | null; parentId?: string }) {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    try {
+      const { text, editId, parentId } = submission;
+      const ok = await runAction("comment", () =>
+        editId ? editComment(post.id, editId, text) : addComment(post.id, text, parentId),
+      );
+      if (!ok) {
+        setFailedSend(submission);
+        return;
+      }
+      setFailedSend(null);
+      setComment("");
+      if (editId) {
+        setEditingComment(null);
+      } else {
+        setReplyTo(null);
+        if (parentId) {
+          updateBranch(parentId, { open: true });
+          if (!branchesRef.current[parentId]?.loaded) void loadBranch(parentId, parentId);
+        }
+      }
+      commentInputRef.current?.focus();
+    } finally {
+      sendingRef.current = false;
+    }
+  }
   async function submitComment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!access.canComment) return;
     const text = comment.trim();
     if (!text || (replyTo && !replyTarget)) return;
-    if (editingComment) {
-      if (!await runAction("comment", () => editComment(post.id, editingComment, text))) return;
-      setEditingComment(null);
-      setComment("");
-      commentInputRef.current?.focus();
-      return;
-    }
-    if (!await runAction("comment", () => addComment(post.id, text, replyTarget?.id))) return;
-    setComment("");
-    setReplyTo(null);
-    commentInputRef.current?.focus();
+    await sendComment({ text, editId: editingComment, parentId: editingComment ? undefined : replyTarget?.id });
   }
   async function submitShare(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -239,14 +314,65 @@ export function PostCard({
     if (item.parentId) replies.set(item.parentId, [...(replies.get(item.parentId) || []), item]);
   }
   const orderedComments = post.comments
-    .map((comment, index) => ({ comment, index }))
-    .filter(({ comment }) => !comment.parentId)
+    .map((commentItem, index) => ({ comment: commentItem, index }))
+    .filter(({ comment: item }) => !item.parentId)
     .sort(({ comment: a, index: aIndex }, { comment: b, index: bIndex }) => {
-      if (commentSort === "all") return aIndex - bIndex;
       const newestFirst = Date.parse(b.createdAt) - Date.parse(a.createdAt);
-      if (commentSort === "newest") return newestFirst || aIndex - bIndex;
-      return (replies.get(b.id)?.length || 0) - (replies.get(a.id)?.length || 0) || newestFirst || aIndex - bIndex;
+      return (commentSort === "oldest" ? -newestFirst : newestFirst) || aIndex - bIndex;
     });
+  function renderReplies(item: PostComment, children: PostComment[] | undefined, depth: number) {
+    const branch = branches[item.id];
+    if (!branch?.open) {
+      return (
+        <Button
+          type="button"
+          variant="ghost"
+          className="comment-reply-btn"
+          data-testid="comment-show-replies"
+          aria-expanded={false}
+          onClick={() => {
+            if (branch?.loaded) updateBranch(item.id, { open: true });
+            else void loadBranch(item.id, item.id);
+          }}
+        >
+          Xem phản hồi
+        </Button>
+      );
+    }
+    return (
+      <div className={`comment-replies${depth >= 2 ? " comment-replies-flat" : ""}`} data-testid="comment-replies">
+        {children?.map((child) => renderComment(child, depth + 1))}
+        {branch.loading && (
+          <p className="m-0 text-xs text-muted-foreground" role="status">Đang tải phản hồi…</p>
+        )}
+        {branch.error && !branch.loading && (
+          <div role="alert" className="flex flex-wrap items-center gap-1 text-xs" data-testid="comment-replies-error">
+            <span>Không tải được phản hồi.</span>
+            <Button type="button" variant="ghost" className="comment-reply-btn" onClick={() => void loadBranch(item.id, item.id)}>
+              Thử lại
+            </Button>
+          </div>
+        )}
+        {branch.loaded && !branch.loading && !branch.error && !children?.length && (
+          <p className="m-0 text-xs text-muted-foreground">Chưa có phản hồi nào.</p>
+        )}
+        {branch.loaded && !branch.last && !branch.loading && !branch.error && (
+          <Button type="button" variant="ghost" className="comment-reply-btn" data-testid="comment-more-replies" onClick={() => void loadBranch(item.id, item.id)}>
+            Xem thêm phản hồi
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          className="comment-reply-btn"
+          aria-expanded={true}
+          onClick={() => updateBranch(item.id, { open: false })}
+        >
+          Ẩn phản hồi
+        </Button>
+      </div>
+    );
+  }
   function renderComment(item: PostComment, depth = 0) {
     const children = replies.get(item.id);
     return (
@@ -264,10 +390,10 @@ export function PostCard({
               <MessageCircle aria-hidden="true" />Reply
             </Button>
           )}
-          {access.canComment && item.authorId === self.id && <Button disabled={!!pending} type="button" variant="ghost" className="comment-reply-btn"
+          {access.canComment && item.authorId === self?.id && <Button disabled={!!pending} type="button" variant="ghost" className="comment-reply-btn"
             data-action="edit-comment" aria-label={`Edit comment by ${item.author}`}
             onClick={() => { setReplyTo(null); setEditingComment(item.id); setComment(item.text); commentInputRef.current?.focus(); }}>Edit</Button>}
-          {access.canComment && item.authorId === self.id && <Button disabled={!!pending} type="button" variant="ghost" className="comment-reply-btn"
+          {access.canComment && item.authorId === self?.id && <Button disabled={!!pending} type="button" variant="ghost" className="comment-reply-btn"
             data-action="delete-comment" aria-label={`Delete comment by ${item.author}`}
             onClick={(event) => { commentDeleteTrigger.current = event.currentTarget; setDeletingComment(item.id); }}>Delete</Button>}
           {deletingComment === item.id && <div role="group" aria-label="Confirm comment deletion">
@@ -281,9 +407,7 @@ export function PostCard({
             }}>Delete</Button>
           </div>}
         </div>
-        {children && <div className={`comment-replies${depth >= 2 ? " comment-replies-flat" : ""}`}>
-          {children.map((child) => renderComment(child, depth + 1))}
-        </div>}
+        {renderReplies(item, children, depth)}
       </article>
     );
   }
@@ -342,6 +466,11 @@ export function PostCard({
             {post.time}
             {post.audience ? ` · ${visibilityLabel(post.audience)}` : ""}
           </Link>
+          {feedReasonLabel && (
+            <span className="block text-xs font-medium text-[var(--accent-ink)]" data-testid="feed-reason">
+              {feedReasonLabel}
+            </span>
+          )}
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -407,9 +536,12 @@ export function PostCard({
       )}
       {post.text && (
         <div className="post-text-content">
-          <p data-post-text>
-            {post.text}
-          </p>
+          <ExpandableText
+            text={post.text}
+            lines={6}
+            className="m-0 break-words [overflow-wrap:anywhere] whitespace-pre-wrap"
+            textProps={{ "data-post-text": true }}
+          />
         </div>
       )}
       {post.sharedPostId && (
@@ -452,6 +584,15 @@ export function PostCard({
             />
           ),
         )}
+      {post.placeId && !post.media?.some((media) => media.type === "image" || media.type === "video") && (
+        <div className="mt-2">
+          <PlacePhotoFallback
+            placeName={place?.name || post.location}
+            coverImageUrl={place?.coverImageUrl ?? post.placeCoverImageUrl}
+            authenticated={isAuthenticated}
+          />
+        </div>
+      )}
       {(post.location || post.postType) && (
         <p className="post-location" data-post-type={post.postType}>
           {post.postType === "REVIEW" ? "Đánh giá" : post.postType === "SHARE" ? "Chia sẻ"
@@ -464,6 +605,27 @@ export function PostCard({
             : <> · 📍 {post.location}</>)}
         </p>
       )}
+      {post.postType === "REVIEW" && (
+        <ReviewCommunityRating
+          reviewId={post.id}
+          authorScore={post.score}
+          placeId={post.placeId}
+          placeName={place?.name || post.location}
+          placeScore={typeof place?.rating === "number" ? place.rating : null}
+          placeReviewCount={place?.reviewCount}
+          own={own}
+          authenticated={isAuthenticated}
+          canRate={access.canRate}
+          placeClosed={isPlaceClosed}
+        />
+      )}
+      <PostEngagement
+        post={post}
+        canComment={access.canComment}
+        authenticated={isAuthenticated}
+        onOpenComments={openComments}
+        onSubmitComment={(text) => runAction("comment", () => addComment(post.id, text))}
+      />
       <div className="post-actions-footer">
         <div
           ref={reactionRef}
@@ -596,7 +758,7 @@ export function PostCard({
           aria-expanded={dialog === "comments"}
           aria-label="Comment"
           disabled={!!pending || access.ownerState}
-          onClick={() => { setDialog("comments"); void runAction("load-comments", () => loadComments(post.id)); }}
+          onClick={() => openComments()}
         >
           <MessageCircle className="action-svg" />
           <span className="btn-text">
@@ -784,14 +946,16 @@ export function PostCard({
           {actionError && (
             <div role="alert" data-error-code={actionErrorCode || undefined} className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
               <p>{actionError}</p>
-              {dialog === "comments" && <Button disabled={!!pending} onClick={() => void runAction("load-comments", () => loadComments(post.id))}>Reload comments</Button>}
+              {dialog === "comments" && failedSend && actionErrorCode !== "COMMENT_OUTCOME_UNKNOWN" && failedSend.editId === editingComment && failedSend.parentId === (editingComment ? undefined : replyTarget?.id) && (
+                <Button disabled={!!pending} onClick={() => void sendComment(failedSend)}>Thử lại</Button>
+              )}
             </div>
           )}
           {dialog === "comments" ? (
             <>
-              {pending === "load-comments" && <p role="status">Loading comments…</p>}
+              {branches.root?.loading && <p role="status">Đang tải bình luận…</p>}
               <label className="comment-sort-label">
-                Sort comments
+                Sắp xếp bình luận
                 <select
                   className="comment-sort"
                   data-testid="comment-sort"
@@ -799,24 +963,37 @@ export function PostCard({
                   value={commentSort}
                   onChange={(event) =>
                     setCommentSort(
-                      event.target.value as "relevant" | "newest" | "all",
+                      event.target.value as "newest" | "oldest",
                     )
                   }
                 >
-                  <option value="relevant">Most relevant</option>
-                  <option value="newest">Newest</option>
-                  <option value="all">All comments</option>
+                  <option value="newest">Mới nhất</option>
+                  <option value="oldest">Cũ nhất</option>
                 </select>
               </label>
+              {branches.root && !branches.root.last && (
+                <p className="m-0 text-xs text-muted-foreground">Chỉ sắp xếp các bình luận đã tải.</p>
+              )}
               <div
                 className="comments-list"
                 data-testid="comment-list"
                 style={{ overflowY: "auto", flex: "1 1 auto", minHeight: 0 }}
               >
-                {orderedComments.length === 0 && (
-                  <p className="comment-empty">Be the first to comment.</p>
+                {branches.root?.loaded && !branches.root.error && !branches.root.loading && orderedComments.length === 0 && (
+                  <p className="comment-empty">Chưa có bình luận nào. Hãy mở lời trước!</p>
                 )}
                 {orderedComments.map(({ comment: item }) => renderComment(item))}
+                {branches.root?.error && !branches.root.loading && (
+                  <div role="alert" className="flex flex-wrap items-center gap-2 text-sm" data-testid="comment-list-error">
+                    <span>Không tải được bình luận. Các bình luận đã tải vẫn được giữ.</span>
+                    <Button type="button" onClick={() => void loadBranch("root")}>Thử lại</Button>
+                  </div>
+                )}
+                {branches.root?.loaded && !branches.root.last && !branches.root.loading && !branches.root.error && (
+                  <Button type="button" variant="ghost" data-testid="comment-load-more" onClick={() => void loadBranch("root")}>
+                    Xem thêm bình luận
+                  </Button>
+                )}
               </div>
               {replyTarget && <div className="comment-reply-context" id={`reply-context-${post.id}`} aria-live="polite">
                 <span>Replying to <strong>{replyTarget.author}</strong></span>
@@ -848,7 +1025,10 @@ export function PostCard({
                   maxLength={2000}
                   value={comment}
                   disabled={!!pending || !access.canComment}
-                  onChange={(event) => setComment(event.target.value)}
+                  onChange={(event) => {
+                    setComment(event.target.value);
+                    setFailedSend(null);
+                  }}
                 />
                 <Button
                   className="comment-send-btn"
@@ -970,7 +1150,7 @@ export function PostCard({
                 if (!reason) return;
                 if (!await runAction("report", () => reportPost(post.id, reason, String(data.get("details") ?? "").trim().slice(0, 500)))) return;
                 setDialog(null);
-                setToast("Report submitted");
+                setToast?.("Đã gửi báo cáo. Cảm ơn bạn.", true);
               }}
             >
               <p>

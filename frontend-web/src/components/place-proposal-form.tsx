@@ -3,6 +3,7 @@
 import { useCallback, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, SessionChangedError } from "@/lib/api-client";
 import { buildPlaceProposal, isValidPin, placeCategories, proposalImageTypes, type PlacePin } from "@/lib/place-proposal";
+import { userSafeError } from "@/lib/ui-error";
 import { PlacePinMap } from "./place-pin-map";
 import { useSocial } from "./social-provider";
 import { Button } from "./ui/button";
@@ -88,10 +89,10 @@ export function PlaceProposalForm() {
         } else if (failure.status === 409) {
           setError(failure.message || "Đề xuất xung đột với trạng thái hiện tại (HTTP 409). Hãy kiểm tra lại rồi gửi lại.");
         } else {
-          setError(failure.message || "Không gửi được đề xuất. Hãy thử lại.");
+          setError(userSafeError(failure, "Không gửi được đề xuất. Hãy thử lại."));
         }
       } else {
-        setError(failure instanceof Error ? failure.message : "Không gửi được đề xuất. Hãy thử lại.");
+        setError(userSafeError(failure, "Không gửi được đề xuất. Hãy thử lại."));
       }
     } finally {
       inFlight.current = false;

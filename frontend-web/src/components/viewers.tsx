@@ -77,14 +77,21 @@ function VideoPreview({
   );
 }
 export function Viewers() {
-  const { preview, setPreview, previewFocus, posts, people } = useSocial();
+  const { preview, setPreview, previewFocus, posts, people, pageContacts } = useSocial();
   const [failed, setFailed] = useState<string | null>(null);
   const sourcePost = preview?.postId
     ? posts.find((post) => post.id === preview.postId)
     : undefined;
-  const sourceAuthor = sourcePost
-    ? (preview?.author ?? people.find((person) => person.id === sourcePost.authorId))
-    : preview?.author;
+  // Never resolve or link the manager's personal profile for Fanpage-authored post media.
+  const sourcePageId = preview?.pageId || sourcePost?.pageId || "";
+  const sourceFanpageName = sourcePageId
+    ? (pageContacts?.[sourcePageId]?.name || "Fanpage")
+    : "";
+  const sourceAuthor = sourcePageId
+    ? undefined
+    : sourcePost
+      ? (preview?.author ?? people.find((person) => person.id === sourcePost.authorId))
+      : preview?.author;
   const postImages =
     preview?.type === "image" && sourcePost
       ? (sourcePost.media ?? [])
@@ -103,7 +110,7 @@ export function Viewers() {
     setPreview({
       ...next.media,
       postId: sourcePost.id,
-      ...(sourceAuthor ? { author: sourceAuthor } : {}),
+      ...(sourcePageId ? { pageId: sourcePageId } : (sourceAuthor ? { author: sourceAuthor } : {})),
       layoutId: preview?.layoutId?.startsWith("grid-media-")
         ? `grid-media-${next.media.url}`
         : `post-${sourcePost.id}-${next.index}`,
@@ -212,7 +219,7 @@ export function Viewers() {
               WebM.
             </p>
           )}
-          {preview && (preview.postId || sourceAuthor) && (
+          {preview && (preview.postId || sourcePageId || sourceAuthor) && (
             <div className="media-source-links">
               {preview.postId && (
                 <Button asChild variant="outline">
@@ -225,7 +232,11 @@ export function Viewers() {
                   </Link>
                 </Button>
               )}
-              {sourceAuthor && (
+              {sourcePageId ? (
+                <span className="inline-flex items-center rounded-md border border-border px-3 py-1.5 text-sm font-medium" data-testid="media-source-fanpage">
+                  {sourceFanpageName}
+                </span>
+              ) : sourceAuthor ? (
                 <Button asChild variant="outline">
                   <Link
                     href={`/profile/${encodeURIComponent(sourceAuthor.id)}`}
@@ -234,7 +245,7 @@ export function Viewers() {
                     View {sourceAuthor.name}
                   </Link>
                 </Button>
-              )}
+              ) : null}
             </div>
           )}
         </DialogContent>

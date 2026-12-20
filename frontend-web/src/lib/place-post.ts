@@ -261,6 +261,66 @@ export function mapPostFieldErrors(fieldErrors?: Record<string, string>): Compos
   return mapped;
 }
 
+export type ReviewRatingSummary = {
+  reviewId: string;
+  authorScore: number;
+  communityCount: number;
+  communityAverage: number | null;
+  reviewScore: number;
+  weight?: number;
+  myScore: number | null;
+  summaryVersion?: number;
+};
+
+export function parseReviewRatingSummary(raw: unknown): ReviewRatingSummary | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const value = raw as Record<string, unknown>;
+  const reviewId = typeof value.reviewId === "string" && value.reviewId.trim() ? value.reviewId.trim() : "";
+  const authorScore = typeof value.authorScore === "number" && Number.isFinite(value.authorScore) ? value.authorScore : null;
+  const communityCount = typeof value.communityCount === "number" && Number.isInteger(value.communityCount) && value.communityCount >= 0
+    ? value.communityCount : null;
+  const communityAverage = value.communityAverage === null || value.communityAverage === undefined
+    ? null
+    : typeof value.communityAverage === "number" && Number.isFinite(value.communityAverage)
+      ? value.communityAverage : Number.NaN;
+  const reviewScore = typeof value.reviewScore === "number" && Number.isFinite(value.reviewScore) ? value.reviewScore : null;
+  const myScore = value.myScore === null || value.myScore === undefined
+    ? null
+    : typeof value.myScore === "number" && Number.isInteger(value.myScore) && value.myScore >= 1 && value.myScore <= 5
+      ? value.myScore : Number.NaN;
+  if (!reviewId || authorScore === null || communityCount === null || reviewScore === null || Number.isNaN(communityAverage) || Number.isNaN(myScore)) {
+    return null;
+  }
+  return {
+    reviewId,
+    authorScore,
+    communityCount,
+    communityAverage,
+    reviewScore,
+    ...(typeof value.weight === "number" && Number.isFinite(value.weight) ? { weight: value.weight } : {}),
+    myScore,
+    ...(typeof value.summaryVersion === "number" && Number.isFinite(value.summaryVersion) ? { summaryVersion: value.summaryVersion } : {}),
+  };
+}
+
+export function reviewRatingErrorMessage(error: unknown): string {
+  const err = error && typeof error === "object" ? (error as { status?: unknown; code?: unknown; details?: Record<string, unknown>; message?: unknown }) : null;
+  const status = typeof err?.status === "number" ? err.status : null;
+  const code = typeof err?.code === "string" ? err.code : undefined;
+  if (code === "NETWORK_OFFLINE") {
+    return "Không có kết nối mạng. Hãy kiểm tra kết nối rồi thử lại.";
+  }
+  if (status !== null && status >= 500) {
+    return "Hệ thống đang bận hoặc tạm gián đoạn. Vui lòng thử lại sau ít phút.";
+  }
+  if (status === 429) {
+    return "Bạn thao tác hơi nhanh. Hãy đợi một lát rồi bấm Xác nhận để thử lại.";
+  }
+  const mapped = placeLinkedErrorMessage(code, err?.details, status ?? undefined);
+  if (mapped) return mapped;
+  return "Không thể cập nhật điểm cộng đồng lúc này. Vui lòng thử lại.";
+}
+
 export function placeLinkedErrorMessage(
   code?: string,
   details?: Record<string, unknown>,

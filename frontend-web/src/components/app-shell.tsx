@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { motion, useAnimationControls } from "motion/react";
-import { Tooltip as AntTooltip } from "antd";
+import { Card as AntCard } from "antd";
 import {
   Compass,
   Mail,
@@ -21,6 +21,10 @@ import {
   Store,
   Search,
   LayoutDashboard,
+  Coffee,
+  UtensilsCrossed,
+  ShoppingBag,
+  Star,
 } from "lucide-react";
 import { Button } from "./ui/button";
 import { AppShellSkeleton } from "./ui/skeleton";
@@ -130,6 +134,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const {
     self,
     people,
+    feedPosts = [],
+    placesById = {},
     following,
     blocked,
     relationships,
@@ -457,24 +463,30 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      {/* True 3-Column Social Network Shell (Noir Champagne Floating 64px Icon Dock) */}
+      {/* True 3-Column Social Network Shell (Enlarged Desktop Left Rail + Compact Right Rail) */}
       <div className="social-shell">
         <aside className="social-left-rail sidebar-left no-scrollbar" aria-label="Main navigation">
           {/* Brand Emblem */}
-          <AntTooltip title="VibeSocial" placement="right">
-            <Link
-              href="/"
-              aria-label="VibeSocial"
-              className="w-10 h-10 rounded-2xl flex items-center justify-center no-underline shrink-0 mb-1 vibe-cta"
+          <Link
+            href="/"
+            aria-label="VibeSocial"
+            className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl no-underline shrink-0 mb-1"
+            style={{ color: "var(--text-main)" }}
+          >
+            <span
+              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 vibe-cta"
               style={{ background: "var(--vibe-gradient)", color: "var(--cta-fg)" }}
             >
-              <MapPin size={19} strokeWidth={2.2} aria-hidden="true" />
-            </Link>
-          </AntTooltip>
+              <MapPin size={18} strokeWidth={2.2} aria-hidden="true" />
+            </span>
+            <span className="font-editorial text-[18px] font-semibold tracking-[-0.025em] truncate" translate="no">
+              VibeSocial
+            </span>
+          </Link>
 
-          {/* Floating 64px Icon Dock (#navMenu) */}
+          {/* Enlarged Desktop Navigation (#navMenu) */}
           <nav
-            className="nav-menu flex flex-col items-center gap-1 flex-1 min-w-0 w-full"
+            className="nav-menu flex flex-col items-stretch gap-1 flex-1 min-w-0 w-full"
             aria-label="Main navigation"
             id="navMenu"
           >
@@ -482,71 +494,57 @@ export function AppShell({ children }: { children: ReactNode }) {
               const isActive = active === path;
               const showGroupDivider = path === "messages";
               return (
-                <div key={path} className="flex flex-col items-center">
+                <div key={path} className="flex flex-col items-stretch w-full min-w-0">
                   {showGroupDivider && (
                     <span
                       aria-hidden="true"
-                      className="w-6 h-px my-1 rounded-full shrink-0"
+                      className="w-full h-px my-1.5 rounded-full shrink-0"
                       style={{ backgroundColor: "var(--border-subtle)" }}
                     />
                   )}
-                  <AntTooltip title={label} placement="right">
-                    <Link
-                      className={`nav-item social-nav-link relative ${isActive ? "active" : ""}`}
-                      href={`/${path}`}
-                      aria-current={isActive ? "page" : undefined}
-                      data-tab={path || "feed"}
-                      data-share-target={path === "messages" ? "messages" : undefined}
-                    >
-                      {isActive && (
-                        <motion.div
-                          layoutId="left-nav-active-pill"
-                          aria-hidden="true"
-                          className="absolute inset-0 rounded-[13px] pointer-events-none"
-                          style={{
-                            background: "var(--accent-soft)",
-                            border: "1px solid var(--border-accent)",
-                          }}
-                          transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                        />
-                      )}
-                      <Icon
-                        size={19}
-                        strokeWidth={isActive ? 2.25 : 1.85}
-                        className="nav-icon shrink-0 relative z-10"
-                        style={isActive ? { color: "var(--accent-ink)" } : undefined}
-                        aria-hidden="true"
-                      />
-                      <span className="nav-label">{label}</span>
-                      {path === "messages" && unread > 0 && (
-                        <span
-                          className="badge tabular-nums"
-                          id="messagesBadge"
-                          style={{ background: "var(--vibe-gradient)", color: "var(--cta-fg)" }}
-                        >
-                          {unread}
-                        </span>
-                      )}
-                      {path === "friends" && requests.length > 0 && (
-                        <span
-                          className="badge tabular-nums"
-                          id="friendsBadge"
-                          style={{ backgroundColor: "var(--status-open)", color: "var(--accent-fg)" }}
-                        >
-                          {requests.length}
-                        </span>
-                      )}
-                      {path === "notifications" && unreadNotifications > 0 && (
-                        <span
-                          className="badge tabular-nums"
-                          id="notificationsBadge"
-                          style={{ backgroundColor: "var(--score-amber)", color: "#11100e" }}
-                        >
-                          {unreadNotifications}
-                        </span>
-                      )}
-                    </Link>
-                  </AntTooltip>
+                  <Link
+                    className={`nav-item social-nav-link relative ${isActive ? "active" : ""}`}
+                    href={`/${path}`}
+                    aria-current={isActive ? "page" : undefined}
+                    data-tab={path || "feed"}
+                    data-share-target={path === "messages" ? "messages" : undefined}
+                  >
+                    <Icon
+                      size={20}
+                      strokeWidth={isActive ? 2.15 : 1.8}
+                      className="nav-icon shrink-0 relative z-10"
+                      style={isActive ? { color: "var(--accent-ink)" } : undefined}
+                      aria-hidden="true"
+                    />
+                    <span className="nav-label">{label}</span>
+                    {path === "messages" && unread > 0 && (
+                      <span
+                        className="badge tabular-nums"
+                        id="messagesBadge"
+                        style={{ background: "var(--vibe-gradient)", color: "var(--cta-fg)" }}
+                      >
+                        {unread}
+                      </span>
+                    )}
+                    {path === "friends" && requests.length > 0 && (
+                      <span
+                        className="badge tabular-nums"
+                        id="friendsBadge"
+                        style={{ backgroundColor: "var(--status-open)", color: "var(--accent-fg)" }}
+                      >
+                        {requests.length}
+                      </span>
+                    )}
+                    {path === "notifications" && unreadNotifications > 0 && (
+                      <span
+                        className="badge tabular-nums"
+                        id="notificationsBadge"
+                        style={{ backgroundColor: "var(--score-amber)", color: "#11100e" }}
+                      >
+                        {unreadNotifications}
+                      </span>
+                    )}
+                  </Link>
                 </div>
               );
             })}
@@ -555,125 +553,95 @@ export function AppShell({ children }: { children: ReactNode }) {
               <>
                 <span
                   aria-hidden="true"
-                  className="w-6 h-px my-1 rounded-full shrink-0"
+                  className="w-full h-px my-1.5 rounded-full shrink-0"
                   style={{ backgroundColor: "var(--border-subtle)" }}
                 />
                 {adminItems.map(([path, label, Icon]) => {
                   const isActive = active === path;
                   return (
-                    <AntTooltip key={path} title={label} placement="right">
-                      <Link
-                        className={`nav-item social-nav-link relative ${isActive ? "active" : ""}`}
-                        href={`/${path}`}
-                        aria-current={isActive ? "page" : undefined}
-                        data-tab={path}
-                      >
-                        {isActive && (
-                          <motion.div
-                            layoutId="left-nav-active-pill"
-                            aria-hidden="true"
-                            className="absolute inset-0 rounded-[13px] pointer-events-none"
-                            style={{
-                              background: "var(--accent-soft)",
-                              border: "1px solid var(--border-accent)",
-                            }}
-                            transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                          />
-                        )}
-                        <Icon
-                          size={19}
-                          strokeWidth={isActive ? 2.25 : 1.85}
-                          className="nav-icon shrink-0 relative z-10"
-                          style={isActive ? { color: "var(--accent-ink)" } : undefined}
-                          aria-hidden="true"
-                        />
-                        <span className="nav-label">{label}</span>
-                      </Link>
-                    </AntTooltip>
+                    <Link
+                      key={path}
+                      className={`nav-item social-nav-link relative ${isActive ? "active" : ""}`}
+                      href={`/${path}`}
+                      aria-current={isActive ? "page" : undefined}
+                      data-tab={path}
+                    >
+                      <Icon
+                        size={20}
+                        strokeWidth={isActive ? 2.15 : 1.8}
+                        className="nav-icon shrink-0 relative z-10"
+                        style={isActive ? { color: "var(--accent-ink)" } : undefined}
+                        aria-hidden="true"
+                      />
+                      <span className="nav-label">{label}</span>
+                    </Link>
                   );
                 })}
               </>
             )}
 
-            {/* Bottom Utility Anchor: Settings, Theme, Sign out, Profile Avatar */}
-            <div
-              className="mt-auto pt-2 border-t flex flex-col items-center gap-1.5 w-full shrink-0"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <AntTooltip title="Settings" placement="right">
-                <Link
-                  className={`nav-item social-nav-link relative ${isSettingsActive ? "active" : ""}`}
-                  href="/settings"
-                  aria-current={isSettingsActive ? "page" : undefined}
-                  data-tab="settings"
-                >
-                  {isSettingsActive && (
-                    <motion.div
-                      layoutId="left-nav-active-pill"
-                      aria-hidden="true"
-                      className="absolute inset-0 rounded-[13px] pointer-events-none"
-                      style={{
-                        background: "var(--accent-soft)",
-                        border: "1px solid var(--border-accent)",
-                      }}
-                      transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                    />
-                  )}
-                  <Settings
-                    size={19}
-                    strokeWidth={isSettingsActive ? 2.25 : 1.85}
-                    className="nav-icon shrink-0 relative z-10"
-                    style={isSettingsActive ? { color: "var(--accent-ink)" } : undefined}
-                    aria-hidden="true"
-                  />
-                  <span className="nav-label">Settings</span>
-                </Link>
-              </AntTooltip>
-
-              <AntTooltip
-                title={theme === "light" ? "Dark mode" : "Light mode"}
-                placement="right"
+            {/* Bottom Utility Anchor: Settings, Profile, Theme, Sign out */}
+            <div className="left-rail-footer mt-auto w-full shrink-0" data-testid="left-rail-footer">
+              <Link
+                className={`nav-item social-nav-link relative ${isSettingsActive ? "active" : ""}`}
+                href="/settings"
+                aria-current={isSettingsActive ? "page" : undefined}
+                data-tab="settings"
               >
+                <Settings
+                  size={20}
+                  strokeWidth={isSettingsActive ? 2.15 : 1.8}
+                  className="nav-icon shrink-0 relative z-10"
+                  style={isSettingsActive ? { color: "var(--accent-ink)" } : undefined}
+                  aria-hidden="true"
+                />
+                <span className="nav-label">Settings</span>
+              </Link>
+
+              <Link
+                className="profile-header left-rail-profile no-underline"
+                href="/profile"
+                aria-label="My profile"
+                aria-current={isSelf ? "page" : undefined}
+              >
+                <span className="vibe-avatar-ring inline-flex shrink-0">
+                  <img
+                    className="profile-photo w-8 h-8 rounded-full object-cover block shrink-0"
+                    width={32}
+                    height={32}
+                    src={assetUrl(self.avatar)}
+                    alt={self.name}
+                  />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="profile-name block text-sm font-semibold truncate">{self.name}</span>
+                  <span className="block text-xs truncate" style={{ color: "var(--text-sub)" }}>
+                    Xem trang cá nhân
+                  </span>
+                </span>
+              </Link>
+
+              <div className="flex items-center gap-1.5 px-1">
                 <Button
                   variant="ghost"
-                  className="theme-toggle w-9 h-9 p-0 rounded-xl flex items-center justify-center"
+                  className="theme-toggle flex-1 h-9 px-2.5 rounded-xl flex items-center justify-center gap-2 text-xs"
                   aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
                   onClick={() => setTheme(theme === "light" ? "dark" : "light")}
                 >
-                  {theme === "light" ? <Moon size={17} /> : <Sun size={17} />}
+                  {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
+                  <span>{theme === "light" ? "Nền tối" : "Nền sáng"}</span>
                 </Button>
-              </AntTooltip>
-
-              <AntTooltip title="Sign out" placement="right">
                 <Button
                   variant="ghost"
-                  className="sign-in-link w-9 h-9 p-0 rounded-xl flex items-center justify-center"
+                  className="sign-in-link h-9 w-9 p-0 rounded-xl flex items-center justify-center shrink-0"
                   aria-label="Sign out"
+                  title="Đăng xuất"
                   disabled={!!pending}
                   onClick={() => void runAction("logout", logout)}
                 >
-                  <LogOut size={17} aria-hidden="true" />
+                  <LogOut size={16} aria-hidden="true" />
                 </Button>
-              </AntTooltip>
-
-              <AntTooltip title={self.name || "My profile"} placement="right">
-                <Link
-                  className="profile-header inline-flex items-center justify-center p-1 rounded-full no-underline transition-transform hover:scale-105"
-                  href="/profile"
-                  aria-label="My profile"
-                >
-                  <span className="vibe-avatar-ring inline-flex shrink-0">
-                    <img
-                      className="profile-photo w-8 h-8 rounded-full object-cover block shrink-0"
-                      width={32}
-                      height={32}
-                      src={assetUrl(self.avatar)}
-                      alt={self.name}
-                    />
-                  </span>
-                  <span className="profile-name sr-only">{self.name}</span>
-                </Link>
-              </AntTooltip>
+              </div>
             </div>
           </nav>
         </aside>
@@ -733,7 +701,115 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Composer visible={composerVisible} />
         </main>
 
-        <aside className="social-right-rail sidebar-right no-scrollbar" aria-label="Suggestions">
+        <aside className="social-right-rail sidebar-right no-scrollbar" aria-label="Khám phá và gợi ý">
+          {/* Compact Category Shortcuts */}
+          <AntCard
+            size="small"
+            aria-label="Khám phá theo lĩnh vực"
+            title={<span className="text-sm font-semibold">Khám phá theo lĩnh vực</span>}
+            extra={
+              <Link
+                href="/places"
+                className="text-xs font-semibold no-underline"
+                style={{ color: "var(--accent-ink)" }}
+              >
+                Xem tất cả
+              </Link>
+            }
+            styles={{ body: { padding: 12 } }}
+          >
+            <div className="grid grid-cols-3 gap-2">
+              {([
+                ["cafe", "Cà phê", Coffee],
+                ["restaurant-food", "Ăn uống", UtensilsCrossed],
+                ["fashion-store", "Mua sắm", ShoppingBag],
+              ] as const).map(([catId, catLabel, CatIcon]) => (
+                <Link
+                  key={catId}
+                  href={`/places?categoryId=${encodeURIComponent(catId)}`}
+                  className="flex flex-col items-center gap-1.5 rounded-xl px-2 py-2.5 text-xs font-medium no-underline transition-colors hover:bg-[var(--surface-subtle)]"
+                  style={{ color: "var(--text-main)", border: "1px solid var(--border-subtle)" }}
+                >
+                  <CatIcon size={16} style={{ color: "var(--accent-ink)" }} aria-hidden="true" />
+                  <span className="truncate max-w-full">{catLabel}</span>
+                </Link>
+              ))}
+            </div>
+          </AntCard>
+
+          {/* Compact Featured Places from Loaded Feed/Places */}
+          {(() => {
+            const featuredMap = new Map<string, { id: string; name: string; address: string; score: number | null; reviews: number }>();
+            for (const post of feedPosts) {
+              if (!post.placeId) continue;
+              const info = placesById[post.placeId];
+              if (info?.businessStatus === "PERMANENTLY_CLOSED" || info?.businessStatus === "RELOCATED") continue;
+              const existing = featuredMap.get(post.placeId);
+              const name = info?.name?.trim() || post.location?.trim() || "Địa điểm đã gắn";
+              const address = info?.location?.address?.trim() || post.placeAddress?.trim() || "";
+              const score = typeof info?.rating === "number" ? info.rating : (typeof post.score === "number" ? post.score : null);
+              if (!existing) {
+                featuredMap.set(post.placeId, { id: post.placeId, name, address, score, reviews: post.postType === "REVIEW" ? 1 : 0 });
+              } else {
+                if (post.postType === "REVIEW") existing.reviews += 1;
+                if (existing.score === null && score !== null) existing.score = score;
+              }
+            }
+            const featured = [...featuredMap.values()]
+              .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.reviews - a.reviews)
+              .slice(0, 4);
+            return (
+              <AntCard
+                size="small"
+                aria-label="Địa điểm nổi bật"
+                title={<span className="text-sm font-semibold">Địa điểm nổi bật</span>}
+                styles={{ body: { padding: 8 } }}
+              >
+                {featured.length === 0 ? (
+                  <p data-testid="rail-places-empty" className="m-0 p-1.5 text-xs leading-relaxed" style={{ color: "var(--text-sub)" }}>
+                    Chưa có địa điểm nào trên bảng tin.{" "}
+                    <Link href="/place-proposals/new" className="font-semibold no-underline" style={{ color: "var(--accent-ink)" }}>
+                      Đề xuất địa điểm
+                    </Link>
+                  </p>
+                ) : (
+                  <ul className="m-0 p-0 list-none flex flex-col">
+                    {featured.map((spot) => (
+                      <li key={spot.id}>
+                        <Link
+                          href={`/places/${encodeURIComponent(spot.id)}`}
+                          data-testid={`rail-place-${spot.id}`}
+                          className="flex items-center gap-2.5 min-h-[44px] rounded-xl px-2 py-1.5 no-underline transition-colors hover:bg-[var(--surface-subtle)]"
+                        >
+                          <MapPin size={15} className="shrink-0" style={{ color: "var(--accent-ink)" }} aria-hidden="true" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[13px] font-semibold truncate" style={{ color: "var(--text-main)" }}>
+                              {spot.name}
+                            </span>
+                            {spot.address && (
+                              <span className="block text-[11px] truncate" style={{ color: "var(--text-sub)" }}>
+                                {spot.address}
+                              </span>
+                            )}
+                          </span>
+                          {spot.score !== null && (
+                            <span
+                              className="shrink-0 inline-flex items-center gap-0.5 text-xs font-bold tabular-nums"
+                              style={{ color: "var(--score-amber)" }}
+                            >
+                              <Star size={11} fill="currentColor" aria-hidden="true" />
+                              {spot.score.toFixed(1)}
+                            </span>
+                          )}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </AntCard>
+            );
+          })()}
+
           <section className="sidebar-section suggestions-section bento-card p-4">
             <h3 className="sidebar-section-title">Suggestions</h3>
             <div className="suggestions-list">
@@ -744,7 +820,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     person.id !== self.id &&
                     !isBlockedRelation(person.id, blocked, relationships),
                 )
-                .slice(0, 3)
+                .slice(0, 5)
                 .map((person) => (
                   <div key={person.id} className="suggestion-row">
                     <Link href={`/profile/${encodeURIComponent(person.id!)}`}>
