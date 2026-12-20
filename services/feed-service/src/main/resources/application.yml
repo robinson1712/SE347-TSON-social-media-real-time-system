@@ -76,3 +76,9 @@ resilience4j:
     configs:
       default:
         timeout-duration: 11s
+
+feed:
+  weight:
+    friend-rated: 1.5
+    friend-liked: 0.8
+    discover: 0.5

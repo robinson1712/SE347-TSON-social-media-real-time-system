@@ -51,9 +51,9 @@ class ProposalApiTest {
         if (!postgres()) {
             jdbc.execute("create table categories(id varchar primary key, name varchar)");
             jdbc.execute("insert into categories(id,name) values ('cafe','Cà phê'),('food','Ăn uống')");
-            jdbc.execute("create table places(id varchar primary key,name varchar,primary_category_id varchar references categories(id),address varchar,latitude double precision,longitude double precision,business_status varchar default 'ACTIVE',record_status varchar default 'ACTIVE',source_proposal_id varchar,created_at timestamp with time zone default current_timestamp,updated_at timestamp with time zone default current_timestamp)");
+            jdbc.execute("create table places(id varchar primary key,name varchar,primary_category_id varchar references categories(id),address varchar,latitude double precision,longitude double precision,cover_image_url varchar,business_status varchar default 'ACTIVE',record_status varchar default 'ACTIVE',source_proposal_id varchar,created_at timestamp with time zone default current_timestamp,updated_at timestamp with time zone default current_timestamp)");
             jdbc.execute("create table place_secondary_categories(place_id varchar references places(id),category_id varchar references categories(id),primary key(place_id,category_id))");
-            jdbc.execute("create table place_proposals(id varchar primary key,proposer_id varchar,name varchar,primary_category_id varchar references categories(id),address varchar,latitude double precision,longitude double precision,status varchar default 'PENDING',place_id varchar references places(id),rejection_reason varchar,created_at timestamp with time zone default current_timestamp,decided_at timestamp with time zone)");
+            jdbc.execute("create table place_proposals(id varchar primary key,proposer_id varchar,name varchar,primary_category_id varchar references categories(id),address varchar,latitude double precision,longitude double precision,cover_image_url varchar,status varchar default 'PENDING',place_id varchar references places(id),rejection_reason varchar,created_at timestamp with time zone default current_timestamp,decided_at timestamp with time zone)");
             jdbc.execute("create table proposal_images(proposal_id varchar references place_proposals(id),media_id varchar, primary key(proposal_id,media_id))");
             jdbc.execute("create table place_proposal_secondary_categories(proposal_id varchar references place_proposals(id),category_id varchar references categories(id),primary key(proposal_id,category_id))");
             jdbc.execute("create table posts(id varchar primary key,author_id varchar not null,content text,privacy varchar not null,post_type varchar,place_id varchar references places(id),place_proposal_id varchar references place_proposals(id),publish_status varchar,published_at timestamp with time zone,edit_count int,version bigint,discard_reason varchar,discard_retry_at timestamp with time zone,created_at timestamp with time zone default current_timestamp,updated_at timestamp with time zone default current_timestamp)");
@@ -508,6 +508,29 @@ class ProposalApiTest {
         assertThat(jdbc.queryForObject("select count(*) from places", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("select publish_status from posts where id='auth-post'", String.class)).isEqualTo("DISCARDED");
         assertThat(jdbc.queryForObject("select count(*) from post_outbox", Integer.class)).isEqualTo(outboxAfterReject);
+    }
+
+    @Test void persistsFirstSubmittedImageUrlAsProposalCoverAndCopiesOnApprove() {
+        when(media.get("z-first")).thenReturn(ApiResponse.success(
+                new ProposalMediaClient.Media("z-first", "alice", "image/jpeg", "/api/media/z-first/content/media.jpg")));
+        when(media.get("a-second")).thenReturn(ApiResponse.success(
+                new ProposalMediaClient.Media("a-second", "alice", "image/png", "/api/media/a-second/content/media.png")));
+        var created = create(request("Quán có bìa", 10.77, 106.70, List.of("z-first", "a-second")));
+        assertThat(jdbc.queryForObject("select cover_image_url from place_proposals where id=?", String.class, created.id()))
+                .isEqualTo("/api/media/z-first/content/media.jpg");
+
+        CurrentUserContext.setForTests("admin", List.of("ADMIN"));
+        var approved = service.decide(created.id(), new ProposalRequest.Decision("APPROVE", null), "approve-cover-key");
+        assertThat(approved.placeId()).isNotBlank();
+        assertThat(jdbc.queryForObject("select cover_image_url from places where id=?", String.class, approved.placeId()))
+                .isEqualTo("/api/media/z-first/content/media.jpg");
+
+        CurrentUserContext.setForTests("alice", List.of("USER"));
+        when(media.get("bad-url")).thenReturn(ApiResponse.success(
+                new ProposalMediaClient.Media("bad-url", "alice", "image/png", "javascript:alert(1)")));
+        var sanitized = create(request("Quán URL lạ", 10.77, 106.70, List.of("bad-url")));
+        assertThat(jdbc.queryForObject("select cover_image_url from place_proposals where id=?", String.class, sanitized.id()))
+                .isNull();
     }
 
 }

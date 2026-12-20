@@ -166,11 +166,42 @@ class UserProfileServiceTest {
     }
 
     @Test
-    void getMe_noProfileForCurrentUser_throwsResourceNotFound() {
-        when(userProfileRepository.findById("user-1")).thenReturn(Optional.empty());
+    void getMe_noProfileForCurrentUser_lazilyProvisionsMinimalProfile() {
+        when(userProfileRepository.findById("user-new")).thenReturn(Optional.empty());
+        when(userProfileRepository.saveAndFlush(any(UserProfile.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        assertThatThrownBy(() -> userProfileService.getMe("user-1"))
-                .isInstanceOf(ResourceNotFoundException.class);
+        UserProfileResponse response = userProfileService.getMe("user-new", "minh.nguyen@example.com");
+
+        assertThat(response.id()).isEqualTo("user-new");
+        assertThat(response.fullName()).isEqualTo("minh.nguyen");
+        assertThat(response.readReceiptsEnabled()).isTrue();
+        assertThat(response.createdAt()).isNotNull();
+    }
+
+    @Test
+    void getMe_noProfileAndNoEmail_provisionsDefaultDisplayName() {
+        when(userProfileRepository.findById("user-new")).thenReturn(Optional.empty());
+        when(userProfileRepository.saveAndFlush(any(UserProfile.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UserProfileResponse response = userProfileService.getMe("user-new");
+
+        assertThat(response.id()).isEqualTo("user-new");
+        assertThat(response.fullName()).isEqualTo(UserProfileService.DEFAULT_PROVISIONED_NAME);
+    }
+
+    @Test
+    void getMe_concurrentKafkaInsertRace_recoversWinnerProfileIdempotently() {
+        UserProfile kafkaWinner = profile("user-race");
+        when(userProfileRepository.findById("user-race"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(kafkaWinner));
+        when(userProfileRepository.saveAndFlush(any(UserProfile.class)))
+                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("duplicate key"));
+
+        UserProfileResponse response = userProfileService.getMe("user-race");
+
+        assertThat(response.id()).isEqualTo("user-race");
+        assertThat(response.fullName()).isEqualTo("Alice Original");
     }
 
     // ---- AC5: Block enforcement ----

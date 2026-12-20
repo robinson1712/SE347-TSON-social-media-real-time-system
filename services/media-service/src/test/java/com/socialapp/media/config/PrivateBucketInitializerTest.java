@@ -51,4 +51,31 @@ class PrivateBucketInitializerTest {
         verifyNoInteractions(storage);
     }
 
+    @Test void acceptsOnlyExplicitSupabaseMissingBucketErrorsForHttp400() throws Exception {
+        record Probe(int status, String body, boolean accepted) {}
+        for (var probe : java.util.List.of(
+                new Probe(400, "{\"statusCode\":\"404\",\"error\":\"Bucket not found\",\"message\":\"Bucket not found\",\"code\":\"NoSuchBucket\"}", true),
+                new Probe(400, "not json", false),
+                new Probe(400, "{\"statusCode\":\"404\",\"code\":\"InvalidRequest\"}", false),
+                new Probe(400, "{\"statusCode\":\"403\",\"code\":\"NoSuchBucket\"}", false),
+                new Probe(500, "{\"statusCode\":\"404\",\"error\":\"Bucket not found\",\"message\":\"Bucket not found\",\"code\":\"NoSuchBucket\"}", false),
+                new Probe(200, "{\"statusCode\":\"404\",\"error\":\"Bucket not found\",\"message\":\"Bucket not found\",\"code\":\"NoSuchBucket\"}", false))) {
+            var server=com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+            server.createContext("/", exchange -> {
+                boolean control=exchange.getRequestURI().getPath().startsWith("/public-bucket/");
+                byte[] bytes=control ? new byte[]{1} : probe.body().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(control ? 200 : probe.status(), bytes.length);
+                exchange.getResponseBody().write(bytes);
+                exchange.close();
+            });
+            server.start();
+            try {
+                var init=new PrivateBucketInitializer(mock(ObjectStorageClient.class),mock(MediaFileRepository.class),
+                        "private-bucket","public-bucket","http://127.0.0.1:"+server.getAddress().getPort());
+                if (probe.accepted()) assertThatCode(()->init.run(null)).doesNotThrowAnyException();
+                else assertThatThrownBy(()->init.run(null)).isInstanceOf(IllegalStateException.class);
+            } finally { server.stop(0); }
+        }
+    }
+
 }

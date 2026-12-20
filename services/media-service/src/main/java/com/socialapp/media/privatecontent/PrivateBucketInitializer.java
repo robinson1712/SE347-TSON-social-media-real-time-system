@@ -48,8 +48,17 @@ public class PrivateBucketInitializer implements ApplicationRunner {
             storage.putObject(privateBucket,key,new ByteArrayInputStream(canary),1,"application/octet-stream");
             try {
                 var request=HttpRequest.newBuilder(URI.create(base+"/"+privateBucket+"/"+key)).timeout(Duration.ofSeconds(5)).GET().build();
-                var response=client.send(request,HttpResponse.BodyHandlers.discarding());
-                if(response.statusCode()!=401 && response.statusCode()!=403 && response.statusCode()!=404)
+                var response=client.send(request,HttpResponse.BodyHandlers.ofByteArray());
+                boolean denied=response.statusCode()==401 || response.statusCode()==403 || response.statusCode()==404;
+                if(response.statusCode()==400) {
+                    try {
+                        // Supabase wraps its missing/private bucket 404 in an HTTP 400 response.
+                        var error=new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.body());
+                        denied=error!=null && "404".equals(error.path("statusCode").asText())
+                                && "NoSuchBucket".equals(error.path("code").asText());
+                    } catch(java.io.IOException ignored) { /* An unrecognized error cannot prove privacy. */ }
+                }
+                if(!denied)
                     throw new IllegalStateException("Private bucket is anonymously readable or could not be verified");
             } finally {storage.removeObject(privateBucket,key);}
         } finally {storage.removeObject(publicBucket,key);}

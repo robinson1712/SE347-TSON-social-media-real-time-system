@@ -242,4 +242,12 @@ class FriendSuggestionServiceTest {
         verify(dismissalRepository, never()).save(argThat(d -> !"d1".equals(d.getId())));
         verify(dismissalRepository).save(argThat(d -> d.getExpiresAt().isAfter(Instant.now())));
     }
+
+    @Test
+    void suggestions_invalidLimit_throwsBadRequest() {
+        assertThatThrownBy(() -> service.suggestions("me", 0))
+                .isInstanceOf(com.socialapp.common.exception.BadRequestException.class);
+        assertThatThrownBy(() -> service.suggestions("me", 101))
+                .isInstanceOf(com.socialapp.common.exception.BadRequestException.class);
+    }
 }

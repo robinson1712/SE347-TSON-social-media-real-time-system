@@ -12,6 +12,7 @@ import com.socialapp.common.moderation.ProfanityFilter;
 import com.socialapp.common.security.CurrentUserContext;
 import com.socialapp.fanpage.dto.AddAdminRequest;
 import com.socialapp.fanpage.dto.CreateFanpageRequest;
+import com.socialapp.fanpage.dto.UpdateFanpageRequest;
 import com.socialapp.fanpage.entity.AdminRole;
 import com.socialapp.fanpage.entity.Fanpage;
 import com.socialapp.fanpage.entity.PageAdmin;
@@ -72,6 +73,84 @@ public class FanpageService {
     public Fanpage getPage(String id) {
         return fanpageRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Fanpage not found: " + id));
+    }
+
+    /** OWNER or ADMIN may update basic Fanpage metadata (name, description, category, avatar, cover). */
+    @Transactional
+    public Fanpage updatePage(String pageId, UpdateFanpageRequest request) {
+        String currentUserId = requireUserId();
+        Fanpage page = getPage(pageId);
+        requireAdminOrOwner(pageId, currentUserId);
+        if (request == null) {
+            throw new BadRequestException("Update payload is required");
+        }
+        if (request.name() != null) {
+            String trimmedName = request.name().trim();
+            if (trimmedName.isEmpty()) {
+                throw new BadRequestException("Fanpage name must not be blank");
+            }
+            rejectIfProfane(trimmedName);
+            page.setName(trimmedName);
+        }
+        if (request.description() != null) {
+            String trimmedDesc = request.description().trim();
+            if (!trimmedDesc.isEmpty()) {
+                rejectIfProfane(trimmedDesc);
+                page.setDescription(trimmedDesc);
+            } else {
+                page.setDescription(null);
+            }
+        }
+        if (request.category() != null) {
+            String trimmedCat = request.category().trim();
+            if (!trimmedCat.isEmpty()) {
+                rejectIfProfane(trimmedCat);
+                page.setCategory(trimmedCat);
+            } else {
+                page.setCategory(null);
+            }
+        }
+        if (request.avatarUrl() != null) {
+            page.setAvatarUrl(normalizeSafeMediaUrl(request.avatarUrl(), "avatarUrl"));
+        }
+        if (request.coverUrl() != null) {
+            page.setCoverUrl(normalizeSafeMediaUrl(request.coverUrl(), "coverUrl"));
+        }
+        Fanpage saved = fanpageRepository.save(page);
+        publish(pageId, currentUserId, "UPDATED");
+        return saved;
+    }
+
+    /** OWNER-only Fanpage deletion. */
+    @Transactional
+    public void deletePage(String pageId) {
+        String currentUserId = requireUserId();
+        Fanpage page = getPage(pageId);
+        requireOwner(pageId, currentUserId);
+        pageFollowerRepository.deleteByPageId(pageId);
+        pageAdminRepository.deleteByPageId(pageId);
+        fanpageRepository.delete(page);
+        publish(pageId, currentUserId, "DELETED");
+    }
+
+    private void requireOwner(String pageId, String userId) {
+        PageAdmin admin = pageAdminRepository.findByPageIdAndUserId(pageId, userId)
+                .orElseThrow(() -> new ForbiddenException("Only the page owner may perform this action"));
+        if (admin.getRole() != AdminRole.OWNER) {
+            throw new ForbiddenException("Only the page owner may perform this action");
+        }
+    }
+
+    private String normalizeSafeMediaUrl(String raw, String field) {
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        String lower = trimmed.toLowerCase(java.util.Locale.ROOT);
+        if (!trimmed.startsWith("/api/media/") && !lower.startsWith("https://") && !lower.startsWith("http://")) {
+            throw new BadRequestException(field + " must be a valid http(s) or /api/media/ URL");
+        }
+        return trimmed;
     }
 
     /** Internal authorization query used by post-service before accepting a page post. */

@@ -91,7 +91,7 @@ class FeedFanoutServiceTest {
     @Test
     void fanout_pagePost_pushesToEveryFollowerAndAlwaysToAuthor() {
         PostCreatedEvent event = pageEvent("post1", "author1", "page1");
-        when(fanpageClient.getFollowers(eq("page1"), anyInt()))
+        when(fanpageClient.getFollowers(eq("page1"), eq(0), anyInt()))
                 .thenReturn(followersResponse(List.of("follower1", "follower2")));
 
         feedFanoutService.fanout(event);
@@ -105,7 +105,7 @@ class FeedFanoutServiceTest {
     @Test
     void fanout_pagePost_authorNotAFollower_stillReceivesPost() {
         PostCreatedEvent event = pageEvent("post1", "author1", "page1");
-        when(fanpageClient.getFollowers(eq("page1"), anyInt()))
+        when(fanpageClient.getFollowers(eq("page1"), eq(0), anyInt()))
                 .thenReturn(followersResponse(List.of("follower1")));
 
         feedFanoutService.fanout(event);
@@ -117,7 +117,7 @@ class FeedFanoutServiceTest {
     @Test
     void fanout_pagePost_emptyFollowerList_stillPushesToAuthorOnly() {
         PostCreatedEvent event = pageEvent("post1", "author1", "page1");
-        when(fanpageClient.getFollowers(eq("page1"), anyInt())).thenReturn(followersResponse(Collections.emptyList()));
+        when(fanpageClient.getFollowers(eq("page1"), eq(0), anyInt())).thenReturn(followersResponse(Collections.emptyList()));
 
         feedFanoutService.fanout(event);
 
@@ -229,5 +229,39 @@ class FeedFanoutServiceTest {
         feedFanoutService.fanout(personalEvent("post1", "author1", "PRIVATE"));
 
         verify(userClient, never()).getFollowerIds(anyString());
+    }
+
+    @Test
+    void backfillFollow_addsRecentAuthorPostsUsingAddIfAbsent() {
+        var postClient = org.mockito.Mockito.mock(com.socialapp.feed.client.PostClient.class);
+        var serviceWithPosts = new FeedFanoutService(redisTemplate, fanpageClient, userClient, postClient);
+        Instant t = Instant.parse("2026-12-18T10:00:00Z");
+        var p1 = new com.socialapp.feed.dto.PostDto("p1", "bob", "hi", List.of(), "PUBLIC",
+                List.of(), null, null, null, 0, 0, false, 0, t);
+        when(postClient.getRecentByAuthor("bob", "alice", FeedFanoutService.BACKFILL_LIMIT))
+                .thenReturn(ApiResponse.success(List.of(p1)));
+
+        serviceWithPosts.backfillFollow(new com.socialapp.common.event.FollowEvent("alice", "bob", t));
+
+        verify(zSetOperations).addIfAbsent("feed:alice", "p1", (double) t.toEpochMilli());
+    }
+
+    @Test
+    void evictUnfollow_removesFolloweePersonalPostsWhenNotFriends() {
+        var postClient = org.mockito.Mockito.mock(com.socialapp.feed.client.PostClient.class);
+        var serviceWithPosts = new FeedFanoutService(redisTemplate, fanpageClient, userClient, postClient);
+        when(userClient.getFriendIds("alice")).thenReturn(List.of());
+        when(zSetOperations.range("feed:alice", 0, -1)).thenReturn(java.util.Set.of("p-bob", "p-page"));
+        Instant t = Instant.now();
+        var bobPersonal = new com.socialapp.feed.dto.PostDto("p-bob", "bob", "hi", List.of(), "PUBLIC",
+                List.of(), null, null, null, 0, 0, false, 0, t);
+        var bobPage = new com.socialapp.feed.dto.PostDto("p-page", "bob", "promo", List.of(), "PUBLIC",
+                List.of(), null, "page-1", null, 0, 0, false, 0, t);
+        when(postClient.getBatch(anyString(), eq("alice")))
+                .thenReturn(ApiResponse.success(List.of(bobPersonal, bobPage)));
+
+        serviceWithPosts.evictUnfollow(new com.socialapp.common.event.FollowEvent("alice", "bob", t));
+
+        verify(zSetOperations).remove(eq("feed:alice"), eq("p-bob"));
     }
 }

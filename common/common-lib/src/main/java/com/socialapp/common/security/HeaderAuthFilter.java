@@ -79,8 +79,8 @@ public class HeaderAuthFilter extends OncePerRequestFilter {
             List<String> roles = (rolesHeader == null || rolesHeader.isBlank())
                     ? Collections.emptyList()
                     : Arrays.asList(rolesHeader.split(","));
-            if (userId != null) {
-                CurrentUserContext.set(userId, roles);
+            if (userId != null && !userId.isBlank()) {
+                CurrentUserContext.set(userId.trim(), roles);
             }
             filterChain.doFilter(request, response);
         } finally {

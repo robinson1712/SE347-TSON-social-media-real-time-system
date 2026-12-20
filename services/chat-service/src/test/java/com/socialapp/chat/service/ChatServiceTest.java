@@ -78,6 +78,7 @@ class ChatServiceTest {
         chatService = new ChatService(conversationRepository, messageRepository, redisTemplate, access);
         org.mockito.Mockito.lenient().when(access.requireMember(any(), anyString()))
                 .thenAnswer(ChatServiceTest::participantOnly);
+        org.mockito.Mockito.lenient().when(access.isReadReceiptsEnabled(anyString())).thenReturn(true);
     }
 
     /** Default membership rule of the mocked access check: participants act as themselves. */
@@ -176,9 +177,9 @@ class ChatServiceTest {
         when(conversationRepository.findByParticipantIdsContaining("alice"))
                 .thenReturn(new ArrayList<>(List.of(older, newer, noMessagesYet)));
 
-        List<Conversation> result = chatService.getConversations("alice");
+        List<com.socialapp.chat.dto.ConversationSummaryDto> result = chatService.getConversations("alice");
 
-        assertThat(result).extracting(Conversation::getId)
+        assertThat(result).extracting(com.socialapp.chat.dto.ConversationSummaryDto::id)
                 .containsExactly("conv-nomsg", "conv-new", "conv-old");
     }
 
@@ -371,5 +372,81 @@ class ChatServiceTest {
         verify(messageRepository, never()).save(any(Message.class));
         assertThat(ownMsg.getReadBy()).isEmpty();
         assertThat(deletedMsg.getReadBy()).isEmpty();
+    }
+
+    @Test
+    void markRead_pushesStompReadReceiptToPeer() {
+        org.springframework.messaging.simp.SimpMessagingTemplate stomp =
+                org.mockito.Mockito.mock(org.springframework.messaging.simp.SimpMessagingTemplate.class);
+        ChatService serviceWithStomp = new ChatService(conversationRepository, messageRepository, redisTemplate, access, stomp);
+        Conversation conv = conversation("dm:alice:bob", ConversationType.PRIVATE, List.of("alice", "bob"));
+        Message unread = Message.builder()
+                .id("m-1").conversationId("dm:alice:bob").senderId("bob")
+                .content("hello").sentAt(Instant.now()).readBy(new HashSet<>()).build();
+        when(conversationRepository.findById("dm:alice:bob")).thenReturn(Optional.of(conv));
+        when(access.deliveryTargets(conv)).thenReturn(List.of("alice", "bob"));
+        when(messageRepository.findByConversationId("dm:alice:bob")).thenReturn(List.of(unread));
+        when(messageRepository.save(any(Message.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        serviceWithStomp.markRead("dm:alice:bob", "alice");
+
+        verify(stomp).convertAndSendToUser(
+                eq("bob"),
+                eq(ChatService.READ_RECEIPTS_DESTINATION),
+                any(com.socialapp.chat.dto.ChatReadReceiptEvent.class));
+        verify(stomp, never()).convertAndSendToUser(eq("alice"), anyString(), any());
+    }
+
+    @Test
+    void markRead_whenStompBroadcastThrows_stillSucceedsWithout500() {
+        org.springframework.messaging.simp.SimpMessagingTemplate stomp =
+                org.mockito.Mockito.mock(org.springframework.messaging.simp.SimpMessagingTemplate.class);
+        org.mockito.Mockito.doThrow(new RuntimeException("broker down"))
+                .when(stomp).convertAndSendToUser(anyString(), anyString(), any());
+        ChatService serviceWithStomp = new ChatService(conversationRepository, messageRepository, redisTemplate, access, stomp);
+        Conversation conv = conversation("dm:alice:bob", ConversationType.PRIVATE, List.of("alice", "bob"));
+        Message unread = Message.builder()
+                .id("m-2").conversationId("dm:alice:bob").senderId("bob")
+                .content("hello").sentAt(Instant.now()).readBy(new HashSet<>()).build();
+        when(conversationRepository.findById("dm:alice:bob")).thenReturn(Optional.of(conv));
+        when(access.deliveryTargets(conv)).thenReturn(List.of("alice", "bob"));
+        when(messageRepository.findByConversationId("dm:alice:bob")).thenReturn(List.of(unread));
+        when(messageRepository.save(any(Message.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        serviceWithStomp.markRead("dm:alice:bob", "alice");
+
+        verify(messageRepository).save(unread);
+        assertThat(unread.getReadBy()).contains("alice");
+    }
+
+    @Test
+    void markRead_whenReadReceiptsDisabled_updatesLocalWatermarkOnlyAndSkipsStomp() {
+        org.springframework.messaging.simp.SimpMessagingTemplate stomp =
+                org.mockito.Mockito.mock(org.springframework.messaging.simp.SimpMessagingTemplate.class);
+        ChatService serviceWithStomp = new ChatService(conversationRepository, messageRepository, redisTemplate, access, stomp);
+        Conversation conv = conversation("dm:alice:bob", ConversationType.PRIVATE, List.of("alice", "bob"));
+        when(conversationRepository.findById("dm:alice:bob")).thenReturn(Optional.of(conv));
+        when(access.isReadReceiptsEnabled("alice")).thenReturn(false);
+
+        serviceWithStomp.markRead("dm:alice:bob", "alice");
+
+        verify(messageRepository, never()).findByConversationId(anyString());
+        verify(conversationRepository).save(conv);
+        assertThat(conv.lastReadAtFor("alice")).isNotNull();
+        verify(stomp, never()).convertAndSendToUser(anyString(), anyString(), any());
+    }
+
+    @Test
+    void canViewMedia_grantsOnlyConversationParticipantsAndBlocksNonMembers() {
+        Conversation conv = conversation("dm:alice:bob", ConversationType.PRIVATE, List.of("alice", "bob"));
+        Message msg = Message.builder()
+                .id("m-img").conversationId("dm:alice:bob").senderId("alice")
+                .mediaUrl("/api/media/media-123/content/media.jpg").deleted(false).build();
+        when(messageRepository.findActiveByMediaUrlRegex("media-123")).thenReturn(List.of(msg));
+        when(conversationRepository.findById("dm:alice:bob")).thenReturn(Optional.of(conv));
+
+        assertThat(chatService.canViewMedia("media-123", "bob")).isTrue();
+        assertThat(chatService.canViewMedia("media-123", "eve")).isFalse();
+        assertThat(chatService.canViewMedia("", "bob")).isFalse();
     }
 }

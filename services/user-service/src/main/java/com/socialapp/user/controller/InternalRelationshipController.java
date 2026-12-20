@@ -4,6 +4,7 @@ import com.socialapp.user.dto.FeedSourcesResponse;
 import com.socialapp.user.dto.RelationshipAccessResponse;
 import com.socialapp.user.service.FollowService;
 import com.socialapp.user.service.FriendshipService;
+import io.swagger.v3.oas.annotations.Hidden;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /** Private service network only; the public Gateway has no /internal route. */
+@Hidden
 @RestController
 @RequestMapping("/internal/users")
 @RequiredArgsConstructor

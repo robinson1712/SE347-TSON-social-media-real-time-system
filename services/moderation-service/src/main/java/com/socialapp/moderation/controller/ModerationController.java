@@ -2,6 +2,7 @@ package com.socialapp.moderation.controller;
 
 import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.dto.PageResponse;
+import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.moderation.dto.CreateReportRequest;
 import com.socialapp.moderation.dto.ResolveReportRequest;
 import com.socialapp.moderation.entity.AdminAuditLog;
@@ -39,7 +40,7 @@ public class ModerationController {
 
     @GetMapping("/reports/mine")
     public ResponseEntity<ApiResponse<PageResponse<Report>>> myReports(@PageableDefault(size = 20) Pageable pageable) {
-        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(moderationService.getMyReports(pageable))));
+        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(moderationService.getMyReports(boundPageable(pageable)))));
     }
 
     /** Admin-only — see ModerationService.requireAdmin(). */
@@ -48,7 +49,8 @@ public class ModerationController {
             @RequestParam(required = false) ReportStatus status,
             @RequestParam(required = false) ReportTargetType targetType,
             @PageableDefault(size = 20) Pageable pageable) {
-        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(moderationService.listReports(status, targetType, pageable))));
+        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(
+                moderationService.listReports(status, targetType, boundPageable(pageable)))));
     }
 
     /** Admin-only — see ModerationService.requireAdmin(). */
@@ -75,6 +77,16 @@ public class ModerationController {
             @RequestParam(required = false) String action,
             @PageableDefault(size = 20) Pageable pageable) {
         return ResponseEntity.ok(ApiResponse.success(PageResponse.from(
-                moderationService.listAuditLogs(actorId, targetType, targetId, action, pageable))));
+                moderationService.listAuditLogs(actorId, targetType, targetId, action, boundPageable(pageable)))));
+    }
+
+    private static Pageable boundPageable(Pageable pageable) {
+        if (pageable == null || pageable.isUnpaged()) {
+            return org.springframework.data.domain.PageRequest.of(0, 20);
+        }
+        if (pageable.getPageNumber() < 0 || pageable.getPageSize() < 1 || pageable.getPageSize() > 100) {
+            throw new BadRequestException("Invalid pagination parameters: page must be >= 0 and size must be between 1 and 100");
+        }
+        return pageable;
     }
 }

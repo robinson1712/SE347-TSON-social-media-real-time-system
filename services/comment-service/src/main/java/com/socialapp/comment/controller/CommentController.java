@@ -7,6 +7,7 @@ import com.socialapp.comment.service.CommentService;
 import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.dto.PageResponse;
 import com.socialapp.common.enums.TargetType;
+import com.socialapp.common.exception.BadRequestException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -44,6 +45,7 @@ public class CommentController {
             @RequestParam String targetId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
+        validatePagination(page, size);
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
         return ResponseEntity.ok(ApiResponse.success(
                 PageResponse.from(commentService.getTopLevelComments(targetType, targetId, pageable))));
@@ -54,8 +56,15 @@ public class CommentController {
             @PathVariable String id,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
+        validatePagination(page, size);
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.ASC, "createdAt"));
         return ResponseEntity.ok(ApiResponse.success(PageResponse.from(commentService.getReplies(id, pageable))));
+    }
+
+    private static void validatePagination(int page, int size) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw new BadRequestException("Invalid pagination parameters: page must be >= 0 and size must be between 1 and 100");
+        }
     }
 
     @PutMapping("/{id}")

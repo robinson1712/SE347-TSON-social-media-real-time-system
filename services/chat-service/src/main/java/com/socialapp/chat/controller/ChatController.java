@@ -2,11 +2,13 @@ package com.socialapp.chat.controller;
 
 import com.socialapp.chat.document.Conversation;
 import com.socialapp.chat.document.Message;
+import com.socialapp.chat.dto.ConversationSummaryDto;
 import com.socialapp.chat.dto.CreateConversationRequest;
 import com.socialapp.chat.dto.PresenceBatchRequest;
 import com.socialapp.chat.service.ChatService;
 import com.socialapp.common.dto.ApiResponse;
 import com.socialapp.common.dto.PageResponse;
+import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.UnauthorizedException;
 import com.socialapp.common.security.CurrentUserContext;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +21,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -42,12 +45,17 @@ public class ChatController {
 
     /** The caller's conversations, or with {@code fanpageId} the inbox of a Fanpage the caller manages now (PB-34). */
     @GetMapping("/conversations")
-    public ResponseEntity<ApiResponse<List<Conversation>>> getConversations(
-            @RequestParam(required = false) String fanpageId) {
+    public ResponseEntity<ApiResponse<List<ConversationSummaryDto>>> getConversations(
+            @RequestParam(required = false) String fanpageId,
+            @RequestHeader(value = "X-Fanpage-Id", required = false) String fanpageHeader) {
+        if (!isBlank(fanpageId) && !isBlank(fanpageHeader) && !fanpageId.trim().equals(fanpageHeader.trim())) {
+            throw new BadRequestException("Conflicting fanpageId parameter and X-Fanpage-Id header");
+        }
+        String resolvedFanpageId = !isBlank(fanpageId) ? fanpageId.trim() : (!isBlank(fanpageHeader) ? fanpageHeader.trim() : null);
         String userId = requireUser();
-        return ResponseEntity.ok(ApiResponse.success(fanpageId == null || fanpageId.isBlank()
+        return ResponseEntity.ok(ApiResponse.success(resolvedFanpageId == null
                 ? chatService.getConversations(userId)
-                : chatService.getFanpageConversations(fanpageId, userId)));
+                : chatService.getFanpageConversations(resolvedFanpageId, userId)));
     }
 
     @GetMapping("/conversations/{id}/messages")
@@ -55,6 +63,12 @@ public class ChatController {
             @PathVariable String id,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
+        if (page < 0) {
+            throw new BadRequestException("page must be >= 0");
+        }
+        if (size < 1 || size > 100) {
+            throw new BadRequestException("size must be between 1 and 100");
+        }
         Pageable pageable = PageRequest.of(page, size);
         return ResponseEntity.ok(ApiResponse.success(
                 PageResponse.from(chatService.getMessages(id, requireUser(), pageable))));
@@ -77,9 +91,14 @@ public class ChatController {
     }
 
     @PostMapping("/presence/batch")
-    public ResponseEntity<ApiResponse<Map<String, Boolean>>> getPresenceBatch(@RequestBody PresenceBatchRequest request) {
-        List<String> userIds = request.userIds() != null ? request.userIds() : List.of();
+    public ResponseEntity<ApiResponse<Map<String, Boolean>>> getPresenceBatch(
+            @RequestBody(required = false) PresenceBatchRequest request) {
+        List<String> userIds = (request != null && request.userIds() != null) ? request.userIds() : List.of();
         return ResponseEntity.ok(ApiResponse.success(chatService.onlineStatusesFor(requireUser(), userIds)));
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     /** api-gateway always sets the caller; a request without one reached the service directly. */

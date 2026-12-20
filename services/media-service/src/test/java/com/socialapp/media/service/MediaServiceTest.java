@@ -43,7 +43,9 @@ import static org.mockito.Mockito.when;
 class MediaServiceTest {
 
     private static final String BUCKET = "social-media";
+    private static final String PRIVATE_BUCKET = "post-private";
     private static final String PUBLIC_ENDPOINT = "http://localhost:9000";
+    private static final byte[] VALID_PNG = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00};
 
     @Mock
     private ObjectStorageClient objectStorageClient;
@@ -77,7 +79,7 @@ class MediaServiceTest {
 
     @Test
     void upload_authenticatedWithFile_putsObjectAndSavesRow() throws Exception {
-        MultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", "hello".getBytes());
+        MultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", VALID_PNG);
         when(mediaFileRepository.save(any(MediaFile.class))).thenAnswer(inv -> inv.getArgument(0));
 
         UploadResponse response = mediaService.upload("user-1", file, "avatar");
@@ -112,7 +114,7 @@ class MediaServiceTest {
 
     @Test
     void upload_sanitizesUnsafeCharactersInFilename() throws Exception {
-        MultipartFile file = new MockMultipartFile("file", "my photo!@#.png", "image/png", "hello".getBytes());
+        MultipartFile file = new MockMultipartFile("file", "my photo!@#.png", "image/png", VALID_PNG);
         when(mediaFileRepository.save(any(MediaFile.class))).thenAnswer(inv -> inv.getArgument(0));
 
         mediaService.upload("user-1", file, "avatar");
@@ -126,7 +128,7 @@ class MediaServiceTest {
 
     @Test
     void upload_notAuthenticated_throwsUnauthorizedAndNeverTouchesStorageOrDb() throws Exception {
-        MultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", "hello".getBytes());
+        MultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", VALID_PNG);
 
         assertThatThrownBy(() -> mediaService.upload(null, file, "avatar"))
                 .isInstanceOf(UnauthorizedException.class);
@@ -151,7 +153,7 @@ class MediaServiceTest {
 
     @Test
     void upload_missingPurpose_throwsBadRequest() {
-        MultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", "hello".getBytes());
+        MultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", VALID_PNG);
 
         assertThatThrownBy(() -> mediaService.upload("user-1", file, null))
                 .isInstanceOf(BadRequestException.class);
@@ -186,14 +188,23 @@ class MediaServiceTest {
 
         mediaService.upload("user-1", file, "chat");
 
-        verify(objectStorageClient).putObject(eq(BUCKET), any(), any(InputStream.class),
+        verify(objectStorageClient).putObject(eq(PRIVATE_BUCKET), any(), any(InputStream.class),
                 eq(file.getSize()), eq(file.getContentType()));
+    }
+
+    @Test
+    void upload_spoofedImageMagicBytes_throwsBadRequest() {
+        MultipartFile fakePng = new MockMultipartFile("file", "evil.png", "image/png", "<html>not a png</html>".getBytes());
+
+        assertThatThrownBy(() -> mediaService.upload("user-1", fakePng, "avatar"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("does not match declared image type");
     }
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"story", "reel", "group"})
     void upload_retiredPurpose_isRejectedBeforeStorage(String purpose) {
-        MultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", "hello".getBytes());
+        MultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", VALID_PNG);
 
         assertThatThrownBy(() -> mediaService.upload("user-1", file, purpose))
                 .isInstanceOf(BadRequestException.class);
@@ -211,7 +222,7 @@ class MediaServiceTest {
 
     @Test
     void upload_invalidPurpose_throwsBadRequest() {
-        MultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", "hello".getBytes());
+        MultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", VALID_PNG);
 
         assertThatThrownBy(() -> mediaService.upload("user-1", file, "not-a-real-purpose"))
                 .isInstanceOf(BadRequestException.class);
@@ -219,7 +230,7 @@ class MediaServiceTest {
 
     @Test
     void upload_minioPutObjectThrows_wrapsAsBadRequestAndNeverSaves() throws Exception {
-        MultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", "hello".getBytes());
+        MultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", VALID_PNG);
         doThrow(new RuntimeException("storage unavailable")).when(objectStorageClient)
                 .putObject(any(), any(), any(), anyLong(), any());
 

@@ -41,6 +41,9 @@ import java.util.stream.Collectors;
 @Service
 public class FollowService {
 
+    /** Dedicated topic so unfollow events can trigger feed eviction without emitting follow notifications. */
+    public static final String UNFOLLOW_TOPIC = KafkaTopics.UNFOLLOW;
+
     private final FollowRepository followRepository;
     private final BlockRepository blockRepository;
     private final UserProfileRepository userProfileRepository;
@@ -86,9 +89,11 @@ public class FollowService {
     public void unfollow(String currentUserId, String targetId) {
         requireAuth(currentUserId);
         followRepository.findByFollowerIdAndFolloweeId(currentUserId, targetId)
-                .ifPresent(followRepository::delete);
-        // Deliberately no event — an unfollow notification would be a strange, slightly hostile
-        // thing to surface (per the requested design: follow notifies, unfollow doesn't).
+                .ifPresent(existing -> {
+                    followRepository.delete(existing);
+                    FollowEvent event = new FollowEvent(currentUserId, targetId, Instant.now());
+                    com.socialapp.user.kafka.AfterCommit.run(() -> kafkaTemplate.send(UNFOLLOW_TOPIC, event));
+                });
     }
 
     /** Across a Block (either direction) nothing about the other account is shown, counts included. */
@@ -114,7 +119,12 @@ public class FollowService {
         return followRepository.findActiveFolloweeIds(userId);
     }
 
-    /** Called from FriendshipService when a friend request is accepted — silent (no Kafka event/notification), since this is an implicit side effect of friending, not an explicit follow action. */
+    /**
+     * Called from FriendshipService when a friend request is accepted. Saves any missing follow
+     * directions silently; {@code FriendshipConsumer} in feed-service handles mutual feed backfill
+     * on {@code FRIEND_REQUEST ACCEPTED}, and {@code NotificationEventListener.onFollow} is reserved
+     * for explicit follows only.
+     */
     @Transactional
     public void autoFollowBothDirections(String userA, String userB) {
         if (blockRepository.existsEitherDirection(userA, userB)) {

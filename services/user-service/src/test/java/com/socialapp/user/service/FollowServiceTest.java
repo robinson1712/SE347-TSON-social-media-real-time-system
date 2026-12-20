@@ -117,7 +117,7 @@ class FollowServiceTest {
     }
 
     @Test
-    void unfollow_existingFollow_deletesAndPublishesNoEvent() {
+    void unfollow_existingFollow_deletesAndPublishesUnfollowTopicOnly() {
         Follow existing = Follow.builder().id("f-1").followerId("user-1").followeeId("user-2").build();
         when(followRepository.findByFollowerIdAndFolloweeId("user-1", "user-2"))
                 .thenReturn(java.util.Optional.of(existing));
@@ -125,7 +125,11 @@ class FollowServiceTest {
         followService.unfollow("user-1", "user-2");
 
         verify(followRepository).delete(existing);
-        verify(kafkaTemplate, never()).send(any(String.class), any());
+        ArgumentCaptor<FollowEvent> captor = ArgumentCaptor.forClass(FollowEvent.class);
+        verify(kafkaTemplate).send(eq(FollowService.UNFOLLOW_TOPIC), captor.capture());
+        assertThat(captor.getValue().followerId()).isEqualTo("user-1");
+        assertThat(captor.getValue().followeeId()).isEqualTo("user-2");
+        verify(kafkaTemplate, never()).send(eq(KafkaTopics.FOLLOW), any());
     }
 
     @Test
@@ -163,24 +167,25 @@ class FollowServiceTest {
     }
 
     @Test
-    void autoFollowBothDirections_createsBothMissingFollowsWithoutEvents() {
+    void autoFollowBothDirections_createsBothMissingFollowsSilentlyWithoutSpuriousFollowEvents() {
         when(followRepository.existsByFollowerIdAndFolloweeId("user-1", "user-2")).thenReturn(false);
         when(followRepository.existsByFollowerIdAndFolloweeId("user-2", "user-1")).thenReturn(false);
 
         followService.autoFollowBothDirections("user-1", "user-2");
 
         verify(followRepository, org.mockito.Mockito.times(2)).save(any(Follow.class));
-        verify(kafkaTemplate, never()).send(any(String.class), any());
+        verify(kafkaTemplate, never()).send(eq(KafkaTopics.FOLLOW), any());
     }
 
     @Test
-    void autoFollowBothDirections_oneDirectionAlreadyExists_onlyCreatesMissingOne() {
+    void autoFollowBothDirections_oneDirectionAlreadyExists_onlyCreatesMissingOneSilently() {
         when(followRepository.existsByFollowerIdAndFolloweeId("user-1", "user-2")).thenReturn(true);
         when(followRepository.existsByFollowerIdAndFolloweeId("user-2", "user-1")).thenReturn(false);
 
         followService.autoFollowBothDirections("user-1", "user-2");
 
         verify(followRepository, org.mockito.Mockito.times(1)).save(any(Follow.class));
+        verify(kafkaTemplate, never()).send(eq(KafkaTopics.FOLLOW), any());
     }
 
     @Test

@@ -8,6 +8,7 @@ import com.socialapp.comment.repository.CommentRepository;
 import com.socialapp.common.dto.ContentAccessResponse;
 import com.socialapp.common.enums.TargetType;
 import com.socialapp.common.event.CommentCreatedEvent;
+import com.socialapp.common.event.CommentDeletedEvent;
 import com.socialapp.common.event.KafkaTopics;
 import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.CodedApiException;
@@ -161,15 +162,32 @@ public class CommentService {
         comment.setDeleted(true);
         comment.setUpdatedAt(Instant.now());
         commentRepository.save(comment);
+        publishDeleted(comment);
     }
 
     /** Driven by moderation-service's ContentRemovedEvent — idempotent soft-delete. */
     public void removeForModeration(String commentId) {
         commentRepository.findById(commentId).ifPresent(comment -> {
+            if (comment.isDeleted()) {
+                return;
+            }
             comment.setDeleted(true);
             comment.setUpdatedAt(Instant.now());
             commentRepository.save(comment);
+            publishDeleted(comment);
         });
+    }
+
+    private void publishDeleted(Comment comment) {
+        int decrementCount = comment.getParentCommentId() == null ? 1 : 0;
+        CommentDeletedEvent event = new CommentDeletedEvent(
+                comment.getId(),
+                comment.getTargetType().name(),
+                comment.getTargetId(),
+                comment.getParentCommentId(),
+                decrementCount,
+                Instant.now());
+        kafkaTemplate.send(KafkaTopics.COMMENT_DELETED, comment.getId(), event);
     }
 
     private static CommentView project(Comment comment, ContentAccessResponse access) {

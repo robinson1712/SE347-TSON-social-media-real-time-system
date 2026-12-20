@@ -4,13 +4,17 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -20,17 +24,52 @@ import java.util.UUID;
 @Component
 public class JwtTokenProvider {
 
+    public static final String KNOWN_DEFAULT_SECRET =
+            "change-this-social-app-jwt-secret-key-must-be-at-least-256-bits";
+
+    private static final Set<String> NON_LOCAL_PROFILES = Set.of("cloud-free", "prod", "production");
+
     private final SecretKey signingKey;
     private final long accessTokenExpirationMs;
     private final long refreshTokenExpirationMs;
 
     public JwtTokenProvider(
-            @Value("${jwt.secret:change-this-social-app-jwt-secret-key-must-be-at-least-256-bits}") String secret,
+            String secret,
+            long accessTokenExpirationMs,
+            long refreshTokenExpirationMs) {
+        this(secret, accessTokenExpirationMs, refreshTokenExpirationMs, null);
+    }
+
+    @Autowired
+    public JwtTokenProvider(
+            @Value("${jwt.secret:" + KNOWN_DEFAULT_SECRET + "}") String secret,
             @Value("${jwt.access-expiration-ms:900000}") long accessTokenExpirationMs,
-            @Value("${jwt.refresh-expiration-ms:604800000}") long refreshTokenExpirationMs) {
+            @Value("${jwt.refresh-expiration-ms:604800000}") long refreshTokenExpirationMs,
+            Environment environment) {
+        validateSecret(secret, environment);
         this.signingKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.accessTokenExpirationMs = accessTokenExpirationMs;
         this.refreshTokenExpirationMs = refreshTokenExpirationMs;
+    }
+
+    public static void validateSecret(String secret, Environment environment) {
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("JWT secret must not be blank");
+        }
+        if (isNonLocalProfile(environment) && KNOWN_DEFAULT_SECRET.equals(secret.trim())) {
+            throw new IllegalStateException(
+                    "Default JWT_SECRET is forbidden when running with a non-local profile (cloud-free/prod)");
+        }
+    }
+
+    public static boolean isNonLocalProfile(Environment environment) {
+        if (environment == null) {
+            return false;
+        }
+        return Arrays.stream(environment.getActiveProfiles())
+                .filter(profile -> profile != null && !profile.isBlank())
+                .map(profile -> profile.trim().toLowerCase())
+                .anyMatch(NON_LOCAL_PROFILES::contains);
     }
 
     public String generateAccessToken(String userId, List<String> roles) {

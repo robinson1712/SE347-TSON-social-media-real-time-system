@@ -1,5 +1,6 @@
 package com.socialapp.chat.document;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -10,7 +11,9 @@ import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Document(collection = "conversations")
@@ -44,6 +47,36 @@ public class Conversation {
 
     private Instant lastMessageAt;
 
+    /**
+     * Private per-viewer read watermark used to keep each user's own unread count accurate even
+     * when {@code readReceiptsEnabled} is false (so {@code Message.readBy} is not written). Never serialized.
+     */
+    @JsonIgnore
+    @Builder.Default
+    private Map<String, Instant> lastReadAt = new HashMap<>();
+
     @Builder.Default
     private Instant createdAt = Instant.now();
+
+    public Instant lastReadAtFor(String viewerId) {
+        if (viewerId == null || lastReadAt == null) {
+            return null;
+        }
+        return lastReadAt.get(viewerId);
+    }
+
+    public boolean recordLocalRead(String viewerId, Instant readAt) {
+        if (viewerId == null || readAt == null) {
+            return false;
+        }
+        if (lastReadAt == null) {
+            lastReadAt = new HashMap<>();
+        }
+        Instant existing = lastReadAt.get(viewerId);
+        if (existing != null && !readAt.isAfter(existing)) {
+            return false;
+        }
+        lastReadAt.put(viewerId, readAt);
+        return true;
+    }
 }

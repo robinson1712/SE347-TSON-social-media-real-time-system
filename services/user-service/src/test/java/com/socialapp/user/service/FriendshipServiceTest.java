@@ -537,4 +537,24 @@ class FriendshipServiceTest {
         assertThatThrownBy(() -> friendshipService.listSentFriendRequests(null, PageRequest.of(0, 10)))
                 .isInstanceOf(UnauthorizedException.class);
     }
+
+    @Test
+    void accept_alreadyAccepted_throwsConflict() {
+        Friendship accepted = friendship("f-acc", "user-1", "user-2", FriendshipStatus.ACCEPTED);
+        when(friendshipRepository.findById("f-acc")).thenReturn(Optional.of(accepted));
+
+        assertThatThrownBy(() -> friendshipService.accept("user-2", "f-acc"))
+                .isInstanceOf(ConflictException.class);
+        verify(friendshipRepository, never()).save(any());
+    }
+
+    @Test
+    void decline_alreadyAccepted_throwsConflict() {
+        Friendship accepted = friendship("f-acc", "user-1", "user-2", FriendshipStatus.ACCEPTED);
+        when(friendshipRepository.findById("f-acc")).thenReturn(Optional.of(accepted));
+
+        assertThatThrownBy(() -> friendshipService.decline("user-2", "f-acc"))
+                .isInstanceOf(ConflictException.class);
+        verify(friendshipRepository, never()).delete(any());
+    }
 }

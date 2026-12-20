@@ -1,5 +1,6 @@
 package com.socialapp.user.service;
 
+import com.socialapp.common.exception.BadRequestException;
 import com.socialapp.common.exception.UnauthorizedException;
 import com.socialapp.user.dto.FriendSuggestionResponse;
 import com.socialapp.user.dto.UserProfileResponse;
@@ -50,6 +51,9 @@ public class FriendSuggestionService {
 
     public List<FriendSuggestionResponse> suggestions(String currentUserId, int limit) {
         requireAuth(currentUserId);
+        if (limit < 1 || limit > 100) {
+            throw new BadRequestException("limit must be between 1 and 100");
+        }
 
         Set<String> friendIds = friendIdsOf(currentUserId);
         Set<String> excluded = excludedIds(currentUserId, friendIds);

@@ -47,11 +47,15 @@ class ChatStompInboundGuardTest {
                 .isNotNull();
         assertThat(guard.preSend(frame(StompCommand.SUBSCRIBE, "s1", "alice", "/user/queue/chat-requests", "sub-r", new byte[0]), null))
                 .isNotNull();
+        assertThat(guard.preSend(frame(StompCommand.SUBSCRIBE, "s1", "alice", "/user/queue/read-receipts", "sub-rr", new byte[0]), null))
+                .isNotNull();
         // The same destination twice on one connection is refused.
         assertThatThrownBy(() -> guard.preSend(frame(StompCommand.SUBSCRIBE, "s1", "alice", "/user/queue/errors", "sub-e2", new byte[0]), null))
                 .isInstanceOf(MessageDeliveryException.class);
         // Another user's queues are never reachable by name.
         assertThatThrownBy(() -> guard.preSend(frame(StompCommand.SUBSCRIBE, "s1", "alice", "/user/bob/queue/chat-requests", "sub-x", new byte[0]), null))
+                .isInstanceOf(MessageDeliveryException.class);
+        assertThatThrownBy(() -> guard.preSend(frame(StompCommand.SUBSCRIBE, "s1", "alice", "/user/bob/queue/read-receipts", "sub-x2", new byte[0]), null))
                 .isInstanceOf(MessageDeliveryException.class);
     }
 

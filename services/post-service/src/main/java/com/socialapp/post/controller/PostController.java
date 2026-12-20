@@ -98,6 +98,7 @@ public class PostController {
             @RequestParam String q,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
+        validatePagination(page, size);
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
         return ResponseEntity.ok(ApiResponse.success(PageResponse.from(postService.searchPublicPosts(q, pageable))));
     }
@@ -165,6 +166,7 @@ public class PostController {
             @PathVariable String authorId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
+        validatePagination(page, size);
         Pageable pageable = PageRequest.of(page, size,
                 Sort.by(Sort.Order.desc("pinned"), Sort.Order.desc("createdAt")));
         return ResponseEntity.ok()
@@ -194,6 +196,7 @@ public class PostController {
             @PathVariable String pageId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
+        validatePagination(page, size);
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
         return ResponseEntity.ok(ApiResponse.success(PageResponse.from(postService.getPostsByPage(pageId, pageable))));
     }
@@ -205,5 +208,11 @@ public class PostController {
                 .filter(s -> !s.isEmpty())
                 .toList();
         return ResponseEntity.ok(ApiResponse.success(postService.getVisiblePostsByIds(idList, CurrentUserContext.getUserId())));
+    }
+
+    private static void validatePagination(int page, int size) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw new BadRequestException("Invalid pagination parameters: page must be >= 0 and size must be between 1 and 100");
+        }
     }
 }

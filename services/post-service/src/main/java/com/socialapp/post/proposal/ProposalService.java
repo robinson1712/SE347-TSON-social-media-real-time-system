@@ -79,11 +79,11 @@ public class ProposalService {
             var replay = cached(previous.get(0), payload);
             if (replay != null) return replay;
         }
-        checkImages(request, actor);
-        return new TransactionTemplate(transactionManager).execute(status -> persist(request, key, actor, payload));
+        String coverImageUrl = checkImages(request, actor);
+        return new TransactionTemplate(transactionManager).execute(status -> persist(request, key, actor, payload, coverImageUrl));
     }
 
-    private ProposalView persist(ProposalRequest request, String key, String actor, String payload) {
+    private ProposalView persist(ProposalRequest request, String key, String actor, String payload, String coverImageUrl) {
         // Serialize concurrent retries through the existing actor/operation/key primary key.
         jdbc.update("insert into post_idempotency(actor_id,operation,request_key,request_hash) values (?,?,?,?) on conflict do nothing",
                 actor, "create-proposal", key, payload);
@@ -94,8 +94,8 @@ public class ProposalService {
         checkCategory(request.primaryCategoryId());
         if (request.secondaryCategoryIds() != null) request.secondaryCategoryIds().forEach(this::checkCategory);
         String id = UUID.randomUUID().toString();
-        jdbc.update("insert into place_proposals(id,proposer_id,name,primary_category_id,address,latitude,longitude,status) values (?,?,?,?,?,?,?,'PENDING')",
-                id, actor, request.name().trim(), request.primaryCategoryId(), request.address() == null ? null : request.address().trim(), request.latitude(), request.longitude());
+        jdbc.update("insert into place_proposals(id,proposer_id,name,primary_category_id,address,latitude,longitude,cover_image_url,status) values (?,?,?,?,?,?,?,?,'PENDING')",
+                id, actor, request.name().trim(), request.primaryCategoryId(), request.address() == null ? null : request.address().trim(), request.latitude(), request.longitude(), coverImageUrl);
         for (String imageId : request.imageIds()) jdbc.update("insert into proposal_images(proposal_id,media_id) values (?,?)", id, imageId);
         if (request.secondaryCategoryIds() != null) for (String category : request.secondaryCategoryIds())
             jdbc.update("insert into place_proposal_secondary_categories(proposal_id,category_id) values (?,?)", id, category);
@@ -131,7 +131,7 @@ public class ProposalService {
         if (cachedResult != null) return cachedResult;
 
         var locked = jdbc.query("select * from place_proposals where id=? for update",
-                (rs, row) -> new ProposalRow(view(rs), rs.getString("proposer_id")), id)
+                (rs, row) -> new ProposalRow(view(rs), rs.getString("proposer_id"), rs.getString("cover_image_url")), id)
                 .stream().findFirst().orElseThrow(this::missing);
         if (!"PENDING".equals(locked.view().status())) {
             throw failure(HttpStatus.CONFLICT, "PROPOSAL_ALREADY_DECIDED", "Đề xuất đã được xử lý");
@@ -180,8 +180,8 @@ public class ProposalService {
             }
             placeId = UUID.randomUUID().toString();
             businessStatus = "ACTIVE";
-            jdbc.update("insert into places(id,name,primary_category_id,address,latitude,longitude,source_proposal_id) values (?,?,?,?,?,?,?)",
-                    placeId, proposal.name(), proposal.primaryCategoryId(), address.strip(), latitude, longitude, id);
+            jdbc.update("insert into places(id,name,primary_category_id,address,latitude,longitude,cover_image_url,source_proposal_id) values (?,?,?,?,?,?,?,?)",
+                    placeId, proposal.name(), proposal.primaryCategoryId(), address.strip(), latitude, longitude, locked.coverImageUrl(), id);
             jdbc.update("insert into place_secondary_categories(place_id,category_id) select ?,category_id "
                     + "from place_proposal_secondary_categories where proposal_id=?", placeId, id);
             jdbc.update("update place_proposals set status='APPROVED',place_id=?,address=?,latitude=?,longitude=?,decided_at=? where id=?",
@@ -417,8 +417,10 @@ public class ProposalService {
         } catch (JsonProcessingException ex) { throw new IllegalStateException(ex); }
     }
 
-    private void checkImages(ProposalRequest request, String actor) {
-        for (String imageId : request.imageIds()) {
+    private String checkImages(ProposalRequest request, String actor) {
+        String coverImageUrl = null;
+        for (int i = 0; i < request.imageIds().size(); i++) {
+            String imageId = request.imageIds().get(i);
             ProposalMediaClient.Media image;
             try {
                 var response = media.get(imageId);
@@ -436,7 +438,21 @@ public class ProposalService {
                 throw failure(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_MEDIA", "Đề xuất chỉ nhận ảnh đã tải lên hợp lệ");
             if (!actor.equals(image.ownerId()))
                 throw failure(HttpStatus.FORBIDDEN, "FORBIDDEN", "Bạn không có quyền sử dụng ảnh này");
+            if (i == 0) {
+                coverImageUrl = normalizeCoverImageUrl(image.url());
+            }
         }
+        return coverImageUrl;
+    }
+
+    private static String normalizeCoverImageUrl(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 2048) return null;
+        if (trimmed.startsWith("/api/media/") || trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+            return trimmed;
+        }
+        return null;
     }
 
     @Transactional(readOnly = true)
@@ -457,6 +473,28 @@ public class ProposalService {
         if (page < 0 || size < 1 || size > 100) throw failure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Phân trang không hợp lệ");
         return details(jdbc.query("select * from place_proposals where status='PENDING' order by created_at,id limit ? offset ?",
                 (rs, n) -> view(rs), size, (long)page * size));
+    }
+
+    /** The caller's proposals filtered by optional status (PENDING/APPROVED/REJECTED), newest first. */
+    @Transactional(readOnly = true)
+    public List<ProposalView> mine(String status, int page, int size) {
+        String actor = actor();
+        if (page < 0 || size < 1 || size > 100) {
+            throw failure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Phân trang không hợp lệ");
+        }
+        String normalizedStatus = null;
+        if (status != null && !status.isBlank()) {
+            normalizedStatus = status.trim().toUpperCase(Locale.ROOT);
+            if (!Set.of("PENDING", "APPROVED", "REJECTED").contains(normalizedStatus)) {
+                throw failure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Trạng thái đề xuất không hợp lệ");
+            }
+        }
+        List<ProposalView> rows = normalizedStatus == null
+                ? jdbc.query("select * from place_proposals where proposer_id=? order by created_at desc, id desc limit ? offset ?",
+                        (rs, n) -> view(rs), actor, size, (long) page * size)
+                : jdbc.query("select * from place_proposals where proposer_id=? and status=? order by created_at desc, id desc limit ? offset ?",
+                        (rs, n) -> view(rs), actor, normalizedStatus, size, (long) page * size);
+        return details(rows);
     }
 
     /** The caller's own PENDING proposals, newest first — the targets a SHARE/REVIEW may wait on. */
@@ -532,7 +570,7 @@ public class ProposalService {
         catch (JsonProcessingException ex) { throw new IllegalStateException(ex); }
     }
 
-    private record ProposalRow(ProposalView view, String proposerId) {}
+    private record ProposalRow(ProposalView view, String proposerId, String coverImageUrl) {}
     private record TargetPlace(String id, String businessStatus, String recordStatus) {}
     private record PendingPost(String id, String authorId, String postType, String privacy) {}
 }

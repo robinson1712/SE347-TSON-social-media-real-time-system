@@ -13,5 +13,6 @@ public interface FanpageClient {
 
     @GetMapping("/internal/pages/{id}/followers")
     ApiResponse<PageResponse<PageFollowerDto>> getFollowers(@PathVariable("id") String id,
+                                                              @RequestParam("page") int page,
                                                               @RequestParam("size") int size);
 }

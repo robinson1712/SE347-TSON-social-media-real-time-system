@@ -22,9 +22,9 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class ChatStompInboundGuard implements ChannelInterceptor {
 
-    /** Messages, refused sends (PB-34) and chat request updates (PB-34). */
+    /** Messages, refused sends (PB-34), chat request updates (PB-34), and read receipts. */
     private static final java.util.Set<String> SUBSCRIBABLE_DESTINATIONS =
-            java.util.Set.of("/user/queue/messages", "/user/queue/errors", "/user/queue/chat-requests");
+            java.util.Set.of("/user/queue/messages", "/user/queue/errors", "/user/queue/chat-requests", "/user/queue/read-receipts");
     private static final String SEND_DESTINATION = "/app/chat.send";
 
     @Value("${stomp.limits.max-frame-bytes:65536}")

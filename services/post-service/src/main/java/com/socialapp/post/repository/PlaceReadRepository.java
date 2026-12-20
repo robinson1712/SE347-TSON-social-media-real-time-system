@@ -16,6 +16,7 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import com.socialapp.post.dto.PlacePatchRequest;
 import com.socialapp.common.exception.BadRequestException;
+import com.socialapp.common.exception.ConflictException;
 import com.socialapp.common.exception.ResourceNotFoundException;
 import org.springframework.stereotype.Repository;
 
@@ -67,7 +68,7 @@ public class PlaceReadRepository {
         areasTable = quotedSchema + ".place_areas";
         projection = """
                 select p.id, p.name, p.primary_category_id, p.business_status, p.record_status,
-                       p.address, p.latitude, p.longitude, p.price_level, p.area_id,
+                       p.address, p.latitude, p.longitude, p.price_level, p.area_id, p.cover_image_url,
                        array(select category_id from %s
                              where place_id = p.id order by category_id) as secondary_ids
                 """.formatted(secondaryCategories);
@@ -298,9 +299,13 @@ public class PlaceReadRepository {
 
     public PlaceResponse update(String id, PlacePatchRequest patch) {
         // The service transaction holds this lock across primary and secondary category changes.
-        String currentPrimary = jdbc.query("select p.primary_category_id" + visiblePlaces + " and p.id = ? for update",
-                (rs, row) -> rs.getString(1), id).stream().findFirst()
+        var current = jdbc.query("select p.primary_category_id, p.business_status" + visiblePlaces + " and p.id = ? for update",
+                (rs, row) -> new String[]{rs.getString(1), rs.getString(2)}, id).stream().findFirst()
                 .orElseThrow(() -> new ResourceNotFoundException("Place not found"));
+        if ("RELOCATED".equals(current[1])) {
+            throw new ConflictException("Relocated Place cannot be modified", "PLACE_STATE_CONFLICT");
+        }
+        String currentPrimary = current[0];
         var categories = patch.secondaryCategoryIds();
         var categoryIds = new java.util.LinkedHashSet<String>();
         if (patch.primaryCategoryId() != null) categoryIds.add(patch.primaryCategoryId());
@@ -361,7 +366,8 @@ public class PlaceReadRepository {
                         rs.getString("primary_category_id"), List.copyOf(Arrays.asList((String[]) categories.getArray())),
                         rs.getString("business_status"), rs.getString("record_status"),
                         new PlaceResponse.Location(rs.getString("address"), hasPin ? latitude : null, hasPin ? longitude : null),
-                        rs.getObject("price_level", Integer.class), rs.getString("area_id"));
+                        rs.getObject("price_level", Integer.class), rs.getString("area_id"),
+                        rs.getString("cover_image_url"));
             } finally {
                 categories.free();
             }
