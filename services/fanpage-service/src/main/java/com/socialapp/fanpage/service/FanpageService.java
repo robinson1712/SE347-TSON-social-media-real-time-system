@@ -217,8 +217,12 @@ public class FanpageService {
     public java.util.List<PageAdmin> listAdmins(String pageId) {
         String currentUserId = requireUserId();
         getPage(pageId);
-        pageAdminRepository.findByPageIdAndUserId(pageId, currentUserId)
-                .orElseThrow(() -> CodedApiException.permissionDenied("Only Fanpage managers may see its admins"));
+        List<String> roles = CurrentUserContext.getRoles();
+        // Platform ADMIN opens this list to transfer ownership of pages it does not manage itself.
+        if (roles == null || !roles.contains("ADMIN")) {
+            pageAdminRepository.findByPageIdAndUserId(pageId, currentUserId)
+                    .orElseThrow(() -> CodedApiException.permissionDenied("Only Fanpage managers may see its admins"));
+        }
         return pageAdminRepository.findByPageIdOrderByAddedAtAsc(pageId);
     }
 

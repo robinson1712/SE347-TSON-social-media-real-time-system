@@ -313,6 +313,10 @@ class FanpageServiceTest {
 
         CurrentUserContext.setForTests("stranger", java.util.List.of("USER"));
         assertThatThrownBy(() -> fanpageService.listAdmins("page-1")).isInstanceOf(RuntimeException.class);
+
+        // Platform ADMIN may list the managers of any page (needed for owner transfer).
+        CurrentUserContext.setForTests("platform-admin", java.util.List.of("ADMIN"));
+        assertThat(fanpageService.listAdmins("page-1")).containsExactly(owner);
     }
 
     @Test
