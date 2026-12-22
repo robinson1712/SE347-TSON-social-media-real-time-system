@@ -176,8 +176,9 @@ test('fixture enforces Admin Place Lifecycle (PATCH/RELOCATED)', async () => {
       'Idempotency-Key': 'idem-relocate-1',
     },
     body: JSON.stringify({
-      location: { address: '99 Nguyễn Huệ, Q.1', latitude: 10.774, longitude: 106.703 },
-      reason: 'Moved to larger branch',
+      address: '99 Nguyễn Huệ, Q.1',
+      latitude: 10.774,
+      longitude: 106.703,
     }),
   });
   assert.equal(relocateRes.status, 200);

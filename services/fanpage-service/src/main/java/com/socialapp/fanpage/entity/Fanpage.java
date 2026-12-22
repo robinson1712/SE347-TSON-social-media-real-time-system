@@ -5,6 +5,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -47,6 +48,13 @@ public class Fanpage {
     private int followerCount = 0;
 
     private Instant createdAt;
+
+    /** Derived from the Place's Official Fanpage grant when a page is served; never stored here. */
+    @Transient
+    private boolean verified;
+
+    @Transient
+    private String officialPlaceId;
 
     @PrePersist
     protected void onCreate() {
