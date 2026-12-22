@@ -248,7 +248,8 @@ class JwtAuthenticationFilterTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
             "/api/media/media-1/content/image.png",
-            "/api/reviews/review-1/rating-summary"
+            "/api/reviews/review-1/rating-summary",
+            "/api/reviews/review-1/fanpage-replies"
     })
     void sprint2OptionalAuthRoutesPermitGuestsWithoutForwardingForgedIdentity(String path) {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
@@ -262,7 +263,8 @@ class JwtAuthenticationFilterTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
             "/api/media/media-1/content/image.png",
-            "/api/reviews/review-1/rating-summary"
+            "/api/reviews/review-1/rating-summary",
+            "/api/reviews/review-1/fanpage-replies"
     })
     void sprint2OptionalAuthRoutesForwardVerifiedIdentityWhenBearerTokenIsValid(String path) {
         String access = tokenProvider.generateAccessToken("alice", List.of("USER"));
@@ -279,7 +281,8 @@ class JwtAuthenticationFilterTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
             "/api/media/media-1/content/image.png",
-            "/api/reviews/review-1/rating-summary"
+            "/api/reviews/review-1/rating-summary",
+            "/api/reviews/review-1/fanpage-replies"
     })
     void sprint2OptionalAuthRoutesRejectInvalidOrRefreshToken(String path) {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)

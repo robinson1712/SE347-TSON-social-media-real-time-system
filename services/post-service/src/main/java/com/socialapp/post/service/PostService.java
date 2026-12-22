@@ -339,6 +339,7 @@ public class PostService {
                 view.remove("reviewId");
                 view.remove("placeId");
                 item.put("officialReply", view);
+                item.put("fanpageReplies", List.of(FanpagePlaceService.webReplyView(reply)));
             }
         }
     }
