@@ -55,7 +55,7 @@ spring:
         - id: place-read
           uri: lb://POST-SERVICE
           predicates:
-            - Path=/api/categories,/api/categories/{id}/attributes,/api/places,/api/places/{id},/api/places/{id}/posts,/api/places/{id}/rating,/api/places/{id}/attributes,/api/places/{id}/self-declared,/api/places/{id}/redirect
+            - Path=/api/categories,/api/categories/{id}/attributes,/api/areas,/api/amenities,/api/places,/api/places/{id},/api/places/{id}/posts,/api/places/{id}/rating,/api/places/{id}/attributes,/api/places/{id}/self-declared,/api/places/{id}/redirect
             - Method=GET
           filters:
             - name: RequestRateLimiter
