@@ -1,227 +1,292 @@
-"""PB-24 (Issue #72): Browser connected tests for Place Advantages & Disadvantages UI.
-
-Verifies AC1 (single effective answer per author per attribute, deleted reviews excluded),
-AC2 (strict > 50% threshold: [5,4,2,3] hidden, +5 -> 60% Advantage, [1,2,2,4] -> 75% Disadvantage,
-displaying n and averageScore), AC3/AC4 (default 5 Advantages + 2 Disadvantages with + expand
-button and hasMore=true -> clicking + loads expanded=true with 7 Advantages + 3 Disadvantages,
-0 unclassified attributes, no neutral group), guest access without GPS, and error resilience.
-"""
+"""Connected Chrome E2E suite for SE214-34 (GitHub Issue #79): Place Pros/Cons Summary UI (AT-27/28/29)."""
 import json
+import os
+import urllib.error
+import urllib.request
 
-from test_connected_places import MAPS_DOUBLE, navigate
-from test_connected_posts import control
-from test_next import click, poll
+from run_connected import control
+from test_connected_places import FAKE_PLACE_MAPS_SCRIPT, GEO_COUNTER_SCRIPT
+from test_connected_screens import navigate
+from test_next import BASE_URL, check, click, input_text, poll, viewport
+
+FIXTURE = os.environ.get("FIXTURE_URL", "http://127.0.0.1:3399")
+USER1_TOKEN = "access-user-1"
+USER2_TOKEN = "access-user-2"
+USER3_TOKEN = "access-user-3"
+USER4_TOKEN = "access-user-4"
 
 
-def seed_reviews(place_id, attribute_id, scores, *, prefix="author"):
-    for idx, score in enumerate(scores):
-        control("/__test/seed-place-review", {
-            "id": f"pb24-{place_id}-{attribute_id}-{prefix}-{idx}",
-            "authorId": f"{prefix}-{idx + 1}",
+def req(path, body=None, method="POST", token=None, idempotency_key=None):
+    payload = None if body is None else json.dumps(body).encode()
+    headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {token}"} if token else {})}
+    if idempotency_key:
+        headers["Idempotency-Key"] = idempotency_key
+    request_obj = urllib.request.Request(FIXTURE + path, data=payload, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(request_obj, timeout=10) as response:
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as error:
+        return error.code, json.load(error)
+
+
+def seed_place(place):
+    status, _ = req("/__test/seed-place", {"place": place})
+    assert status == 200, (place["id"], status)
+
+
+def post_review(place_id, token, attributes, key, score=4):
+    status, envelope = req(
+        "/api/posts",
+        {
+            "postType": "REVIEW",
+            "visibility": "PUBLIC",
             "placeId": place_id,
-            "content": f"Đánh giá {attribute_id} #{idx + 1}",
-            "authorScore": score,
-            "publishStatus": "PUBLISHED",
-            "publishedAt": f"2026-11-{idx + 1:02d}T10:00:00Z",
-            "attributes": [{"attributeId": attribute_id, "score": score}],
-        })
+            "content": f"Đánh giá {key}",
+            "review": {"authorScore": score, "attributes": attributes},
+        },
+        token=token,
+        idempotency_key=key,
+    )
+    assert status == 201, (status, envelope)
+    return envelope["data"]["postId"]
+
+
+async def login(browser, email):
+    await browser.evaluate("if (location.origin && location.origin.startsWith('http')) sessionStorage.clear()")
+    await navigate(browser, "/login", "#login-email")
+    await input_text(browser, "#login-email", email)
+    await input_text(browser, "#login-password", "Passw0rd!test")
+    await click(browser, ".login-submit")
+    await poll(browser, "location.pathname === '/' && document.querySelector('#composerToggle')", f"login {email}", timeout=30)
+
+
+async def assert_no_overflow(browser, label):
+    overflow = await browser.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+    assert overflow <= 1, f"horizontal overflow on {label}: {overflow}px"
 
 
 async def run(browser):
-    await browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": MAPS_DOUBLE})
-
-    # --- AC1 & AC2: 50% threshold hidden -> adding 5 reaches 60% Advantage; [1,2,2,4] -> 75% Disadvantage ---
-    control("/__test/seed-place", {
-        "id": "place-pb24-threshold",
-        "name": "Cà Phê Kiểm Chứng Ngưỡng PB-24",
-        "primaryCategoryId": "cafe",
-        "location": {"address": "268 Lý Thường Kiệt, Q10", "latitude": 10.7735, "longitude": 106.659},
-    })
-    # [5, 4, 2, 3] => 2/4 = 50% positive => unclassified, must be hidden!
-    seed_reviews("place-pb24-threshold", "drink-quality", [5, 4, 2, 3], prefix="pos")
-    # Older review by pos-1 (score 5) and DELETED review by pos-99 (score 5) must NOT push it over 50%.
-    control("/__test/seed-place-review", {
-        "id": "pb24-older-same-author",
-        "authorId": "pos-1",
-        "placeId": "place-pb24-threshold",
-        "publishStatus": "PUBLISHED",
-        "publishedAt": "2026-09-01T08:00:00Z",
-        "attributes": [{"attributeId": "drink-quality", "score": 5}],
-    })
-    control("/__test/seed-place-review", {
-        "id": "pb24-deleted-review",
-        "authorId": "pos-99",
-        "placeId": "place-pb24-threshold",
-        "publishStatus": "DELETED",
-        "publishedAt": "2026-11-20T08:00:00Z",
-        "attributes": [{"attributeId": "drink-quality", "score": 5}],
-    })
-
-    await navigate(browser, "/places/place-pb24-threshold", "#place-attributes-empty")
-    assert await browser.evaluate(
-        "document.querySelectorAll('#place-attributes [data-attribute-id]').length === 0"
-        " && !document.querySelector('#place-attributes-expand')"
-        " && !document.querySelector('#place-attributes').textContent.includes('Chất lượng đồ uống')"
-        " && window.pb13GpsReads === 0"
-    ), "AC1/AC2: 50% attribute with duplicate-author and deleted reviews must remain hidden"
-    print("PASS PB-24 AC1/AC2 (50% boundary): [5,4,2,3] + duplicate author + deleted review stays unclassified & hidden", flush=True)
-
-    # Add 5th author with score 5 -> [5,4,2,3,5] => 60% Advantage (n=5, avg=3.8)
-    # Add [1,2,2,4] on quiet-space => 75% Disadvantage (n=4, avg=2.25)
-    # Add an older published review by neg-1 with quiet-space=5 that must be overridden by newer neg-1 score=1
-    control("/__test/seed-place-review", {
-        "id": "pb24-pos-5",
-        "authorId": "pos-5",
-        "placeId": "place-pb24-threshold",
-        "publishStatus": "PUBLISHED",
-        "publishedAt": "2026-11-15T10:00:00Z",
-        "attributes": [{"attributeId": "drink-quality", "score": 5}],
-    })
-    control("/__test/seed-place-review", {
-        "id": "pb24-neg-1-older",
-        "authorId": "neg-1",
-        "placeId": "place-pb24-threshold",
-        "publishStatus": "PUBLISHED",
-        "publishedAt": "2026-08-01T10:00:00Z",
-        "attributes": [{"attributeId": "quiet-space", "score": 5}],
-    })
-    seed_reviews("place-pb24-threshold", "quiet-space", [1, 2, 2, 4], prefix="neg")
-
-    await navigate(browser, "/places/place-pb24-threshold", '#place-advantages [data-attribute-id="drink-quality"]')
-    await poll(
-        browser,
-        "document.querySelector('#place-advantages [data-attribute-id=\"drink-quality\"]')?.dataset.respondents === '5'"
-        " && document.querySelector('#place-advantages [data-attribute-id=\"drink-quality\"]')?.dataset.averageScore === '3.8'"
-        " && document.querySelector('#place-disadvantages [data-attribute-id=\"quiet-space\"]')?.dataset.respondents === '4'"
-        " && document.querySelector('#place-disadvantages [data-attribute-id=\"quiet-space\"]')?.dataset.averageScore === '2.25'",
-        "AC2 Advantage (60%, n=5, avg=3.8) and Disadvantage (75%, n=4, avg=2.25) rendered",
-        20,
-    )
-    assert await browser.evaluate(
-        "document.querySelector('#place-advantages [data-attribute-id=\"drink-quality\"]').textContent.includes('Chất lượng đồ uống')"
-        " && document.querySelector('#place-advantages [data-attribute-id=\"drink-quality\"]').textContent.includes('3,8/5')"
-        " && document.querySelector('#place-advantages [data-attribute-id=\"drink-quality\"]').textContent.includes('5 người phản hồi')"
-        " && document.querySelector('#place-advantages [data-attribute-id=\"drink-quality\"]').textContent.includes('60% tích cực')"
-        " && document.querySelector('#place-disadvantages [data-attribute-id=\"quiet-space\"]').textContent.includes('Không gian yên tĩnh')"
-        " && document.querySelector('#place-disadvantages [data-attribute-id=\"quiet-space\"]').textContent.includes('2,25/5')"
-        " && document.querySelector('#place-disadvantages [data-attribute-id=\"quiet-space\"]').textContent.includes('4 người phản hồi')"
-        " && document.querySelector('#place-disadvantages [data-attribute-id=\"quiet-space\"]').textContent.includes('75% tiêu cực')"
-        " && !document.querySelector('#place-attributes-expand')"
-    ), "AC2 rendered labels, averageScore, respondents and ratios must match"
-    print("PASS PB-24 AC1/AC2: 60% Advantage (n=5, 3,8/5) and 75% Disadvantage (n=4, 2,25/5) rendered accurately", flush=True)
-
-    # --- AC3 & AC4: 7 Advantages + 3 Disadvantages + 2 Unclassified => default 5+2 with + button -> expand to 7+3 ---
-    control("/__test/seed-place", {
-        "id": "place-pb24-many",
-        "name": "Tổ Hợp 12 Thuộc Tính PB-24",
+    # 1. Guest AT-27 / AT-28 / AT-29 + AT-46 on multi-category place (7 Pros, 3 Cons, 2 exact-50% unclassified)
+    seed_place({
+        "id": "place-attr-multi",
+        "name": "Tổ hợp Cà phê & Thời trang",
         "primaryCategoryId": "cafe",
         "secondaryCategoryIds": ["restaurant-food", "fashion-store"],
-        "location": {"address": "88 Nguyễn Huệ, Q1", "latitude": 10.7745, "longitude": 106.703},
-        "attributeNames": {"parking-convenience": "Chỗ gửi xe thuận tiện"},
+        "businessStatus": "ACTIVE",
+        "recordStatus": "ACTIVE",
+        "location": {"address": "227 Nguyễn Văn Cừ, Q.5", "latitude": 10.7735, "longitude": 106.659},
     })
-    # 7 Advantages
-    seed_reviews("place-pb24-many", "drink-quality", [5, 5, 5, 5, 4, 4], prefix="a1")         # +6/6
-    seed_reviews("place-pb24-many", "food-quality", [5, 5, 5, 4, 4], prefix="a2")             # +5/5
-    seed_reviews("place-pb24-many", "service-quality", [5, 5, 4, 4, 4, 2], prefix="a3")       # +5/6
-    seed_reviews("place-pb24-many", "comfortable-space", [5, 5, 4, 4, 3], prefix="a4")        # +4/5
-    seed_reviews("place-pb24-many", "hygiene", [5, 4, 4, 2], prefix="a5")                     # +3/4
-    seed_reviews("place-pb24-many", "style-variety", [5, 4, 4, 3, 2], prefix="a6")            # +3/5
-    seed_reviews("place-pb24-many", "value-for-money", [5, 4, 3], prefix="a7")                # +2/3
-    # 3 Disadvantages
-    seed_reviews("place-pb24-many", "quiet-space", [1, 1, 2, 2, 4], prefix="d1")              # -4/5
-    seed_reviews("place-pb24-many", "fitting-room-experience", [1, 2, 2, 4], prefix="d2")     # -3/4
-    seed_reviews("place-pb24-many", "study-work-friendly", [1, 2, 4], prefix="d3")            # -2/3
-    # 2 Unclassified
-    seed_reviews("place-pb24-many", "staff-attitude", [5, 4, 2, 3], prefix="u1")              # 50%
-    seed_reviews("place-pb24-many", "parking-convenience", [3, 3, 4, 2], prefix="u2")         # 25%/25%
+    post_review(
+        "place-attr-multi",
+        USER1_TOKEN,
+        [
+            {"attributeId": "drink-quality", "score": 5},
+            {"attributeId": "quiet-space", "score": 5},
+            {"attributeId": "study-work-friendly", "score": 5},
+            {"attributeId": "service-quality", "score": 4},
+            {"attributeId": "food-quality", "score": 5},
+            {"attributeId": "hygiene", "score": 4},
+            {"attributeId": "comfortable-space", "score": 4},
+            {"attributeId": "staff-attitude", "score": 1},
+            {"attributeId": "style-variety", "score": 2},
+            {"attributeId": "value-for-money", "score": 2},
+            {"attributeId": "fitting-room", "score": 5},
+            {"attributeId": "fashion-staff-attitude", "score": 5},
+        ],
+        "attr-multi-u1",
+    )
+    post_review(
+        "place-attr-multi",
+        USER2_TOKEN,
+        [
+            {"attributeId": "drink-quality", "score": 5},
+            {"attributeId": "quiet-space", "score": 5},
+            {"attributeId": "study-work-friendly", "score": 4},
+            {"attributeId": "service-quality", "score": 4},
+            {"attributeId": "food-quality", "score": 5},
+            {"attributeId": "hygiene", "score": 4},
+            {"attributeId": "comfortable-space", "score": 4},
+            {"attributeId": "staff-attitude", "score": 1},
+            {"attributeId": "style-variety", "score": 2},
+            {"attributeId": "value-for-money", "score": 2},
+            {"attributeId": "fitting-room", "score": 4},
+            {"attributeId": "fashion-staff-attitude", "score": 4},
+        ],
+        "attr-multi-u2",
+    )
+    post_review(
+        "place-attr-multi",
+        USER3_TOKEN,
+        [
+            {"attributeId": "drink-quality", "score": 5},
+            {"attributeId": "quiet-space", "score": 5},
+            {"attributeId": "staff-attitude", "score": 1},
+            {"attributeId": "fitting-room", "score": 2},
+            {"attributeId": "fashion-staff-attitude", "score": 2},
+        ],
+        "attr-multi-u3",
+    )
+    post_review(
+        "place-attr-multi",
+        USER4_TOKEN,
+        [
+            {"attributeId": "fitting-room", "score": 3},
+            {"attributeId": "fashion-staff-attitude", "score": 3},
+        ],
+        "attr-multi-u4",
+    )
 
-    await navigate(browser, "/places/place-pb24-many", "#place-attributes-expand")
-    expected_default_adv = "drink-quality,food-quality,service-quality,comfortable-space,hygiene"
-    expected_default_dis = "quiet-space,fitting-room-experience"
+    await browser.send(
+        "Page.addScriptToEvaluateOnNewDocument",
+        {"source": GEO_COUNTER_SCRIPT + "\n" + FAKE_PLACE_MAPS_SCRIPT},
+    )
+    await navigate(browser, "/places/place-attr-multi", '[data-testid="place-pros-group"]')
+    await check(browser, "location.pathname === '/places/place-attr-multi' && window.__geoCalls === 0", "AT-46 guest stays on place with zero geolocation")
+    await check(
+        browser,
+        """(() => {
+          const pros = document.querySelectorAll('[data-testid="place-pros-group"] [data-attribute-group="pro"]');
+          const cons = document.querySelectorAll('[data-testid="place-cons-group"] [data-attribute-group="con"]');
+          const text = document.querySelector('[data-testid="place-attributes-summary"]')?.textContent || '';
+          return pros.length === 5 && cons.length === 2
+            && text.includes('5.0/5')
+            && text.includes('3 người phản hồi')
+            && !document.querySelector('[data-testid="place-attributes-summary"] [data-attribute-id="fitting-room"]')
+            && !document.querySelector('[data-testid="place-attributes-summary"] [data-attribute-id="fashion-staff-attitude"]');
+        })()""",
+        "AT-27/29 default collapsed view renders max 5 Pros / 2 Cons and excludes exact-50% attributes",
+    )
+
+    state_before_expand = control("/__test/state")
+    guest_attr_reqs = [r for r in state_before_expand["requests"] if r["path"] == "/api/places/place-attr-multi/attributes"]
+    assert guest_attr_reqs and all(r.get("actor") is None for r in guest_attr_reqs), guest_attr_reqs
+
+    await click(browser, '[data-testid="place-attributes-expand-btn"]')
     await poll(
         browser,
-        f"[...document.querySelectorAll('#place-advantages [data-attribute-id]')].map(e => e.dataset.attributeId).join() === {json.dumps(expected_default_adv)}"
-        f" && [...document.querySelectorAll('#place-disadvantages [data-attribute-id]')].map(e => e.dataset.attributeId).join() === {json.dumps(expected_default_dis)}"
-        " && document.querySelector('#place-attributes-expand')?.textContent.includes('+')",
-        "AC4 default view shows top 5 advantages, top 2 disadvantages and + button",
-        20,
+        "document.querySelectorAll('[data-attribute-group=\"pro\"]').length === 7 && document.querySelectorAll('[data-attribute-group=\"con\"]').length === 3",
+        "AT-28 expanded view renders all 7 Pros and 3 Cons",
+        timeout=15,
     )
-    # Confirm the API call used expanded=false as guest
-    attr_reqs_before = [
-        r for r in control("/__test/state")["requests"]
-        if r["path"] == "/api/places/place-pb24-many/attributes"
-    ]
-    assert len(attr_reqs_before) == 1 and attr_reqs_before[0]["query"].get("expanded") == "false" and attr_reqs_before[0]["viewer"] == "guest", attr_reqs_before
-    print("PASS PB-24 AC4: default view renders 5 ranked advantages + 2 disadvantages with + button (expanded=false, guest)", flush=True)
+    await check(
+        browser,
+        """(() => {
+          const summary = document.querySelector('[data-testid="place-attributes-summary"]');
+          const groups = summary ? summary.querySelectorAll('[data-testid="place-pros-group"], [data-testid="place-cons-group"]') : [];
+          const items = summary ? [...summary.querySelectorAll('[data-testid="place-attribute-item"]')] : [];
+          return groups.length === 2
+            && items.length === 10
+            && items.every(el => ['pro', 'con'].includes(el.getAttribute('data-attribute-group')))
+            && !summary?.querySelector('[data-attribute-id="fitting-room"]')
+            && !summary?.querySelector('[data-attribute-id="fashion-staff-attitude"]')
+            && document.querySelector('[data-testid="place-attributes-expand-btn"]')?.getAttribute('aria-expanded') === 'true';
+        })()""",
+        "AT-28 expanded view uses strictly 2 groups and excludes unclassified attributes",
+    )
+    state_after_expand = control("/__test/state")
+    assert any(
+        r["path"] == "/api/places/place-attr-multi/attributes" and r.get("query", {}).get("expanded") == "true"
+        for r in state_after_expand["requests"]
+    )
 
-    # Click + button -> expanded=true -> renders all 7 advantages + 3 disadvantages, 0 unclassified, no neutral group
-    await click(browser, "#place-attributes-expand")
-    expected_all_adv = "drink-quality,food-quality,service-quality,comfortable-space,hygiene,style-variety,value-for-money"
-    expected_all_dis = "quiet-space,fitting-room-experience,study-work-friendly"
+    await click(browser, '[data-testid="place-attributes-expand-btn"]')
     await poll(
         browser,
-        "document.querySelector('#place-attributes')?.dataset.expanded === 'true'"
-        f" && [...document.querySelectorAll('#place-advantages [data-attribute-id]')].map(e => e.dataset.attributeId).join() === {json.dumps(expected_all_adv)}"
-        f" && [...document.querySelectorAll('#place-disadvantages [data-attribute-id]')].map(e => e.dataset.attributeId).join() === {json.dumps(expected_all_dis)}"
-        " && !document.querySelector('#place-attributes-expand')"
-        " && Boolean(document.querySelector('#place-attributes-collapse'))",
-        "AC3 expanded view shows all 7 advantages + 3 disadvantages and hides + button",
-        20,
+        "document.querySelectorAll('[data-attribute-group=\"pro\"]').length === 5 && document.querySelectorAll('[data-attribute-group=\"con\"]').length === 2",
+        "collapse restores 5/2 summary mode",
+        timeout=15,
     )
-    assert await browser.evaluate(
-        "document.querySelectorAll('#place-attributes [data-attribute-group]').length === 12"  # 2 group containers + 7 adv + 3 dis
-        " && !document.querySelector('#place-attributes [data-attribute-id=\"staff-attitude\"]')"
-        " && !document.querySelector('#place-attributes [data-attribute-id=\"parking-convenience\"]')"
-        " && !document.querySelector('#place-attributes').textContent.includes('Thái độ nhân viên')"
-        " && !document.querySelector('#place-attributes').textContent.includes('Chỗ gửi xe thuận tiện')"
-        " && !document.querySelector('#place-attributes').textContent.toLowerCase().includes('trung tính')"
-    ), "AC3: 2 unclassified attributes must remain hidden and no neutral group may appear"
-    attr_reqs_after = [
-        r for r in control("/__test/state")["requests"]
-        if r["path"] == "/api/places/place-pb24-many/attributes"
-    ]
-    assert len(attr_reqs_after) == 2 and attr_reqs_after[1]["query"].get("expanded") == "true", attr_reqs_after
-    print("PASS PB-24 AC3: clicking + loads expanded=true with 7 Advantages + 3 Disadvantages, 0 unclassified, no neutral group", flush=True)
 
-    # Collapse smoothly back to 5 + 2
-    await click(browser, "#place-attributes-collapse")
-    await poll(
-        browser,
-        "document.querySelector('#place-attributes')?.dataset.expanded === 'false'"
-        " && document.querySelectorAll('#place-advantages [data-attribute-id]').length === 5"
-        " && document.querySelectorAll('#place-disadvantages [data-attribute-id]').length === 2"
-        " && Boolean(document.querySelector('#place-attributes-expand'))",
-        "collapse restores 5+2 and + button",
-        20,
-    )
-    print("PASS PB-24 collapse toggle returns cleanly to 5+2 view", flush=True)
-
-    # --- Resilience: transient attributes API failure preserves Place name, address, map, rating & reviews and recovers on retry ---
-    control("/__test/fail-next", {
-        "path": "/api/places/place-pb24-many/attributes",
-        "method": "GET",
-        "status": 503,
-        "message": "Dịch vụ thuộc tính tạm bận",
+    # 2. Pre-#78 404 silent fallback
+    seed_place({
+        "id": "place-pre78",
+        "name": "Quán Pre-78",
+        "primaryCategoryId": "cafe",
+        "secondaryCategoryIds": [],
+        "businessStatus": "ACTIVE",
+        "recordStatus": "ACTIVE",
+        "location": {"address": "12 Lê Lợi", "latitude": 10.78, "longitude": 106.70},
     })
-    await navigate(browser, "/places/place-pb24-many", "#place-attributes-error")
+    control("/__test/fail-next", {"path": "/api/places/place-pre78/attributes", "method": "GET", "status": 404})
+    await navigate(browser, "/places/place-pre78", '[data-testid="place-directions-link"]')
     await poll(
         browser,
-        "document.querySelector('#place-name')?.textContent === 'Tổ Hợp 12 Thuộc Tính PB-24'"
-        " && document.querySelector('#place-address')?.textContent.includes('88 Nguyễn Huệ')"
-        " && document.querySelector('#place-rating')?.textContent.includes('/5')"
-        " && Boolean(document.querySelector('#place-directions'))"
-        " && document.querySelectorAll('#place-reviews li').length > 0"
-        " && Boolean(document.querySelector('#place-attributes-retry'))",
-        "attributes error preserves core Place detail and exposes retry",
-        20,
+        "document.body.textContent.includes('Quán Pre-78') && document.querySelector('[data-testid=\"place-attributes-summary\"]') === null && document.querySelector('[role=\"alert\"]') === null",
+        "pre-#78 404 degrades silently without alert or hiding place info",
+        timeout=15,
     )
-    await click(browser, "#place-attributes-retry")
+    pre78_reqs = [r for r in control("/__test/state")["requests"] if r["path"] == "/api/places/place-pre78/attributes"]
+    assert pre78_reqs and pre78_reqs[0]["status"] == 404, pre78_reqs
+
+    # 3. Authenticated live mutation sync (AC 3) + VI/EN + Light/Dark + 1440x900 & 375x812 overflow
+    seed_place({
+        "id": "place-live-attr",
+        "name": "Cà phê Live Sync",
+        "primaryCategoryId": "cafe",
+        "secondaryCategoryIds": [],
+        "businessStatus": "ACTIVE",
+        "recordStatus": "ACTIVE",
+        "location": {"address": "88 Đồng Khởi", "latitude": 10.775, "longitude": 106.705},
+    })
+    post_review("place-live-attr", USER2_TOKEN, [{"attributeId": "drink-quality", "score": 5}], "live-u2")
+    post_review("place-live-attr", USER3_TOKEN, [{"attributeId": "drink-quality", "score": 3}], "live-u3")
+
+    await login(browser, "son@example.test")
+    await navigate(browser, "/places/place-live-attr", '[data-testid="place-attributes-summary"][data-attributes-empty="true"]')
+    await click(browser, "#placeWritePostBtn")
+    await poll(browser, "document.querySelector('#composerPanel')?.getClientRects().length > 0", "composer opens from place CTA")
+    await click(browser, "#postTypeTabREVIEW")
+    await input_text(browser, "#shareTextInput", "Đánh giá live attributes")
+    await click(browser, '[data-author-score="4"]')
+    await click(browser, "#deepReviewToggle")
+    await poll(browser, "document.querySelector('#deepReviewPanel [data-attribute-id=\"drink-quality\"]') !== null", "deep review drink-quality opens")
+    await click(browser, '[aria-label="Chất lượng đồ uống 5 sao"]')
+    await click(browser, "#sendPostBtn")
+
     await poll(
         browser,
-        "document.querySelectorAll('#place-advantages [data-attribute-id]').length === 5"
-        " && document.querySelectorAll('#place-disadvantages [data-attribute-id]').length === 2"
-        " && !document.querySelector('#place-attributes-error')",
-        "retry recovers Place attributes cleanly",
-        20,
+        """(() => {
+          const item = document.querySelector('[data-testid="place-pros-group"] [data-attribute-id="drink-quality"]');
+          if (!item) return false;
+          const text = item.textContent || '';
+          return text.includes('Chất lượng đồ uống')
+            && text.includes('67%')
+            && text.includes('3 người phản hồi')
+            && text.includes('4.3/5');
+        })()""",
+        "AC3 live mutation sync updates Pros/Cons card without page reload",
+        timeout=20,
     )
-    print("PASS PB-24 resilience: attributes API error preserves Place content and recovers on retry", flush=True)
+
+    from connected_ui_helpers import set_theme, switch_locale
+    await switch_locale(browser, "en")
+    await poll(
+        browser,
+        """(() => {
+          const summary = document.querySelector('[data-testid="place-attributes-summary"]');
+          const text = summary?.textContent || '';
+          return document.documentElement.lang === 'en'
+            && text.includes('Community Pros & Cons')
+            && text.includes('Drink quality')
+            && text.includes('3 respondents')
+            && text.includes('67% positive');
+        })()""",
+        "EN locale translates heading, attribute label, respondents, and %",
+        timeout=15,
+    )
+
+    await set_theme(browser, "dark")
+
+    try:
+        for theme_name in ("light", "dark"):
+            await browser.evaluate(f"document.documentElement.setAttribute('data-theme', {json.dumps(theme_name)})")
+            for w, h in ((1440, 900), (375, 812)):
+                await viewport(browser, w, h)
+                await assert_no_overflow(browser, f"/places/place-live-attr {theme_name} {w}x{h}")
+    finally:
+        await viewport(browser, 1440, 900)
+        await set_theme(browser, "light")
+        await switch_locale(browser, "vi")
+
+    await check(browser, "window.__geoCalls === 0", "zero navigator.geolocation calls across entire suite")
+    print("PASS SE214-34: AT-27/28/29 Place Pros & Cons summary, pre-#78 fallback, AC3 live sync, i18n, and overflow checks", flush=True)

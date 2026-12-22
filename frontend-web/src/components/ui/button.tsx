@@ -9,15 +9,15 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-[var(--cta-bg)] text-[var(--cta-fg)] border border-[rgba(255,245,228,0.22)] shadow-[0_8px_20px_-10px_rgba(0,0,0,0.55)] hover:bg-[var(--cta-bg-hover)]",
+          "bg-[var(--cta-bg)] text-[var(--cta-fg)] border border-[rgba(255,245,228,0.22)] shadow-[0_8px_20px_-10px_rgba(0,0,0,0.55)] hover:bg-[var(--cta-bg-hover)] hover:-translate-y-[1px]",
         glass:
-          "bg-[var(--surface-translucent)] text-foreground border border-[var(--border-strong)] backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_4px_14px_-6px_rgba(0,0,0,0.35)] hover:bg-[var(--surface-tray)] hover:border-white/25",
+          "bg-[var(--surface-translucent)] text-foreground border border-[var(--border-strong)] backdrop-blur-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_4px_14px_-6px_rgba(0,0,0,0.35)] hover:bg-[var(--surface-tray)] hover:border-white/25 hover:-translate-y-[0.5px]",
         destructive:
-          "bg-destructive/15 text-destructive border border-destructive/30 backdrop-blur-md hover:bg-destructive/25 focus-visible:ring-destructive/25",
+          "bg-destructive/15 text-destructive border border-destructive/30 hover:bg-destructive/25 focus-visible:ring-destructive/25",
         outline:
-          "border border-[var(--border-subtle)] bg-[var(--surface-translucent)] backdrop-blur-md text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]",
+          "border border-[var(--border-subtle)] bg-[var(--surface-solid)] text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]",
         secondary:
-          "bg-[var(--surface-subtle)] text-secondary-foreground border border-[var(--border-subtle)] backdrop-blur-sm hover:bg-[var(--surface-tray)] hover:border-[var(--border-strong)]",
+          "bg-[var(--surface-subtle)] text-secondary-foreground border border-[var(--border-subtle)] hover:bg-[var(--surface-tray)] hover:border-[var(--border-strong)]",
         ghost:
           "text-foreground/85 hover:bg-[var(--surface-subtle)] hover:text-foreground",
         link: "text-primary underline-offset-4 hover:underline",

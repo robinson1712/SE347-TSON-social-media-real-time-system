@@ -1,12 +1,8 @@
+import type { Locale } from "./i18n.ts";
+
 const DEFAULT_FALLBACK_VI = "Hệ thống đang gặp sự cố tạm thời. Vui lòng thử lại sau.";
+const DEFAULT_FALLBACK_EN = "Something went wrong. Please try again shortly.";
 const MAX_SAFE_ERROR_LENGTH = 280;
-
-/** Stable code the API client puts on a request that never reached the server. */
-export const NETWORK_OFFLINE_CODE = "NETWORK_OFFLINE";
-
-const OFFLINE_COPY_VI = "Không có kết nối mạng. Hãy kiểm tra kết nối rồi thử lại.";
-const SERVICE_COPY_VI = "Hệ thống đang bận hoặc tạm gián đoạn. Vui lòng thử lại sau ít phút.";
-const FETCH_FAILURE = /failed\s+to\s+fetch|fetch\s+failed|network\s*error|load\s+failed|networkerror/i;
 
 const RAW_HTTP_STATUS_PHRASE =
   /^(bad request|unauthorized|forbidden|not found|method not allowed|not acceptable|request timeout|conflict|gone|payload too large|unsupported media type|unprocessable entity|too many requests|internal server error|not implemented|bad gateway|service unavailable|gateway timeout)$/i;
@@ -25,66 +21,30 @@ const TECHNICAL_LEAK_PATTERNS: readonly RegExp[] = [
   /\b(exception|stack\s*trace|traceback|nullpointer|illegalstate|illegalargument|runtimeexception)\b/i,
   /\b(typeerror|referenceerror|syntaxerror|rangeerror|keyerror|valueerror|attributeerror|indexerror)\b/i,
   /\b(feign|hibernate|jdbc|sqlstate|sqlalchemy|psycopg2?|pydantic|uvicorn|fastapi|netty|tomcat|jetty)\b/i,
-  /\b(org\.springframework|java\.lang\.|java\.sql\.|java\.io\.|java\.net\.|com\.socialapp\.|com\.vibesocial\.|io\.github\.resilience4j)\b/i,
+  /\b(org\.springframework|io\.github\.resilience4j)\b/i,
+  /\b(java\.lang|java\.sql|java\.io|java\.net|com\.vibesocial|com\.socialapp)\./i,
   /(^|\s)at\s+[a-z0-9_$.]+\([^)]*\)/i,
   /\bcaused\s+by\s*:/i,
   /\b(select\s+.+\s+from\s+|insert\s+into\s+|update\s+\w+\s+set\s+|delete\s+from\s+)/i,
   /\b(relation\s+"[^"]+"\s+does\s+not\s+exist|column\s+"[^"]+"\s+does\s+not\s+exist|duplicate\s+key\s+value\s+violates|violates\s+(foreign\s+key|unique|not-null)\s+constraint)\b/i,
   /^(http|status|error)\s*\d{3}\b/i,
-  /\b(http|status(\s+code)?)\s*5\d\d\b/i,
+  /\bhttp\s*\d{3}\b/i,
+  /\bstatus(\s+code)?\s*5\d\d\b/i,
+  /gateway\s*\/\s*proxy/i,
   /^(unexpected\s+token|json\.parse|cannot\s+read\s+propert|cannot\s+destructure|server\s+(error|down|failure|unavailable)|upstream\s+|downstream\s+|proxy\s+error)/i,
   /\bfile\s+"[^"]+",\s+line\s+\d+/i,
 ];
 
-/** Known server messages worth keeping as guidance, rewritten cleanly in Vietnamese. */
-const KNOWN_MESSAGES: readonly { test: RegExp; vi: (match: RegExpMatchArray) => string }[] = [
-  {
-    test: /not pending/i,
-    vi: () => "Lời mời này đã được xử lý trước đó.",
-  },
-  {
-    test: /exceeds the (\d+) character limit|at most (\d+) characters/i,
-    vi: (match) => `Nội dung quá dài. Tối đa ${match[1] ?? match[2]} ký tự.`,
-  },
-  {
-    test: /violates community guidelines/i,
-    vi: () => "Nội dung này vi phạm tiêu chuẩn cộng đồng.",
-  },
-  {
-    test: /\bcannot (follow|block|send a friend request to) yourself/i,
-    vi: () => "Bạn không thể thực hiện thao tác này với chính mình.",
-  },
-  {
-    test: /email\s+already\s+(in\s+use|exists|registered)/i,
-    vi: () => "Email này đã được sử dụng. Hãy dùng email khác hoặc đăng nhập.",
-  },
-  {
-    test: /phone(\s+number)?\s+already\s+(in\s+use|exists|registered)/i,
-    vi: () => "Số điện thoại này đã được sử dụng. Hãy kiểm tra lại hoặc dùng số khác.",
-  },
-  {
-    test: /phone\s+number\s+is\s+required\s+and\s+must\s+be\s+valid/i,
-    vi: () => "Số điện thoại chưa hợp lệ. Hãy kiểm tra lại.",
-  },
-];
-
-const VIETNAMESE_LETTER = /[ăâđêôơưàáạảãằắặẳẵầấậẩẫèéẹẻẽềếệểễìíịỉĩòóọỏõồốộổỗờớợởỡùúụủũừứựửữỳýỵỷỹ]/i;
-
-function resolveFallback(fallback: string): string {
+function resolveFallback(fallback: string, locale?: Locale): string {
   const trimmed = typeof fallback === "string" ? fallback.trim() : "";
-  return trimmed || DEFAULT_FALLBACK_VI;
+  if (trimmed) return trimmed;
+  return locale === "en" ? DEFAULT_FALLBACK_EN : DEFAULT_FALLBACK_VI;
 }
 
 function readErrorStatus(cause: unknown): number | null {
   if (!cause || typeof cause !== "object") return null;
   const status = (cause as { status?: unknown }).status;
   return typeof status === "number" && Number.isFinite(status) ? status : null;
-}
-
-function readErrorCode(cause: unknown): string {
-  if (!cause || typeof cause !== "object") return "";
-  const code = (cause as { code?: unknown }).code;
-  return typeof code === "string" ? code.trim().toUpperCase() : "";
 }
 
 function readErrorMessage(cause: unknown): string {
@@ -102,43 +62,112 @@ function looksTechnicalOrUnsafe(message: string): boolean {
   return TECHNICAL_LEAK_PATTERNS.some((pattern) => pattern.test(message));
 }
 
+const OFFLINE_COPY = {
+  vi: "Không có kết nối mạng. Hãy kiểm tra kết nối rồi thử lại.",
+  en: "No connection. Check your network and try again.",
+} as const;
+const SERVICE_COPY = {
+  vi: "Hệ thống đang bận hoặc tạm gián đoạn. Vui lòng thử lại sau ít phút.",
+  en: "The system is busy or temporarily unavailable. Please try again in a few minutes.",
+} as const;
+
+/** Stable code the API client puts on a request that never reached the server. */
+export const NETWORK_OFFLINE_CODE = "NETWORK_OFFLINE";
+
+const FETCH_FAILURE = /failed\s+to\s+fetch|fetch\s+failed|network\s*error|load\s+failed|networkerror/i;
+
+const localeKey = (locale?: Locale) => (locale === "en" ? "en" : "vi");
+
 /**
- * Offline or temporarily failing service in Vietnamese. Returns null for any other
+ * Offline or temporarily failing service, in the chosen language. Returns null for any other
  * failure so callers can fall through to their own business-error mapping.
  */
-export function transportErrorMessage(cause: unknown): string | null {
+export function transportErrorMessage(cause: unknown, locale?: Locale): string | null {
+  const lang = localeKey(locale);
   const status = readErrorStatus(cause);
-  const code = readErrorCode(cause);
-  if (code === NETWORK_OFFLINE_CODE) return OFFLINE_COPY_VI;
-  if (status === null && cause instanceof Error && FETCH_FAILURE.test(cause.message)) return OFFLINE_COPY_VI;
-  if (status !== null && status >= 500) return SERVICE_COPY_VI;
+  const code = cause && typeof cause === "object" ? (cause as { code?: unknown }).code : undefined;
+  if (code === NETWORK_OFFLINE_CODE) return OFFLINE_COPY[lang];
+  if (status === null && cause instanceof Error && FETCH_FAILURE.test(cause.message)) return OFFLINE_COPY[lang];
+  if (status !== null && status >= 500) return SERVICE_COPY[lang];
   return null;
 }
 
-function offlineMessage(cause: unknown): string | null {
-  const transport = transportErrorMessage(cause);
-  return transport === SERVICE_COPY_VI ? null : transport;
-}
+/** Known server messages worth keeping as guidance, rewritten in the chosen language. */
+const KNOWN_MESSAGES: readonly { test: RegExp; vi: (m: RegExpMatchArray) => string; en: (m: RegExpMatchArray) => string }[] = [
+  {
+    test: /not pending/i,
+    vi: () => "Lời mời này đã được xử lý trước đó.",
+    en: () => "This request has already been handled.",
+  },
+  {
+    test: /exceeds the (\d+) character limit|at most (\d+) characters/i,
+    vi: (m) => `Nội dung quá dài. Tối đa ${m[1] ?? m[2]} ký tự.`,
+    en: (m) => `Too long. Maximum ${m[1] ?? m[2]} characters.`,
+  },
+  {
+    test: /violates community guidelines/i,
+    vi: () => "Nội dung này vi phạm tiêu chuẩn cộng đồng.",
+    en: () => "This content violates the community guidelines.",
+  },
+  {
+    test: /\bcannot (follow|block|send a friend request to) yourself/i,
+    vi: () => "Bạn không thể thực hiện thao tác này với chính mình.",
+    en: () => "You cannot do this to yourself.",
+  },
+  {
+    test: /email\s+already\s+(in\s+use|exists|registered)/i,
+    vi: () => "Email này đã được sử dụng. Hãy dùng email khác hoặc đăng nhập.",
+    en: () => "This email is already in use. Use another email or sign in.",
+  },
+  {
+    test: /phone(\s+number)?\s+already\s+(in\s+use|exists|registered)/i,
+    vi: () => "Số điện thoại này đã được sử dụng. Hãy kiểm tra lại hoặc dùng số khác.",
+    en: () => "This phone number is already in use. Check it or use another number.",
+  },
+  {
+    test: /phone\s+number\s+is\s+required\s+and\s+must\s+be\s+valid/i,
+    vi: () => "Số điện thoại chưa hợp lệ. Hãy kiểm tra lại.",
+    en: () => "Please enter a valid phone number.",
+  },
+];
 
-function serverMessageForUser(message: string): string | null {
+const VIETNAMESE_LETTER = /[ăâđêôơưàáạảãằắặẳẵầấậẩẫèéẹẻẽềếệểễìíịỉĩòóọỏõồốộổỗờớợởỡùúụủũừứựửữỳýỵỷỹ]/i;
+// English server text is kept only when it reads as input guidance and exposes no field, header or id name.
+const EN_GUIDANCE = /\b(must|at least|required|maximum|too (long|short|large|many)|not allowed|unsupported file)\b/i;
+const EN_INTERNAL = /[a-z][A-Z]|[A-Za-z]+-[A-Z][a-z]+|\b(header|parameter|query|payload|token|id)\b/;
+
+/** A message the server (4xx) wrote: keep only text that is meant for this user, in this language. */
+function serverMessageForUser(message: string, locale: Locale | undefined): string | null {
+  const lang = localeKey(locale);
   for (const known of KNOWN_MESSAGES) {
     const match = message.match(known.test);
-    if (match) return known.vi(match);
+    if (match) return known[lang](match);
   }
-  return VIETNAMESE_LETTER.test(message) ? message : null;
+  if (lang === "vi") return VIETNAMESE_LETTER.test(message) ? message : null;
+  if (VIETNAMESE_LETTER.test(message)) return null;
+  return EN_GUIDANCE.test(message) && !EN_INTERNAL.test(message) ? message : null;
+}
+
+function offlineMessage(cause: unknown, locale?: Locale): string | null {
+  const transport = transportErrorMessage(cause, locale);
+  return transport === SERVICE_COPY[localeKey(locale)] ? null : transport;
 }
 
 /**
  * Normalizes an API or runtime error into user-safe UI copy.
+ *
  * Strips HTTP >= 500 details, Resilience4j/Feign/Spring/SQL/Python traces,
  * network errors, and raw HTTP status phrases while preserving legitimate
- * user-facing 4xx / client validation messages.
+ * user-facing 4xx / client validation messages. Use `userSafeError` for user actions.
  */
-export function sanitizeUiError(cause: unknown, fallback = DEFAULT_FALLBACK_VI): string {
-  const safeFallback = resolveFallback(fallback);
-  const offline = offlineMessage(cause);
+export function sanitizeUiError(
+  cause: unknown,
+  fallback: string,
+  locale?: Locale,
+): string {
+  const safeFallback = resolveFallback(fallback, locale);
+  const offline = offlineMessage(cause, locale);
   if (offline) return offline;
-
   const status = readErrorStatus(cause);
   if (status !== null && status >= 500) {
     return safeFallback;
@@ -153,35 +182,28 @@ export function sanitizeUiError(cause: unknown, fallback = DEFAULT_FALLBACK_VI):
 }
 
 /**
- * Stricter variant for user actions (login, register, comment, post, friends, chat, profile).
- * Offline and failing service get dedicated copy; HTTP 409 duplicate email/phone and known
- * server messages are localized cleanly; raw 4xx English/internal text falls back to `fallback`.
+ * Stricter variant for the user's own actions (login, comment, post, friends, chat, profile).
+ * Offline and failing service get their own copy in the chosen language; a server 4xx message
+ * is shown only when it is guidance for this user in this language, otherwise `fallback`.
  */
-export function userSafeError(cause: unknown, fallback = DEFAULT_FALLBACK_VI): string {
-  const safeFallback = resolveFallback(fallback);
-  const transport = transportErrorMessage(cause);
+export function userSafeError(
+  cause: unknown,
+  fallback: string,
+  locale?: Locale,
+): string {
+  const safeFallback = resolveFallback(fallback, locale);
+  const transport = transportErrorMessage(cause, locale);
   if (transport) return transport;
-
-  const code = readErrorCode(cause);
-  if (code === "EMAIL_ALREADY_IN_USE") {
-    return "Email này đã được sử dụng. Hãy dùng email khác hoặc đăng nhập.";
-  }
-  if (code === "PHONE_ALREADY_IN_USE") {
-    return "Số điện thoại này đã được sử dụng. Hãy kiểm tra lại hoặc dùng số khác.";
-  }
 
   const raw = readErrorMessage(cause);
   if (!raw) return safeFallback;
-
-  for (const known of KNOWN_MESSAGES) {
-    const match = raw.match(known.test);
-    if (match) return known.vi(match);
-  }
+  const known = KNOWN_MESSAGES.find((entry) => entry.test.test(raw));
+  if (known) return known[localeKey(locale)](raw.match(known.test)!);
   if (looksTechnicalOrUnsafe(raw)) return safeFallback;
 
   const status = readErrorStatus(cause);
   if (status !== null && status >= 400) {
-    return serverMessageForUser(raw) ?? safeFallback;
+    return serverMessageForUser(raw, locale) ?? safeFallback;
   }
   return raw;
 }

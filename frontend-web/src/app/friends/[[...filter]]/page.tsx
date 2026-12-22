@@ -1,4 +1,4 @@
-export const metadata = {title: "Friends · VibeSocial"};
+export const metadata = { title: "Bạn bè · VibeSocial" };
 import { decodeRoute } from "@/lib/route";
 import { FriendsScreen } from "@/components/screens";
 

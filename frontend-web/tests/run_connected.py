@@ -20,6 +20,7 @@ import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
+import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 NEXT_PORT = int(os.environ.get('NEXT_PORT', '3300'))
@@ -95,63 +96,132 @@ async def wait_chrome_page(profile, process, timeout=45):
 async def chrome():
     """Fresh headless profile, without legacy demo's post-login ready checks."""
     executable = os.environ.get('CHROME_PATH') or str(Path(os.environ.get('PROGRAMFILES', r'C:\Program Files')) / 'Google/Chrome/Application/chrome.exe')
-    with tempfile.TemporaryDirectory(prefix='social-connected-') as profile, tempfile.TemporaryFile(mode='w+b') as chrome_log:
-        process = subprocess.Popen([executable, '--headless', '--disable-gpu', '--force-device-scale-factor=1',
-                                    '--no-first-run', '--no-default-browser-check',
-                                    '--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=0',
-                                    f'--user-data-dir={profile}', '--window-size=1440,900', 'about:blank'],
-                                   stdout=subprocess.DEVNULL, stderr=chrome_log,
-                                   start_new_session=os.name != 'nt')
+    profile_directory = tempfile.TemporaryDirectory(prefix='social-connected-')
+    profile = profile_directory.name
+    with tempfile.TemporaryFile(mode='w+b') as chrome_log:
         try:
-            page = await wait_chrome_page(profile, process)
-            async with websockets.connect(page['webSocketDebuggerUrl'], max_size=16 * 1024 * 1024) as socket:
-                browser = ConnectedBrowser(socket)
-                await browser.send('Runtime.enable')
-                await browser.send('Page.enable')
-                await browser.send('Emulation.setDeviceMetricsOverride', {'width': 1440, 'height': 900, 'deviceScaleFactor': 1, 'mobile': False})
-                try:
-                    yield browser
-                    assert not browser.errors, f'Uncaught browser exceptions: {browser.errors}'
-                finally:
+            async with browser_session(executable, profile, chrome_log) as browser:
+                yield browser
+        finally:
+            await cleanup_profile(profile_directory, sys.exception())
+
+
+@asynccontextmanager
+async def browser_session(executable, profile, chrome_log):
+    process = subprocess.Popen([executable, '--headless', '--disable-gpu', '--force-device-scale-factor=1',
+                                '--no-first-run', '--no-default-browser-check',
+                                '--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=0',
+                                f'--user-data-dir={profile}', '--window-size=1440,900', 'about:blank'],
+                               stdout=subprocess.DEVNULL, stderr=chrome_log,
+                               start_new_session=os.name != 'nt')
+    try:
+        page = await wait_chrome_page(profile, process)
+        async with websockets.connect(page['webSocketDebuggerUrl'], max_size=16 * 1024 * 1024) as socket:
+            browser = ConnectedBrowser(socket)
+            await browser.send('Runtime.enable')
+            await browser.send('Page.enable')
+            await browser.send('Network.enable')
+            await browser.send('Network.setBlockedURLs', {
+                'urls': ['*://maps.googleapis.com/*', '*://maps.gstatic.com/*'],
+            })
+            await browser.send('Emulation.setDeviceMetricsOverride', {'width': 1440, 'height': 900, 'deviceScaleFactor': 1, 'mobile': False})
+            try:
+                yield browser
+                assert not browser.errors, f'Uncaught browser exceptions: {browser.errors}'
+            finally:
+                # Keep the owned parent alive for Windows stop() to terminate its tree.
+                if os.name != 'nt':
                     try:
                         await asyncio.wait_for(browser.send('Browser.close'), timeout=3)
                     except (websockets.ConnectionClosed, TimeoutError):
                         pass
-        except Exception:
-            chrome_log.seek(0, os.SEEK_END)
-            chrome_log.seek(max(0, chrome_log.tell() - 8000))
-            print('--- Chrome stderr (last 8000 bytes) ---\n' + chrome_log.read().decode('utf-8', errors='replace'), flush=True)
-            raise
-        finally:
-            stop(process)
+    except Exception:
+        chrome_log.seek(0, os.SEEK_END)
+        chrome_log.seek(max(0, chrome_log.tell() - 8000))
+        print('--- Chrome stderr (last 8000 bytes) ---\n' + chrome_log.read().decode('utf-8', errors='replace'), flush=True)
+        raise
+    finally:
+        stop(process)
+
+
+async def cleanup_profile(directory, failure=None):
+    # Directory deletion cannot establish process termination or replace its error.
+    for attempt in range(20):
+        try:
+            directory.cleanup()
+            return
+        except OSError as error:
+            if os.name != 'nt' or error.winerror not in (5, 32) or attempt == 19:
+                if failure is not None:
+                    failure.add_note(f'Owned profile cleanup also failed: {error}')
+                    return
+                raise
+            await asyncio.sleep(.1)
 
 
 def stop(process):
     if os.name == 'nt':
-        if process.poll() is None:
-            subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    else:
+        prefix = f'Owned process tree termination not established for PID {process.pid}'
+        if process.poll() is not None:
+            # Its children may survive, but this numeric PID may already be reused.
+            raise RuntimeError(f'{prefix}: parent already exited before tree stop; no PID retarget attempted')
+        failures = []
         try:
-            os.killpg(process.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+            result = subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'],
+                                    capture_output=True, text=True, timeout=10, check=False)
+            diagnostic = f'taskkill exit {result.returncode}; stdout={result.stdout!r}; stderr={result.stderr!r}'
+            if result.returncode != 0 or result.stderr.strip():
+                failures.append(diagnostic)
+        except subprocess.TimeoutExpired as error:
+            diagnostic = f'taskkill timed out; stdout={error.stdout!r}; stderr={error.stderr!r}'
+            failures.append(diagnostic)
+        except OSError as error:
+            diagnostic = f'taskkill could not run: {error}'
+            failures.append(diagnostic)
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            failures.append(f'parent did not exit within 5s; {diagnostic}')
+            try:
+                process.kill()  # Best effort on the owned handle, never proof of tree stop.
+                process.wait(timeout=5)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                failures.append(f'parent-only fallback failed: {error}')
+        except OSError as error:
+            failures.append(f'parent wait failed: {error}; {diagnostic}')
+        if failures:
+            raise RuntimeError(f'{prefix}: ' + '; '.join(failures))
+        return
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
     try:
         process.wait(timeout=5)
     except subprocess.TimeoutExpired:
-        if os.name == 'nt':
-            process.kill()
-        else:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        process.wait(timeout=5)
-    if os.name != 'nt':
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+        process.wait(timeout=5)
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def stop_owned(owned):
+    failures = []
+    for name, process, logfile in reversed(owned):
+        try:
+            stop(process)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+            error.add_note(f'Owned server: {name}')
+            failures.append(error)
+        finally:
+            logfile.close()
+    if failures:
+        raise ExceptionGroup('Owned server termination failed', failures)
 
 
 async def main():
@@ -178,10 +248,13 @@ async def main():
                 owned.append((name, process, logfile))
                 await wait_http(url, process)
             print(f'Connected fixture regressions: {BASE_URL}; fixture {FIXTURE_URL} (not live Java)', flush=True)
-            supported_modules = ['test_connected_profile', 'test_connected_posts', 'test_connected_screens', 'test_connected_chat', 'test_connected_saved_posts',
-                                 'test_connected_password_reset', 'test_connected_password_change', 'test_connected_private_media',
-                                 'test_connected_places', 'test_connected_place_attributes', 'test_connected_sprint2_flow', 'test_connected_relationships',
-                                 'test_connected_chat_requests', 'test_connected_ui_experience']
+            supported_modules = ['test_connected_posts', 'test_connected_screens', 'test_connected_chat',
+                                 'test_connected_chat_requests',
+                                 'test_connected_password_reset', 'test_connected_private_media', 'test_connected_proposals',
+                                 'test_connected_places', 'test_connected_place_filters', 'test_connected_g2_gate',
+                                 'test_connected_share_review', 'test_connected_social_privacy', 'test_connected_profile_access',
+                                 'test_connected_fanpage', 'test_connected_sprint2_wiring', 'test_connected_place_attributes', 'test_connected_saved', 'test_connected_admin_dashboard',
+                                 'test_connected_assistant']
             modules = sys.argv[1:] or supported_modules
             assert set(modules) <= set(supported_modules), 'Unknown connected test module'
             for name in modules:
@@ -227,10 +300,11 @@ async def main():
                 print(f'--- {name} log ---\n' + Path(logfile.name).read_text(encoding='utf-8')[-5000:], flush=True)
             raise
         finally:
-            for _, process, logfile in reversed(owned):
-                stop(process)
-                logfile.close()
+            stop_owned(owned)
 
 
 if __name__ == '__main__':
+    cleanup_tests = unittest.defaultTestLoader.loadTestsFromName('test_connected_runner')
+    if not unittest.TextTestRunner(verbosity=2).run(cleanup_tests).wasSuccessful():
+        raise SystemExit(1)
     asyncio.run(main())

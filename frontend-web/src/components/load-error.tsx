@@ -4,19 +4,11 @@ import { Loader2 } from "lucide-react";
 import { Button } from "./ui/button";
 
 /** Inline "could not load" notice with a Retry button for one region of a screen. */
-export function LoadError({
-  message,
-  hint,
-  retryLabel = "Thử lại",
-  retryingLabel = "Đang thử lại…",
-  retrying,
-  onRetry,
-  testId,
-}: {
+export function LoadError({ message, hint, retryLabel, retryingLabel, retrying, onRetry, testId }: {
   message: string;
   hint?: string;
-  retryLabel?: string;
-  retryingLabel?: string;
+  retryLabel: string;
+  retryingLabel: string;
   retrying?: boolean;
   onRetry: () => void;
   testId: string;
