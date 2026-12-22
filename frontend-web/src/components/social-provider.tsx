@@ -203,6 +203,10 @@ function reconcileCommentPage(
   });
   return unique([...kept, ...incoming]);
 }
+// The feed endpoint returns a page object; a bare array is accepted too.
+type FeedPayload = PostDto[] | { items?: PostDto[]; hasNext?: boolean } | null | undefined;
+const feedItems = (data: FeedPayload): PostDto[] => Array.isArray(data) ? data : data?.items ?? [];
+const feedHasNext = (data: FeedPayload): boolean => Array.isArray(data) ? data.length === 20 : Boolean(data?.hasNext);
 async function pages<T extends { id: string }>(path: string): Promise<T[]> {
   const result: T[] = [];
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -1101,7 +1105,7 @@ function useSocialState() {
       setLoading(true); setError("");
       try {
         const result = await Promise.allSettled([
-          api.request<ProfileDto>("/api/users/me"), api.request<PostDto[]>("/api/feed/me?page=0&size=20"), pages<ProfileDto>("/api/users/me/friends"), pages<FriendshipDto>("/api/users/me/friend-requests"),
+          api.request<ProfileDto>("/api/users/me"), api.request<FeedPayload>("/api/feed/me?page=0&size=20"), pages<ProfileDto>("/api/users/me/friends"), pages<FriendshipDto>("/api/users/me/friend-requests"),
           api.request<{ profile: ProfileDto }[]>("/api/users/me/suggestions?limit=20"), pages<{ id: string; targetId: string; targetType: string }>("/api/saved/mine"),
           pages<ProfileDto>("/api/users/me/blocked"),
           pages<ProfileDto>("/api/users/me/following"),
@@ -1159,7 +1163,7 @@ function useSocialState() {
           return next;
         });
         if (result[1].status === "fulfilled") {
-          try { const feed = result[1].value; const hydrated = await hydratePosts(feed, true); setFeedIds(hydrated.map(post => post.id)); feedPage.current = 0; setHasMoreFeed(feed.length === 20); markLoad(version, { feed: "ok" }); }
+          try { const feed = feedItems(result[1].value); const hydrated = await hydratePosts(feed, true); setFeedIds(hydrated.map(post => post.id)); feedPage.current = 0; setHasMoreFeed(feedHasNext(result[1].value)); markLoad(version, { feed: "ok" }); }
           catch (failure) { if (failure instanceof SessionChangedError) throw failure; markLoad(version, { feed: "fail" }); }
         } else markLoad(version, { feed: "fail" });
         if (result[5].status === "fulfilled") {
@@ -1322,8 +1326,8 @@ function useSocialState() {
     if (feedPending.current) return;
     feedPending.current = true;
     try {
-      const next = feedPage.current + 1, data = await api.request<PostDto[]>(`/api/feed/me?page=${next}&size=20`);
-      const hydrated = await hydratePosts(data, true); setFeedIds(current => [...new Set([...current, ...hydrated.map(post => post.id)])]); feedPage.current = next; setHasMoreFeed(data.length === 20);
+      const next = feedPage.current + 1, payload = await api.request<FeedPayload>(`/api/feed/me?page=${next}&size=20`), data = feedItems(payload);
+      const hydrated = await hydratePosts(data, true); setFeedIds(current => [...new Set([...current, ...hydrated.map(post => post.id)])]); feedPage.current = next; setHasMoreFeed(feedHasNext(payload));
     } finally { feedPending.current = false; }
   }), [perform, hydratePosts]);
   const retryingRegions = useRef(new Set<string>());
@@ -1335,10 +1339,10 @@ function useSocialState() {
     markLoad(version, { [region]: "retrying" });
     try {
       if (region === "feed") {
-        const feed = await api.request<PostDto[]>("/api/feed/me?page=0&size=20");
+        const feedRaw = await api.request<FeedPayload>("/api/feed/me?page=0&size=20"), feed = feedItems(feedRaw);
         const hydrated = await hydratePosts(feed, true);
         if (version !== api.getVersion()) return;
-        setFeedIds(hydrated.map(post => post.id)); feedPage.current = 0; setHasMoreFeed(feed.length === 20);
+        setFeedIds(hydrated.map(post => post.id)); feedPage.current = 0; setHasMoreFeed(feedHasNext(feedRaw));
         markLoad(version, { feed: "ok" });
       } else if (region === "notifications") await refreshNotifications();
       else if (region === "conversations") await loadConversations();
