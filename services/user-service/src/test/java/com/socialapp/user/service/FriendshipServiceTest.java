@@ -82,6 +82,26 @@ class FriendshipServiceTest {
                 .build();
     }
 
+    @Test
+    void recommendationRelationshipsExcludeBothDirectionsOfBlocksEvenWithAcceptedFriendships() {
+        when(blockRepository.findByBlockerIdOrBlockedId("viewer", "viewer")).thenReturn(List.of(
+                Block.builder().blockerId("viewer").blockedId("blocked").build(),
+                Block.builder().blockerId("blocker").blockedId("viewer").build()));
+        when(friendshipRepository.findAcceptedFriendships("viewer")).thenReturn(List.of(
+                friendship("f1", "viewer", "blocked", FriendshipStatus.ACCEPTED),
+                friendship("f2", "blocker", "viewer", FriendshipStatus.ACCEPTED),
+                friendship("f3", "friend", "viewer", FriendshipStatus.ACCEPTED)));
+        when(userProfileRepository.findByIdIn(List.of("friend")))
+                .thenReturn(List.of(UserProfile.builder().id("friend").fullName("Minh").build()));
+
+        var recommendations = friendshipService.recommendationRelationships("viewer");
+
+        assertThat(recommendations.friendIds()).containsExactly("friend");
+        assertThat(recommendations.blockedIds()).containsExactlyInAnyOrder("blocked", "blocker");
+        assertThat(recommendations.friendNames()).containsOnlyKeys("friend").containsEntry("friend", "Minh");
+        verify(userProfileRepository).findByIdIn(List.of("friend"));
+    }
+
     // ---- sendFriendRequest ----
 
     @Test
