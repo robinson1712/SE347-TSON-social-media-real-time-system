@@ -102,6 +102,11 @@ public class FanpageController {
         return ResponseEntity.ok(ApiResponse.success("Unfollowed page", null));
     }
 
+    @GetMapping("/{id}/admins")
+    public ResponseEntity<ApiResponse<java.util.List<PageAdmin>>> admins(@PathVariable String id) {
+        return ResponseEntity.ok(ApiResponse.success(fanpageService.listAdmins(id)));
+    }
+
     @PostMapping("/{id}/admins")
     public ResponseEntity<ApiResponse<PageAdmin>> addAdmin(@PathVariable String id, @Valid @RequestBody AddAdminRequest request) {
         return ResponseEntity.ok(ApiResponse.success("Admin added", fanpageService.addOrUpdateAdmin(id, request)));

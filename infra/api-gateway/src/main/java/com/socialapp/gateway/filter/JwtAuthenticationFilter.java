@@ -105,20 +105,25 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         boolean safePath = !containsTraversal(path);
         boolean isGet = HttpMethod.GET.equals(request.getMethod());
         boolean placeRead = isGet && safePath
-                && ("/api/categories".equals(path) || pathMatcher.match("/api/categories/{id}/attributes", path)
+                && ("/api/categories".equals(path) || "/api/areas".equals(path) || "/api/amenities".equals(path) || pathMatcher.match("/api/categories/{id}/attributes", path)
                     || "/api/places".equals(path) || pathMatcher.match("/api/places/{id}", path)
                     || pathMatcher.match("/api/places/{id}/posts", path)
                     || pathMatcher.match("/api/places/{id}/rating", path)
                     || pathMatcher.match("/api/places/{id}/attributes", path)
                     || pathMatcher.match("/api/places/{id}/self-declared", path)
-                    || pathMatcher.match("/api/places/{id}/redirect", path));
+                    || pathMatcher.match("/api/places/{id}/fanpage-profile", path)
+                    || pathMatcher.match("/api/places/{id}/redirect", path)
+                    || pathMatcher.match("/api/places/{id}/promotions", path)
+                    || pathMatcher.match("/api/pages/{id}/promotions", path)
+                    || pathMatcher.match("/api/promotions/{id}", path));
         boolean postRead = isGet && safePath
                 && pathMatcher.match("/api/posts/{id}", path)
                 && !List.of("/api/posts/search", "/api/posts/batch").contains(path);
         boolean mediaContentRead = isGet && safePath
                 && pathMatcher.match("/api/media/{id}/content/**", path);
         boolean reviewRatingSummaryRead = isGet && safePath
-                && pathMatcher.match("/api/reviews/{id}/rating-summary", path);
+                && (pathMatcher.match("/api/reviews/{id}/rating-summary", path)
+                    || pathMatcher.match("/api/reviews/{id}/fanpage-replies", path));
         boolean optionalRead = placeRead || postRead || mediaContentRead || reviewRatingSummaryRead;
         if (optionalRead && !request.getHeaders().containsKey(HttpHeaders.AUTHORIZATION)) {
             return chain.filter(exchange);

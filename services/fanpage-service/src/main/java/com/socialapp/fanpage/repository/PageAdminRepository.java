@@ -14,6 +14,8 @@ public interface PageAdminRepository extends JpaRepository<PageAdmin, String> {
 
     Optional<PageAdmin> findByPageIdAndUserId(String pageId, String userId);
 
+    List<PageAdmin> findByPageIdOrderByAddedAtAsc(String pageId);
+
     List<PageAdmin> findByPageIdAndRoleIn(String pageId, Collection<AdminRole> roles);
 
     long countByPageIdAndRole(String pageId, AdminRole role);

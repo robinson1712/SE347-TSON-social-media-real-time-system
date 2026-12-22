@@ -9,5 +9,6 @@ public enum ReportTargetType {
     STORY,
     USER,
     GROUP,
-    FANPAGE
+    FANPAGE,
+    FANPAGE_PROMOTION
 }

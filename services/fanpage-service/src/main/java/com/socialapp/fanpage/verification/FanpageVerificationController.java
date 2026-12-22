@@ -63,6 +63,11 @@ public class FanpageVerificationController {
     }
 
     /** Private network only (no /internal route at the gateway); used by PB-27 AC3 and PB-21 AC6. */
+    @GetMapping("/internal/fanpages/{fanpageId}/official-places")
+    public java.util.List<String> officialPlaces(@PathVariable String fanpageId) {
+        return verifications.officialPlaces(fanpageId);
+    }
+
     @GetMapping("/internal/fanpages/{fanpageId}/place-access")
     public FanpageVerificationService.PlaceAccess placeAccess(@PathVariable String fanpageId,
                                                              @RequestParam String placeId, @RequestParam String userId) {

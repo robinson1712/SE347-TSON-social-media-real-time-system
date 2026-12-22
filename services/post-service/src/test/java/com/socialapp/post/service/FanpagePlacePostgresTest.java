@@ -50,7 +50,7 @@ class FanpagePlacePostgresTest {
         var dataSource = new DriverManagerDataSource(url + (url.contains("?") ? "&" : "?") + "currentSchema=" + schema, user, password);
         jdbc = new JdbcTemplate(dataSource);
         repository = new FanpagePlaceRepository(jdbc, schema);
-        service = new FanpagePlaceService(repository, access, new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
+        service = new FanpagePlaceService(repository, access, mock(com.socialapp.post.client.PostMediaClient.class), new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
                 new ObjectMapper(), Clock.fixed(now, ZoneOffset.UTC));
         jdbc.update("insert into places(id,name,primary_category_id,address,latitude,longitude) values ('place-x','Cafe X','cafe','1 Street',10.5,106.7)");
         jdbc.update("insert into places(id,name,primary_category_id,business_status) values ('place-closed','Old','cafe','PERMANENTLY_CLOSED')");

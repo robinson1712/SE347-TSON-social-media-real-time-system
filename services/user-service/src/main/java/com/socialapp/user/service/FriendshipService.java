@@ -15,6 +15,7 @@ import com.socialapp.user.dto.UserProfileResponse;
 import com.socialapp.user.entity.Block;
 import com.socialapp.user.entity.Friendship;
 import com.socialapp.user.entity.FriendshipStatus;
+import com.socialapp.user.dto.RecommendationRelationships;
 import com.socialapp.user.entity.UserProfile;
 import com.socialapp.user.repository.BlockRepository;
 import com.socialapp.user.repository.FriendshipRepository;
@@ -25,6 +26,7 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -189,6 +191,23 @@ public class FriendshipService {
         return friendshipRepository.findAcceptedFriendships(userId).stream()
                 .map(f -> otherParty(f, userId))
                 .collect(Collectors.toList());
+    }
+
+    /** Accepted friends only, with blocks in either direction taking precedence. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public RecommendationRelationships recommendationRelationships(String viewerId) {
+        var blocked = blockRepository.findByBlockerIdOrBlockedId(viewerId, viewerId).stream()
+                .map(block -> viewerId.equals(block.getBlockerId()) ? block.getBlockedId() : block.getBlockerId())
+                .collect(Collectors.toSet());
+        var friends = friendIds(viewerId).stream()
+                .filter(friendId -> !viewerId.equals(friendId) && !blocked.contains(friendId))
+                .distinct()
+                .toList();
+        // Only read display names for the accepted, unblocked IDs in this snapshot.
+        var names = friends.isEmpty() ? Map.<String, String>of() : userProfileRepository.findByIdIn(friends).stream()
+                .filter(profile -> profile.getFullName() != null && !profile.getFullName().isBlank())
+                .collect(Collectors.toMap(UserProfile::getId, profile -> profile.getFullName().strip()));
+        return new RecommendationRelationships(friends, blocked, names);
     }
 
     @Transactional

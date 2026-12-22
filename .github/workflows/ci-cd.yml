@@ -146,6 +146,71 @@ jobs:
             **/target/surefire-reports/TEST-*.xml
           retention-days: 14
 
+  chatbot-service:
+    name: Test chatbot-service (Python)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/chatbot-service
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/chatbot-service/requirements-dev.txt
+
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
+
+      - name: Lint and format check
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Run tests
+        run: python -m pytest -v
+
+  recommendation-service:
+    name: Test recommendation-service (Python)
+    runs-on: ubuntu-latest
+    env:
+      # Claim and unique-label guarantees are PostgreSQL features, so tests run against a real database.
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_USER: postgres
+      DB_PASSWORD: socialapp-ci
+    defaults:
+      run:
+        working-directory: services/recommendation-service
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/recommendation-service/requirements-dev.txt
+
+      - name: Install and start native PostgreSQL
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y postgresql
+          sudo systemctl start postgresql
+          sudo -u postgres psql -c "ALTER USER postgres WITH PASSWORD 'socialapp-ci'"
+
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
+
+      - name: Lint and format check
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Run tests
+        run: python -m pytest -v
+
   cloudflare-workers-production:
     name: Deploy Next.js production to Cloudflare Workers
     needs: [nextjs-ui, build-and-test]
