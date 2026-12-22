@@ -534,8 +534,11 @@ async def run(browser):
     assert place_requests, "expected recorded GET /api/places requests"
     assert any(len(req["queryAll"].get("attributeIds", [])) >= 2 for req in place_requests), f"expected multi attributeIds: {place_requests}"
     assert any(len(req["queryAll"].get("amenityIds", [])) >= 2 for req in place_requests), f"expected multi amenityIds: {place_requests}"
-    assert any(len(req["queryAll"].get("priceLevels", [])) >= 2 for req in place_requests), f"expected multi priceLevels: {place_requests}"
-    assert any(len(req["queryAll"].get("areaIds", [])) >= 1 for req in place_requests), f"expected areaIds: {place_requests}"
+    assert any(
+        req["queryAll"].get("minPriceLevel") == ["1"] and req["queryAll"].get("maxPriceLevel") == ["2"]
+        for req in place_requests
+    ), f"expected minPriceLevel/maxPriceLevel range: {place_requests}"
+    assert any(len(req["queryAll"].get("areaId", [])) == 1 for req in place_requests), f"expected areaId: {place_requests}"
     forbidden_p1 = {"minPrice", "maxPrice", "priceRange", "priceLevel", "area", "district", "radius"}
     assert all(forbidden_p1.isdisjoint(req["queryAll"].keys()) for req in place_requests), f"unsupported params leaked: {place_requests}"
     assert any(req["query"].get("q") == "da lat" for req in place_requests), f"expected q=da lat request: {place_requests}"
