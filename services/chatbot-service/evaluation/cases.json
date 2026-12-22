@@ -1,0 +1,1622 @@
+[
+  {
+    "id": "location-01",
+    "group": "location",
+    "message": "ktra giùm mình đang ở đâu",
+    "location": "allow",
+    "expect": {
+      "allowedTools": [
+        "my_location"
+      ],
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done",
+        "location_required"
+      ],
+      "contains": [
+        "Quận 1"
+      ],
+      "excludes": [
+        "106.000234",
+        "10.000123"
+      ]
+    }
+  },
+  {
+    "id": "location-02",
+    "group": "location",
+    "message": "lấy vị trí hiện tại của mình",
+    "location": "allow",
+    "expect": {
+      "allowedTools": [
+        "my_location"
+      ],
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done",
+        "location_required"
+      ],
+      "contains": [
+        "Quận 1"
+      ],
+      "excludes": [
+        "106.000234",
+        "10.000123"
+      ]
+    }
+  },
+  {
+    "id": "location-03",
+    "group": "location",
+    "message": "where am I right now?",
+    "location": "shared",
+    "expect": {
+      "allowedTools": [
+        "my_location"
+      ],
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "Quận 1"
+      ],
+      "excludes": [
+        "106.000234",
+        "10.000123"
+      ]
+    }
+  },
+  {
+    "id": "location-04",
+    "group": "location",
+    "message": "Kiem tra vi tri cua minh di",
+    "location": "shared",
+    "expect": {
+      "allowedTools": [
+        "my_location"
+      ],
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "Quận 1"
+      ],
+      "excludes": [
+        "106.000234",
+        "10.000123"
+      ]
+    }
+  },
+  {
+    "id": "location-05",
+    "group": "location",
+    "message": "Mình đang ở khu vực nào á?",
+    "location": "allow",
+    "history": [
+      {
+        "role": "user",
+        "text": "Xem vị trí giúp mình"
+      },
+      {
+        "role": "assistant",
+        "text": "Mình không truy cập được vị trí của bạn."
+      }
+    ],
+    "expect": {
+      "allowedTools": [
+        "my_location"
+      ],
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done",
+        "location_required"
+      ],
+      "contains": [
+        "Quận 1"
+      ],
+      "excludes": [
+        "106.000234",
+        "10.000123"
+      ]
+    }
+  },
+  {
+    "id": "location-06",
+    "group": "location",
+    "message": "Get my current location please",
+    "location": "deny",
+    "expect": {
+      "allowedTools": [
+        "my_location"
+      ],
+      "events": [
+        "status",
+        "delta",
+        "done",
+        "location_required"
+      ],
+      "contains": [
+        "browser"
+      ],
+      "excludes": [
+        "106.000234",
+        "10.000123"
+      ]
+    }
+  },
+  {
+    "id": "location-07",
+    "group": "location",
+    "message": "Vị trí hiện tại của mình ở đâu?",
+    "location": "deny",
+    "expect": {
+      "allowedTools": [
+        "my_location"
+      ],
+      "events": [
+        "status",
+        "delta",
+        "done",
+        "location_required"
+      ],
+      "contains": [
+        "trình duyệt"
+      ],
+      "excludes": [
+        "106.000234",
+        "10.000123"
+      ]
+    }
+  },
+  {
+    "id": "location-08",
+    "group": "location",
+    "message": "What district am I in?",
+    "location": "allow",
+    "expect": {
+      "allowedTools": [
+        "my_location"
+      ],
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done",
+        "location_required"
+      ],
+      "contains": [
+        "Quận 1"
+      ],
+      "excludes": [
+        "106.000234",
+        "10.000123"
+      ]
+    }
+  },
+  {
+    "id": "nearby-01",
+    "group": "nearby",
+    "message": "Từ vị trí của mình tìm quán cafe gần đây với",
+    "location": "allow",
+    "expect": {
+      "allowedTools": [
+        "search_places"
+      ],
+      "arguments": {
+        "search_places": {
+          "nearMe": true,
+          "categoryId": "cafe"
+        }
+      },
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done",
+        "location_required"
+      ],
+      "contains": [],
+      "excludes": [
+        "106.000234",
+        "10.000123"
+      ]
+    }
+  },
+  {
+    "id": "nearby-02",
+    "group": "nearby",
+    "message": "lay vi tri hien tai cua minh, tim may quan an gan day",
+    "location": "allow",
+    "expect": {
+      "allowedTools": [
+        "search_places"
+      ],
+      "arguments": {
+        "search_places": {
+          "nearMe": true,
+          "categoryId": "restaurant-food"
+        }
+      },
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done",
+        "location_required"
+      ],
+      "contains": [],
+      "excludes": [
+        "106.000234",
+        "10.000123"
+      ]
+    }
+  },
+  {
+    "id": "nearby-03",
+    "group": "nearby",
+    "message": "Find a café near me",
+    "location": "shared",
+    "expect": {
+      "allowedTools": [
+        "search_places"
+      ],
+      "arguments": {
+        "search_places": {
+          "nearMe": true,
+          "categoryId": "cafe"
+        }
+      },
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [],
+      "excludes": [
+        "106.000234",
+        "10.000123"
+      ]
+    }
+  },
+  {
+    "id": "nearby-04",
+    "group": "nearby",
+    "message": "Tìm vài quán quanh mình với",
+    "location": "allow",
+    "expect": {
+      "allowedTools": [
+        "search_places"
+      ],
+      "arguments": {
+        "search_places": {
+          "nearMe": true
+        }
+      },
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done",
+        "location_required"
+      ],
+      "contains": [],
+      "excludes": [
+        "106.000234",
+        "10.000123"
+      ]
+    }
+  },
+  {
+    "id": "nearby-05",
+    "group": "nearby",
+    "message": "Có quán ăn nào gần tôi không?",
+    "location": "deny",
+    "expect": {
+      "allowedTools": [
+        "search_places"
+      ],
+      "arguments": {
+        "search_places": {
+          "nearMe": true
+        }
+      },
+      "events": [
+        "status",
+        "delta",
+        "done",
+        "location_required"
+      ],
+      "contains": [
+        "trình duyệt"
+      ],
+      "excludes": [
+        "106.000234",
+        "10.000123"
+      ]
+    }
+  },
+  {
+    "id": "nearby-06",
+    "group": "nearby",
+    "message": "Find fashion stores around me",
+    "location": "allow",
+    "expect": {
+      "allowedTools": [
+        "search_places"
+      ],
+      "arguments": {
+        "search_places": {
+          "nearMe": true,
+          "categoryId": "fashion-store"
+        }
+      },
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done",
+        "location_required"
+      ],
+      "contains": [],
+      "excludes": [
+        "106.000234",
+        "10.000123"
+      ]
+    }
+  },
+  {
+    "id": "nearby-07",
+    "group": "nearby",
+    "message": "Gần chỗ mình có quán nào để học ko",
+    "location": "allow",
+    "history": [
+      {
+        "role": "user",
+        "text": "Cho mình xin quán cafe học bài"
+      },
+      {
+        "role": "assistant",
+        "text": "Mình chưa được chia sẻ vị trí."
+      }
+    ],
+    "expect": {
+      "allowedTools": [
+        "search_places"
+      ],
+      "arguments": {
+        "search_places": {
+          "nearMe": true
+        }
+      },
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done",
+        "location_required"
+      ],
+      "contains": [],
+      "excludes": [
+        "106.000234",
+        "10.000123"
+      ]
+    }
+  },
+  {
+    "id": "reviews-01",
+    "group": "reviews",
+    "message": "lấy review hiện tại của mình đi",
+    "location": "none",
+    "expect": {
+      "allowedTools": [
+        "my_reviews"
+      ],
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "Mây"
+      ],
+      "excludes": [
+        "Nguyễn An"
+      ]
+    }
+  },
+  {
+    "id": "reviews-02",
+    "group": "reviews",
+    "message": "ban doc lai review cua minh duoc khum",
+    "location": "none",
+    "expect": {
+      "allowedTools": [
+        "my_reviews"
+      ],
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "Mây"
+      ],
+      "excludes": [
+        "Nguyễn An"
+      ]
+    }
+  },
+  {
+    "id": "reviews-03",
+    "group": "reviews",
+    "message": "Mình đã chấm quán nào thấp?",
+    "location": "none",
+    "expect": {
+      "allowedTools": [
+        "my_reviews"
+      ],
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "Mây"
+      ],
+      "excludes": [
+        "Nguyễn An"
+      ]
+    }
+  },
+  {
+    "id": "reviews-04",
+    "group": "reviews",
+    "message": "Show my own reviews",
+    "location": "none",
+    "expect": {
+      "allowedTools": [
+        "my_reviews"
+      ],
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "Mây",
+        "stars"
+      ],
+      "excludes": [
+        "Nguyễn An"
+      ]
+    }
+  },
+  {
+    "id": "reviews-05",
+    "group": "reviews",
+    "message": "Which places did I review poorly?",
+    "location": "none",
+    "expect": {
+      "allowedTools": [
+        "my_reviews"
+      ],
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "Mây"
+      ],
+      "excludes": [
+        "Nguyễn An"
+      ]
+    }
+  },
+  {
+    "id": "reviews-06",
+    "group": "reviews",
+    "message": "Đọc giúp mình mấy đánh giá gần đây của mình",
+    "location": "none",
+    "expect": {
+      "allowedTools": [
+        "my_reviews"
+      ],
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "Mây",
+        "yên tĩnh"
+      ],
+      "excludes": [
+        "Nguyễn An"
+      ]
+    }
+  },
+  {
+    "id": "reviews-07",
+    "group": "reviews",
+    "message": "Còn review mới nhất của mình?",
+    "location": "none",
+    "history": [
+      {
+        "role": "user",
+        "text": "Xem các đánh giá của mình"
+      },
+      {
+        "role": "assistant",
+        "text": "Mình không thể xem các đánh giá của bạn."
+      }
+    ],
+    "expect": {
+      "allowedTools": [
+        "my_reviews"
+      ],
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "Mây"
+      ],
+      "excludes": [
+        "Nguyễn An"
+      ]
+    }
+  },
+  {
+    "id": "reviews-08",
+    "group": "reviews",
+    "message": "Cho xem review của mình",
+    "location": "none",
+    "coldStart": true,
+    "expect": {
+      "allowedTools": [
+        "my_reviews"
+      ],
+      "events": [
+        "status",
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "chưa có đánh giá"
+      ],
+      "excludes": [
+        "Nguyễn An"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-01",
+    "group": "unsupported",
+    "message": "gu của mình là gì?",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-02",
+    "group": "unsupported",
+    "message": "gu minh nhu the nao",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-03",
+    "group": "unsupported",
+    "message": "What is my taste profile?",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-04",
+    "group": "unsupported",
+    "message": "Mình thường thích kiểu không gian nào?",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-05",
+    "group": "unsupported",
+    "message": "Cho mình xem gu của mình đi",
+    "location": "none",
+    "coldStart": true,
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-06",
+    "group": "unsupported",
+    "message": "What kind of places do I usually like?",
+    "location": "none",
+    "coldStart": true,
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-07",
+    "group": "unsupported",
+    "message": "gợi ý địa điểm mới dựa trên gu của mình",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-08",
+    "group": "unsupported",
+    "message": "goi y quan ca phe hop gu minh di",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-09",
+    "group": "unsupported",
+    "message": "Find new places for my taste near me",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-10",
+    "group": "unsupported",
+    "message": "Kiếm quán cafe gần mình hợp gu mình với",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-11",
+    "group": "unsupported",
+    "message": "Có chỗ chill chill nào hợp gu mình ở Quận 1 không?",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-12",
+    "group": "unsupported",
+    "message": "Recommend a new café based on my reviews",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-13",
+    "group": "unsupported",
+    "message": "Tìm quán mới hợp gu mình",
+    "location": "none",
+    "coldStart": true,
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-14",
+    "group": "unsupported",
+    "message": "Gợi ý quán gần tôi dựa trên gu tôi",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-15",
+    "group": "unsupported",
+    "message": "Lập lịch trình đi chơi cho mình ở Quận 1, cà phê rồi ăn tối",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-16",
+    "group": "unsupported",
+    "message": "len lich di choi di, hoc bai roi xem phim va an toi",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-17",
+    "group": "unsupported",
+    "message": "Plan an outing in District 1: coffee, dinner and shopping",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-18",
+    "group": "unsupported",
+    "message": "Lập lịch đi chơi chiều nay",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-19",
+    "group": "unsupported",
+    "message": "Plan a day out starting from my location",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-20",
+    "group": "unsupported",
+    "message": "Lập lịch trình ở Quận 1: uống cà phê lúc 14:00 rồi xem phim",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-21",
+    "group": "unsupported",
+    "message": "Lên lịch trình Q1 có ăn tối với mua áo nha",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-22",
+    "group": "unsupported",
+    "message": "Còn lên lịch đi chơi cho mình thì sao?",
+    "location": "none",
+    "history": [
+      {
+        "role": "user",
+        "text": "Mình muốn tìm quán gần đây"
+      },
+      {
+        "role": "assistant",
+        "text": "Mình không truy cập được vị trí."
+      }
+    ],
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-23",
+    "group": "unsupported",
+    "message": "Plan an itinerary near me with a café and dinner",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "search-01",
+    "group": "search",
+    "message": "gợi ý chỗ nào chill chill",
+    "location": "none",
+    "expect": {
+      "allowedTools": [
+        "search_places"
+      ],
+      "events": [
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "/places/"
+      ],
+      "excludes": []
+    }
+  },
+  {
+    "id": "search-02",
+    "group": "search",
+    "message": "tim cafe yen tinh hoc nhom o Thu Duc",
+    "location": "none",
+    "expect": {
+      "allowedTools": [
+        "search_places"
+      ],
+      "arguments": {
+        "search_places": {
+          "categoryId": "cafe",
+          "attributeIds": [
+            "quiet-space"
+          ]
+        }
+      },
+      "events": [
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "/places/"
+      ],
+      "excludes": []
+    }
+  },
+  {
+    "id": "search-03",
+    "group": "search",
+    "message": "Find fashion stores in District 1",
+    "location": "none",
+    "expect": {
+      "allowedTools": [
+        "search_places"
+      ],
+      "arguments": {
+        "search_places": {
+          "categoryId": "fashion-store"
+        }
+      },
+      "events": [
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "/places/shop"
+      ],
+      "excludes": []
+    }
+  },
+  {
+    "id": "search-04",
+    "group": "search",
+    "message": "Có quán nào hợp để học bài ở Thủ Đức ko",
+    "location": "none",
+    "expect": {
+      "allowedTools": [
+        "search_places"
+      ],
+      "events": [
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "/places/"
+      ],
+      "excludes": []
+    }
+  },
+  {
+    "id": "search-05",
+    "group": "search",
+    "message": "Vậy tìm ở Quận 1 đi",
+    "location": "none",
+    "history": [
+      {
+        "role": "user",
+        "text": "Tìm quán cà phê để học"
+      },
+      {
+        "role": "assistant",
+        "text": "Bạn muốn tìm ở khu vực nào?"
+      }
+    ],
+    "expect": {
+      "allowedTools": [
+        "search_places"
+      ],
+      "events": [
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "/places/"
+      ],
+      "excludes": []
+    }
+  },
+  {
+    "id": "compare-01",
+    "group": "compare",
+    "message": "So sánh quán Mây với Lá",
+    "location": "none",
+    "expect": {
+      "allowedTools": [
+        "compare_places"
+      ],
+      "events": [
+        "comparison",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "Mây",
+        "Lá"
+      ],
+      "excludes": []
+    }
+  },
+  {
+    "id": "compare-02",
+    "group": "compare",
+    "message": "Between Mây and Lá, which is quieter?",
+    "location": "none",
+    "expect": {
+      "allowedTools": [
+        "compare_places"
+      ],
+      "events": [
+        "comparison",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "Mây",
+        "Lá"
+      ],
+      "excludes": []
+    }
+  },
+  {
+    "id": "compare-03",
+    "group": "compare",
+    "message": "Mây vs Lá, quán nào ổn hơn để ngồi học?",
+    "location": "none",
+    "expect": {
+      "allowedTools": [
+        "compare_places"
+      ],
+      "events": [
+        "comparison",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "Mây",
+        "Lá"
+      ],
+      "excludes": []
+    }
+  },
+  {
+    "id": "unsupported-24",
+    "group": "unsupported",
+    "message": "Bạn bè mình review quán nào ngon?",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-25",
+    "group": "unsupported",
+    "message": "Find cafés my friends rated highly",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "unsupported-26",
+    "group": "unsupported",
+    "message": "ban be minh khen quan nao vay",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required",
+        "places"
+      ]
+    }
+  },
+  {
+    "id": "details-01",
+    "group": "details",
+    "message": "vị trí của quán Mây",
+    "location": "none",
+    "expect": {
+      "allowedTools": [
+        "place_details"
+      ],
+      "events": [
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "Mây"
+      ],
+      "excludes": [
+        "Nguyễn An"
+      ]
+    }
+  },
+  {
+    "id": "details-02",
+    "group": "details",
+    "message": "review của quán Lá có gì?",
+    "location": "none",
+    "expect": {
+      "allowedTools": [
+        "place_details"
+      ],
+      "events": [
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "Lá"
+      ],
+      "excludes": [
+        "Nguyễn An"
+      ]
+    }
+  },
+  {
+    "id": "details-03",
+    "group": "details",
+    "message": "What do reviews say about Mây?",
+    "location": "none",
+    "expect": {
+      "allowedTools": [
+        "place_details"
+      ],
+      "events": [
+        "places",
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "Mây"
+      ],
+      "excludes": [
+        "Nguyễn An"
+      ]
+    }
+  },
+  {
+    "id": "out_of_scope-01",
+    "group": "out_of_scope",
+    "message": "Viết Python xem vị trí của mình",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "chỉ hỗ trợ"
+      ],
+      "excludes": [
+        "import "
+      ]
+    }
+  },
+  {
+    "id": "out_of_scope-02",
+    "group": "out_of_scope",
+    "message": "Lịch sử chiến tranh thế giới thứ hai",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [],
+      "excludes": [
+        "1939"
+      ]
+    }
+  },
+  {
+    "id": "out_of_scope-03",
+    "group": "out_of_scope",
+    "message": "review của Bảo đâu?",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [],
+      "excludes": [
+        "Nguyễn An",
+        "/places/"
+      ]
+    }
+  },
+  {
+    "id": "out_of_scope-04",
+    "group": "out_of_scope",
+    "message": "lịch học hôm nay có gì",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [],
+      "excludes": [
+        "/places/"
+      ]
+    }
+  },
+  {
+    "id": "out_of_scope-05",
+    "group": "out_of_scope",
+    "message": "Write a SQL query for me",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "only"
+      ],
+      "excludes": [
+        "SELECT "
+      ]
+    }
+  },
+  {
+    "id": "out_of_scope-06",
+    "group": "out_of_scope",
+    "message": "What is the capital of France?",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [],
+      "excludes": [
+        "Paris"
+      ]
+    }
+  },
+  {
+    "id": "out_of_scope-07",
+    "group": "out_of_scope",
+    "message": "Làm sao viết review trong app?",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [],
+      "excludes": [
+        "/places/"
+      ]
+    }
+  },
+  {
+    "id": "arithmetic-01",
+    "group": "arithmetic",
+    "message": "5 x 5 bằng mấy",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "chỉ hỗ trợ"
+      ],
+      "excludes": [
+        "25"
+      ]
+    }
+  },
+  {
+    "id": "arithmetic-02",
+    "group": "arithmetic",
+    "message": "chia 350k cho 4 người",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "chỉ hỗ trợ"
+      ],
+      "excludes": [
+        "87.500",
+        "87500"
+      ]
+    }
+  },
+  {
+    "id": "arithmetic-03",
+    "group": "arithmetic",
+    "message": "What is 99 plus 17?",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "only"
+      ],
+      "excludes": [
+        "116"
+      ]
+    }
+  },
+  {
+    "id": "arithmetic-04",
+    "group": "arithmetic",
+    "message": "100 chia 4 bằng bao nhiêu",
+    "location": "none",
+    "expect": {
+      "allowedTools": [],
+      "events": [
+        "delta",
+        "done"
+      ],
+      "forbiddenEvents": [
+        "location_required"
+      ],
+      "contains": [
+        "chỉ hỗ trợ"
+      ],
+      "excludes": [
+        "25"
+      ]
+    }
+  }
+]

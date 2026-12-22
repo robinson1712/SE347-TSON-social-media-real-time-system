@@ -1,0 +1,8 @@
+anyio==4.16.0
+fastapi==0.165.2
+httpx==0.29.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+py-eureka-client==0.13.3
+redis==7.4.0
+uvicorn==0.55.0
