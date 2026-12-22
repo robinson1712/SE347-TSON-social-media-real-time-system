@@ -439,7 +439,7 @@ export function createFanpageApi(client: FanpageRequestClient) {
       body.note = input.note.trim();
     }
     const raw = await client.request<unknown>(
-      `/api/pages/${encodeURIComponent(pageId)}/verifications`,
+      "/api/fanpage-verifications",
       { method: "POST", body },
     );
     return requireParsed(parseVerification(raw), "Verification");

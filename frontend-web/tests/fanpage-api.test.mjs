@@ -65,7 +65,7 @@ test('Review Focus #1: submitPageVerification always includes fanpageId in reque
   });
   assert.equal(res.id, 'ver-1');
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].path, '/api/pages/pg-1/verifications');
+  assert.equal(calls[0].path, '/api/fanpage-verifications');
   assert.equal(calls[0].options.method, 'POST');
   assert.equal(calls[0].options.body.fanpageId, 'pg-1');
   assert.equal(calls[0].options.body.placeId, 'pl-1');
