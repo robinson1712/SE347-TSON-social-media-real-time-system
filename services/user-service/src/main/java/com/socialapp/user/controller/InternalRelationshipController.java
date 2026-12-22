@@ -1,6 +1,7 @@
 package com.socialapp.user.controller;
 
 import com.socialapp.user.dto.FeedSourcesResponse;
+import com.socialapp.user.dto.RecommendationRelationships;
 import com.socialapp.user.dto.RelationshipAccessResponse;
 import com.socialapp.user.service.FollowService;
 import com.socialapp.user.service.FriendshipService;
@@ -44,5 +45,11 @@ public class InternalRelationshipController {
     @GetMapping("/{id}/feed-sources")
     public FeedSourcesResponse feedSources(@PathVariable String id) {
         return new FeedSourcesResponse(friendships.friendIds(id), follows.followingIds(id));
+    }
+
+    /** Friend and block snapshot of a viewer for recommendation-service (private network only). */
+    @GetMapping("/recommendation-relationships")
+    public RecommendationRelationships recommendationRelationships(@RequestParam String viewerId) {
+        return friendships.recommendationRelationships(viewerId);
     }
 }
