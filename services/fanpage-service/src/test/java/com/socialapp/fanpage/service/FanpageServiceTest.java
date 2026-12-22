@@ -300,6 +300,22 @@ class FanpageServiceTest {
     // ---------- addOrUpdateAdmin ----------
 
     @Test
+    void listAdmins_isVisibleToManagersOnly() {
+        Fanpage page = existingPage("page-1", "owner-1", 0);
+        org.mockito.Mockito.when(fanpageRepository.findById("page-1")).thenReturn(java.util.Optional.of(page));
+        PageAdmin owner = PageAdmin.builder().pageId("page-1").userId("owner-1").role(AdminRole.OWNER).build();
+        org.mockito.Mockito.when(pageAdminRepository.findByPageIdAndUserId("page-1", "owner-1")).thenReturn(java.util.Optional.of(owner));
+        org.mockito.Mockito.when(pageAdminRepository.findByPageIdAndUserId("page-1", "stranger")).thenReturn(java.util.Optional.empty());
+        org.mockito.Mockito.when(pageAdminRepository.findByPageIdOrderByAddedAtAsc("page-1")).thenReturn(java.util.List.of(owner));
+
+        CurrentUserContext.setForTests("owner-1", java.util.List.of("USER"));
+        assertThat(fanpageService.listAdmins("page-1")).containsExactly(owner);
+
+        CurrentUserContext.setForTests("stranger", java.util.List.of("USER"));
+        assertThatThrownBy(() -> fanpageService.listAdmins("page-1")).isInstanceOf(RuntimeException.class);
+    }
+
+    @Test
     void addOrUpdateAdmin_byOwner_createsNewAdminRow() {
         CurrentUserContext.setForTests("owner-1", List.of("USER"));
         PageAdmin ownerRow = existingAdmin("page-1", "owner-1", AdminRole.OWNER);

@@ -212,6 +212,16 @@ public class FanpageService {
      * only through a platform-admin decision. The OWNER manages ADMIN and EDITOR rows; an ADMIN
      * manages EDITOR rows only (and may step itself down to EDITOR).
      */
+    /** Everyone who manages the page (owner, admins, editors), oldest first; visible to those managers only. */
+    @Transactional(readOnly = true)
+    public java.util.List<PageAdmin> listAdmins(String pageId) {
+        String currentUserId = requireUserId();
+        getPage(pageId);
+        pageAdminRepository.findByPageIdAndUserId(pageId, currentUserId)
+                .orElseThrow(() -> CodedApiException.permissionDenied("Only Fanpage managers may see its admins"));
+        return pageAdminRepository.findByPageIdOrderByAddedAtAsc(pageId);
+    }
+
     @Transactional
     public PageAdmin addOrUpdateAdmin(String pageId, AddAdminRequest request) {
         String currentUserId = requireUserId();
