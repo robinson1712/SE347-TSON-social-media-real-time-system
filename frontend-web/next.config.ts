@@ -29,6 +29,7 @@ const config: NextConfig = {
       { source: "/taste/:path*", destination: "/", permanent: false },
       { source: "/topic/:id", destination: "/post/:id", permanent: false },
       { source: "/topic", destination: "/", permanent: false },
+      { source: "/saved", destination: "/profile?tab=saved", permanent: false },
     ];
   },
 };

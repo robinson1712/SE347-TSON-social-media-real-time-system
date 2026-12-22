@@ -476,6 +476,14 @@ test('GET /api/areas and GET /api/places priceLevels/areaIds filtering, 7-way qu
   assert.equal(byArea.response.status, 200);
   assert.deepEqual(byArea.payload.data.content.map(p => p.id), ['muoi', 'hl-hue', 'hl-loi', 'closed']);
 
+  // The form post-service understands: an inclusive 1..4 price range and a single areaId.
+  const byRange = await call('/api/places?minPriceLevel=1&maxPriceLevel=2');
+  assert.deepEqual(byRange.payload.data.content.map(p => p.id), byPrice.payload.data.content.map(p => p.id));
+  const byOneArea = await call('/api/places?areaId=hcm-quan-1');
+  assert.ok(byOneArea.payload.data.content.length > 0);
+  assert.ok(byOneArea.payload.data.content.every(p => p.area?.id === 'hcm-quan-1'));
+  assert.equal((await call('/api/places?minPriceLevel=5')).response.status, 400);
+
   await call('/api/posts', {
     method: 'POST',
     token: 'access-user-1',

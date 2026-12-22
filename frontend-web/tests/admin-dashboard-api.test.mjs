@@ -150,3 +150,29 @@ test('fetchAdminQueueOverview fetches both queues via allSettled and tolerates p
   assert.equal(partial.pendingVerifications.ok, true);
   assert.equal(partial.pendingVerifications.count, 3);
 });
+
+test('place merge, relocate and patch send the bodies post-service accepts', async () => {
+  const calls = [];
+  const adminApi = createAdminDashboardApi({
+    async request(path, options) {
+      calls.push({ path, options });
+      return {};
+    },
+  });
+
+  await adminApi.mergeAdminPlace('src-1', { targetPlaceId: ' dst-1 ', reason: 'Duplicate' }, 'key-1');
+  assert.equal(calls[0].path, '/api/places/src-1/merge');
+  assert.deepEqual(calls[0].options.body, { targetId: 'dst-1', confirmedSamePhysicalPlace: true });
+  assert.equal(calls[0].options.headers['Idempotency-Key'], 'key-1');
+
+  await adminApi.relocateAdminPlace(
+    'src-1',
+    { location: { address: ' 1 Lê Lợi ', latitude: 10.5, longitude: 106.7 }, reason: 'Moved' },
+    'key-2',
+  );
+  assert.equal(calls[1].path, '/api/places/src-1/relocate');
+  assert.deepEqual(calls[1].options.body, { address: '1 Lê Lợi', latitude: 10.5, longitude: 106.7 });
+
+  await assert.rejects(() => adminApi.patchAdminPlace('src-1', { priceLevel: 'UPSCALE', areaId: null }));
+  assert.deepEqual(calls[2].options.body, { priceLevel: 3 });
+});

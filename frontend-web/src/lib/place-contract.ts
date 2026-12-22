@@ -372,10 +372,10 @@ export function priceLevelLabel(level: PlacePriceLevel, locale: Locale = "vi"): 
 }
 
 export function parsePlaceAreaSummary(value: unknown): PlaceAreaSummary | null {
-  if (!isPlainObject(value) || !isNonBlankString(value.id) || !isNonBlankString(value.name) || !isNonBlankString(value.city)) {
-    return null;
-  }
-  return { id: value.id.trim(), name: value.name.trim(), city: value.city.trim() };
+  if (!isPlainObject(value) || !isNonBlankString(value.id) || !isNonBlankString(value.name)) return null;
+  // post-service lists areas as {id, name}; the city is optional and filled from the canonical list for display.
+  if (value.city !== undefined && !isNonBlankString(value.city)) return null;
+  return { id: value.id.trim(), name: value.name.trim(), city: typeof value.city === "string" ? value.city.trim() : "" };
 }
 
 function parseCategorySummary(value: unknown): PlaceCategorySummary | null {
@@ -424,6 +424,7 @@ export function parsePlaceDetail(value: unknown): PlaceDetail | null {
     relocatedToPlaceId,
     priceLevel,
     area,
+    areaId,
     coverImageUrl,
   } = value;
   if (!isNonBlankString(id) || !isNonBlankString(name) || !isNonBlankString(primaryCategoryId)) {
@@ -502,10 +503,13 @@ export function parsePlaceDetail(value: unknown): PlaceDetail | null {
     parsed.reviewCount = reviewCount;
   }
   if (priceLevel !== undefined) {
-    if (priceLevel !== null && (typeof priceLevel !== "string" || !PLACE_PRICE_LEVELS_SET.has(priceLevel))) {
+    // post-service sends the price level as an integer 1..4.
+    const fromRank = typeof priceLevel === "number" && Number.isInteger(priceLevel) ? PLACE_PRICE_LEVELS[priceLevel - 1] : undefined;
+    const level = fromRank ?? priceLevel;
+    if (level !== null && (typeof level !== "string" || !PLACE_PRICE_LEVELS_SET.has(level))) {
       return null;
     }
-    parsed.priceLevel = priceLevel as PlacePriceLevel | null;
+    parsed.priceLevel = level as PlacePriceLevel | null;
   }
   if (area !== undefined) {
     if (area === null) {
@@ -515,6 +519,10 @@ export function parsePlaceDetail(value: unknown): PlaceDetail | null {
       if (!parsedArea) return null;
       parsed.area = parsedArea;
     }
+  }
+  if (area === undefined && isNonBlankString(areaId)) {
+    // post-service sends only the area id; areaDisplayName() supplies the name from the canonical list.
+    parsed.area = { id: areaId.trim(), name: "", city: "" };
   }
   if (mergedIntoPlaceId !== undefined) {
     if (mergedIntoPlaceId === null) {

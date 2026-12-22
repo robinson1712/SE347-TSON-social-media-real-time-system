@@ -15,7 +15,15 @@ import {
   type ReportStatus,
   type ReportTargetType,
 } from "./admin-dashboard-contract.ts";
-import { parsePlaceDetail, parsePlacePage, type PlaceBusinessStatus, type PlaceDetail, type PlacePage } from "./place-contract.ts";
+import {
+  PLACE_PRICE_LEVELS,
+  parsePlaceDetail,
+  parsePlacePage,
+  type PlaceBusinessStatus,
+  type PlaceDetail,
+  type PlacePage,
+  type PlacePriceLevel,
+} from "./place-contract.ts";
 
 export type AdminPlaceSummary = PlaceDetail;
 
@@ -251,8 +259,10 @@ export function createAdminDashboardApi(client: AdminRequestClient) {
       body.primaryCategoryId = patch.primaryCategoryId.trim();
     }
     if (patch.businessStatus !== undefined) body.businessStatus = patch.businessStatus;
-    if (patch.priceLevel !== undefined) body.priceLevel = patch.priceLevel;
-    if (patch.areaId !== undefined) body.areaId = patch.areaId;
+    // post-service stores the price level as 1..4 and rejects null fields, so an unset value is simply not sent.
+    const priceLevel = patch.priceLevel ? PLACE_PRICE_LEVELS.indexOf(patch.priceLevel as PlacePriceLevel) + 1 : 0;
+    if (priceLevel > 0) body.priceLevel = priceLevel;
+    if (patch.areaId) body.areaId = patch.areaId;
     const raw = await client.request<unknown>(`/api/places/${encodeURIComponent(cleanId)}`, {
       method: "PATCH",
       body,
@@ -276,7 +286,8 @@ export function createAdminDashboardApi(client: AdminRequestClient) {
       {
         method: "POST",
         headers: { "Idempotency-Key": idempotencyKey.trim() },
-        body: { targetPlaceId: cleanTarget, reason: cleanReason },
+        // The admin confirms the duplicate in the dialog; post-service takes no free-text reason.
+        body: { targetId: cleanTarget, confirmedSamePhysicalPlace: true },
       },
     );
   }
@@ -298,12 +309,9 @@ export function createAdminDashboardApi(client: AdminRequestClient) {
         method: "POST",
         headers: { "Idempotency-Key": idempotencyKey.trim() },
         body: {
-          location: {
-            address: cleanAddress,
-            latitude: input.location.latitude,
-            longitude: input.location.longitude,
-          },
-          reason: cleanReason,
+          address: cleanAddress,
+          latitude: input.location.latitude,
+          longitude: input.location.longitude,
         },
       },
     );

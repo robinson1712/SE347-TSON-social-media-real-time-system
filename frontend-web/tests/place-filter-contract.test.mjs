@@ -215,7 +215,7 @@ test('canonical price/area catalogs, parseAreaList, localization, and buildPlace
       priceLevels: ['budget', 'MODERATE', 'BUDGET'],
       areaIds: ['HCM-Quan-1', 'dl-da-lat', 'hcm-quan-1'],
     }),
-    '/api/places?priceLevels=BUDGET&priceLevels=MODERATE&areaIds=hcm-quan-1&areaIds=dl-da-lat&page=0&size=12',
+    '/api/places?minPriceLevel=1&maxPriceLevel=2&page=0&size=12',
   );
   assert.equal(
     buildPlaceSearchPath(

@@ -371,15 +371,16 @@ export function buildPlaceSearchPath(
       }
       return upper;
     });
-    for (const level of prices) {
-      pairs.push(`priceLevels=${encodeURIComponent(level)}`);
+    // post-service filters by an inclusive 1..4 range; the screen re-checks the exact selection on the page it gets.
+    const ranks = prices.map(level => PLACE_PRICE_LEVELS.indexOf(level as PlacePriceLevel) + 1);
+    if (ranks.length > 0) {
+      pairs.push(`minPriceLevel=${Math.min(...ranks)}`, `maxPriceLevel=${Math.max(...ranks)}`);
     }
   }
   if (capabilities.areaEnabled ?? true) {
     const areas = normalizeTokenListWithLimit(filter.areaIds, "areaIds", token => token.toLowerCase());
-    for (const id of areas) {
-      pairs.push(`areaIds=${encodeURIComponent(id)}`);
-    }
+    // post-service takes a single areaId; with several areas the screen filters the page itself.
+    if (areas.length === 1) pairs.push(`areaId=${encodeURIComponent(areas[0])}`);
   }
   pairs.push(`page=${page}`, `size=${size}`);
   return `/api/places?${pairs.join("&")}`;

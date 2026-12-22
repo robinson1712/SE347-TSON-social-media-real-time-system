@@ -2519,19 +2519,19 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
       const place = state.places.find(item => item.id === placeId && (item.recordStatus || 'ACTIVE') === 'ACTIVE');
       valid(place, 'Place not found', 404, 'RESOURCE_NOT_FOUND');
       valid(place.businessStatus !== 'RELOCATED', 'Relocated Place cannot be modified', 409, 'PLACE_STATE_CONFLICT');
-      valid(typeof body?.reason === 'string' && body.reason.trim().length > 0, 'Reason is required', 400, 'INVALID_REQUEST');
       if (op === 'relocate') {
-        valid(body?.location && typeof body.location.address === 'string' && body.location.address.trim().length > 0, 'New address is required', 400, 'INVALID_REQUEST');
-        valid(validAxis(body.location.latitude, 90) && validAxis(body.location.longitude, 180), 'Valid coordinates required', 400, 'INVALID_REQUEST');
+        // post-service takes a flat {address, latitude, longitude} body.
+        valid(typeof body?.address === 'string' && body.address.trim().length > 0, 'New address is required', 400, 'INVALID_REQUEST');
+        valid(validAxis(body.latitude, 90) && validAxis(body.longitude, 180), 'Valid coordinates required', 400, 'INVALID_REQUEST');
         const newPlace = {
           ...place,
           id: id('place'),
           businessStatus: 'ACTIVE',
           recordStatus: 'ACTIVE',
           location: {
-            address: body.location.address.trim(),
-            latitude: normalizeZero(body.location.latitude),
-            longitude: normalizeZero(body.location.longitude),
+            address: body.address.trim(),
+            latitude: normalizeZero(body.latitude),
+            longitude: normalizeZero(body.longitude),
           },
           relocatedToPlaceId: null,
           mergedIntoPlaceId: null,
@@ -2543,8 +2543,9 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         state.placeChangeIdempotency[cacheKey] = result;
         return result;
       }
-      const targetId = typeof body?.targetPlaceId === 'string' ? body.targetPlaceId.trim() : '';
-      valid(targetId && targetId !== place.id, 'Valid targetPlaceId required', 400, 'INVALID_REQUEST');
+      const targetId = typeof body?.targetId === 'string' ? body.targetId.trim() : '';
+      valid(targetId && targetId !== place.id, 'Valid targetId required', 400, 'INVALID_REQUEST');
+      valid(body.confirmedSamePhysicalPlace === true, 'confirmedSamePhysicalPlace must be true', 422, 'INVALID_MERGE');
       const targetPlace = state.places.find(item => item.id === targetId && (item.recordStatus || 'ACTIVE') === 'ACTIVE');
       valid(targetPlace, 'Target place not found', 404, 'RESOURCE_NOT_FOUND');
       place.recordStatus = 'MERGED';
@@ -2895,11 +2896,11 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         const actor = resolveOptionalActor();
         entry.actor = actor;
         if (path === '/api/places') {
-          const supported = new Set(['q', 'categoryId', 'minRating', 'page', 'size', 'attributeIds', 'amenityIds', 'priceLevels', 'areaIds']);
+          const supported = new Set(['q', 'categoryId', 'minRating', 'page', 'size', 'attributeIds', 'amenityIds', 'priceLevels', 'areaIds', 'minPriceLevel', 'maxPriceLevel', 'areaId']);
           for (const key of url.searchParams.keys()) {
             valid(supported.has(key), 'Unsupported Place filter', 400, 'INVALID_REQUEST');
           }
-          for (const single of ['q', 'categoryId', 'minRating', 'page', 'size']) {
+          for (const single of ['q', 'categoryId', 'minRating', 'page', 'size', 'minPriceLevel', 'maxPriceLevel', 'areaId']) {
             valid(url.searchParams.getAll(single).length <= 1, `Duplicate Place parameter: ${single}`, 400, 'INVALID_REQUEST');
           }
           const parsePlaceFilterIds = (name, validSet, transform, enforceRawTokenLimit = false) => {
@@ -2928,6 +2929,19 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
           const amenityIds = parsePlaceFilterIds('amenityIds', CANONICAL_AMENITY_IDS, t => t.toLowerCase(), false);
           const priceLevels = parsePlaceFilterIds('priceLevels', VALID_PRICE_LEVELS, t => t.toUpperCase(), true);
           const areaIds = parsePlaceFilterIds('areaIds', FIXTURE_AREA_IDS, t => t.toLowerCase(), true);
+          // post-service form: an inclusive 1..4 price range and one areaId.
+          const priceRank = name => {
+            if (!url.searchParams.has(name)) return null;
+            const raw = url.searchParams.get(name).trim();
+            valid(/^[1-4]$/.test(raw), `Invalid ${name}`, 400, 'INVALID_REQUEST');
+            return Number(raw);
+          };
+          const minPrice = priceRank('minPriceLevel'), maxPrice = priceRank('maxPriceLevel');
+          if (url.searchParams.has('areaId')) {
+            const single = url.searchParams.get('areaId').trim().toLowerCase();
+            valid(FIXTURE_AREA_IDS.has(single), 'Unknown areaId', 400, 'INVALID_REQUEST');
+            areaIds.push(single);
+          }
           if (url.searchParams.has('page')) {
             const rawPage = url.searchParams.get('page').trim();
             valid(/^-?\d+$/.test(rawPage) && Number(rawPage) >= 0, 'Invalid page', 400, 'INVALID_REQUEST');
@@ -2983,6 +2997,10 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
               }
               if (priceLevels.length && !priceLevels.includes(view.priceLevel)) {
                 return false;
+              }
+              if (minPrice !== null || maxPrice !== null) {
+                const rank = [...VALID_PRICE_LEVELS].indexOf(view.priceLevel) + 1;
+                if (rank === 0 || rank < (minPrice ?? 1) || rank > (maxPrice ?? 4)) return false;
               }
               if (areaIds.length && (!view.area || !areaIds.includes(view.area.id))) {
                 return false;

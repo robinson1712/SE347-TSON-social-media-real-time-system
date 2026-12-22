@@ -265,7 +265,7 @@ test('AdminDashboardContent renders 4 KPI cards with source/formula badges, quic
   assert.ok(viNodes.some(n => n.props?.['data-testid'] === 'admin-quicklink-verifications' && n.props?.href === '/pages/verifications/admin'));
   assert.match(viText, /\/api\/moderation\/reports/);
   assert.match(viText, /\/api\/moderation\/audit-logs/);
-  assert.equal(viNodes.filter(n => n.props?.['data-admin-tab']).length, 4);
+  assert.equal(viNodes.filter(n => n.props?.['data-admin-tab']).length, 5);
 
   const callsBeforeLocale = apiCalls.length;
   locale = 'en';

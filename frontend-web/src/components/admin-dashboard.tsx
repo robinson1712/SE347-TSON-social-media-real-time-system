@@ -78,9 +78,10 @@ import {
   type Locale,
 } from "@/lib/i18n";
 import { useSocial } from "./social-provider";
+import { AdminStatsPanel } from "./admin-stats-panel";
 import { useSystemAdminAccess } from "./system-admin-access";
 
-type AdminTab = "reports" | "audit" | "accounts" | "places";
+type AdminTab = "reports" | "audit" | "accounts" | "places" | "stats";
 type StatusFilter = ReportStatus | "ALL";
 type TargetFilter = ReportTargetType | "ALL";
 
@@ -1568,6 +1569,7 @@ export function AdminDashboardContent({ version }: { version: number }) {
               ["audit", "admin.tabAuditLogs", ClipboardList],
               ["accounts", "admin.tabAccounts", UserX],
               ["places", "admin.tabPlaces", MapPin],
+              ["stats", "admin.tabStats", BarChart3],
             ] as const
           ).map(([tabKey, labelKey, Icon]) => {
             const selected = activeTab === tabKey;
@@ -2134,6 +2136,9 @@ export function AdminDashboardContent({ version }: { version: number }) {
       {activeTab === "places" && (
         <AdminPlacesLifecyclePanel locale={locale} version={version} />
       )}
+
+      {/* Tab 5: PB-49 system statistics */}
+      {activeTab === "stats" && <AdminStatsPanel />}
 
       {/* Compact Breakdown Section (moved to bottom, clean labels) */}
       <div className="flex flex-col gap-2.5 min-w-0 pt-2">

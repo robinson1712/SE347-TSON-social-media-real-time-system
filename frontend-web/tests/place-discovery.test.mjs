@@ -576,12 +576,12 @@ test('PlaceDiscovery builds multi-select priceLevels and areaIds queries, remove
       return DEFAULT_AREAS_RESPONSE;
     },
     responder: async path => {
-      if (path.includes('priceLevels=BUDGET') && !path.includes('priceLevels=MODERATE')) {
+      if (path.includes('minPriceLevel=1&maxPriceLevel=1')) {
         return new Promise(resolve => {
           resolveSlowPrice = resolve;
         });
       }
-      if (path.includes('priceLevels=BUDGET&priceLevels=MODERATE')) {
+      if (path.includes('minPriceLevel=1&maxPriceLevel=2')) {
         return pageOf([SAMPLE_PLACES[0]]);
       }
       return pageOf(SAMPLE_PLACES);
@@ -622,7 +622,7 @@ test('PlaceDiscovery builds multi-select priceLevels and areaIds queries, remove
 
   assert.equal(
     h.calls.at(-1).path,
-    '/api/places?categoryId=cafe&priceLevels=BUDGET&priceLevels=MODERATE&areaIds=hcm-quan-1&page=0&size=12',
+    '/api/places?categoryId=cafe&minPriceLevel=1&maxPriceLevel=2&areaId=hcm-quan-1&page=0&size=12',
   );
   resolveSlowPrice(pageOf([SAMPLE_PLACES[1]]));
   await tick();
@@ -638,7 +638,7 @@ test('PlaceDiscovery builds multi-select priceLevels and areaIds queries, remove
   h.render();
   assert.equal(h.byTestId('place-filter-remove-price-BUDGET'), undefined);
   assert.equal(h.byTestId('place-filter-remove-area-hcm-quan-1'), undefined);
-  assert.equal(h.calls.at(-1).path, '/api/places?categoryId=cafe&priceLevels=MODERATE&page=0&size=12');
+  assert.equal(h.calls.at(-1).path, '/api/places?categoryId=cafe&minPriceLevel=2&maxPriceLevel=2&page=0&size=12');
 
   h.byTestId('place-filter-clear').props.onClick();
   h.render();
