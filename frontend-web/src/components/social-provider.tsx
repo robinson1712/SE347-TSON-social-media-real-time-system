@@ -2528,7 +2528,7 @@ function useSocialState() {
     let lastForcedRefreshAt = 0;
     const endpoint = (path: string) => {
       const base = process.env.NEXT_PUBLIC_WS_BASE_URL || api.baseUrl || window.location.origin, url = new URL(`${base.replace(/\/$/, "")}${path}/websocket`);
-      url.protocol = url.protocol === "https:" || url.protocol === "wss:" ? "wss:" : "ws:"; url.searchParams.set("token", api.getSession()?.accessToken || ""); return url.toString();
+      url.protocol = url.protocol === "https:" || url.protocol === "wss:" ? "wss:" : "ws:"; return url.toString();
     };
     const prepareRealtimeAuth = async ({ attempt }: { attempt: number; hadConnected: boolean }) => {
       if (!active || !api.getSession()) throw new SessionChangedError();
@@ -2546,6 +2546,7 @@ function useSocialState() {
         bootFailedOnce = false;
         const chat = new StompConnection({
           url: () => endpoint("/ws"),
+          accessToken: () => api.getSession()?.accessToken || "",
           beforeConnect: prepareRealtimeAuth,
           destination: "/user/queue/messages",
           subscriptions: [
@@ -2583,6 +2584,7 @@ function useSocialState() {
         });
         const notify = new StompConnection({
           url: () => endpoint("/ws-notifications"),
+          accessToken: () => api.getSession()?.accessToken || "",
           beforeConnect: prepareRealtimeAuth,
           destination: "/user/queue/notifications",
           onMessage: data => {

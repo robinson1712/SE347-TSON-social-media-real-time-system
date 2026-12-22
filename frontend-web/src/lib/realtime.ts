@@ -42,6 +42,8 @@ export type StompSubscription = {
 
 type Options = {
   url: () => string;
+  /** JWT sent as the `auth.<jwt>` WebSocket subprotocol, the only form api-gateway accepts for upgrades. */
+  accessToken?: () => string;
   beforeConnect?: (context: { attempt: number; hadConnected: boolean }) => Promise<void> | void;
   destination?: string;
   onMessage?: (message: unknown) => void;
@@ -102,7 +104,8 @@ export class StompConnection {
       let socket: WebSocket;
       try {
         url = this.options.url();
-        socket = new WebSocket(url, ["v12.stomp", "v11.stomp", "v10.stomp"]);
+        const token = this.options.accessToken?.();
+        socket = new WebSocket(url, ["v12.stomp", "v11.stomp", "v10.stomp", ...(token ? [`auth.${token}`] : [])]);
       } catch (error) {
         this.failed(error instanceof Error ? error.message : "Không mở được chat.");
         return;

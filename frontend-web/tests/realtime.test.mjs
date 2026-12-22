@@ -168,7 +168,7 @@ test('StompConnection runs beforeConnect to refresh expired token before reconne
     host: '127.0.0.1',
     port: 0,
     verifyClient: (info, done) => {
-      const token = new URL(info.req.url, 'http://127.0.0.1').searchParams.get('token');
+      const token = /auth\.([^,\s]+)/.exec(info.req.headers['sec-websocket-protocol'] || '')?.[1];
       seenTokens.push(token);
       if (token !== 'fresh-token') {
         done(false, 401, 'Unauthorized');
@@ -194,7 +194,8 @@ test('StompConnection runs beforeConnect to refresh expired token before reconne
   let currentToken = 'expired-token';
   const attempts = [];
   const connection = new realtime.StompConnection({
-    url: () => `ws://127.0.0.1:${server.address().port}/ws/websocket?token=${currentToken}`,
+    url: () => `ws://127.0.0.1:${server.address().port}/ws/websocket`,
+    accessToken: () => currentToken,
     beforeConnect: async ({ attempt }) => {
       attempts.push(attempt);
       if (attempt >= 1) currentToken = 'fresh-token';
