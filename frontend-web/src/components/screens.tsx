@@ -13,6 +13,7 @@ import {
 } from "react";
 import { BadgeCheck, Bell, Building2, Camera, Globe, LogOut, MapPin, Palette, RefreshCw, Send, Shield, User } from "lucide-react";
 import { Button as AntButton, Card as AntCard, Segmented as AntSegmented, Switch as AntSwitch } from "antd";
+import { ChangePasswordForm } from "@/components/change-password-form";
 import { useSocial } from "@/components/social-provider";
 import { motion, useAnimationControls } from "motion/react";
 import { PostCard } from "@/components/post-card";
@@ -3146,6 +3147,8 @@ export function SettingsScreen() {
             </div>
           </AntCard>
         </form>
+
+        <ChangePasswordForm />
       </div>
     </Screen>
   );

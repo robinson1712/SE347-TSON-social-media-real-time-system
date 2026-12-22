@@ -2688,6 +2688,16 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         fixturePasswords.set(body.email, body.newPassword); otp.used = true;
         entry.status = 200; reply(200, null); return;
       }
+      if (path === '/api/auth/password/change' && method === 'POST') {
+        const caller = req.headers.authorization?.replace(/^Bearer /, '');
+        const account = accounts.find(item => `access-${item.id}` === caller);
+        valid(account, 'Missing or invalid access token', 401);
+        valid(typeof body?.newPassword === 'string' && body.newPassword.length >= 8, 'Mật khẩu cần ít nhất 8 ký tự và tối đa 72 byte UTF-8');
+        valid(body.currentPassword === fixturePasswords.get(account.email), 'Mật khẩu hiện tại không đúng');
+        valid(body.newPassword !== body.currentPassword, 'Mật khẩu mới phải khác mật khẩu hiện tại');
+        fixturePasswords.set(account.email, body.newPassword);
+        entry.status = 200; reply(200, { accountId: account.id, email: account.email, accessToken: caller, refreshToken: `refresh-${account.id}` }); return;
+      }
       if (path === '/api/auth/login' && method === 'POST') {
         const account = accounts.find(item => item.email === body?.email);
         valid(account && body.password === fixturePasswords.get(account.email), 'Email hoặc mật khẩu không đúng', 401);
@@ -3085,7 +3095,9 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
   });
   const ws = new WebSocketServer({ noServer: true });
   server.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url, origin), token = url.searchParams.get('token');
+    // api-gateway takes the JWT from the `auth.<jwt>` subprotocol; the query form stays for the raw-socket checks.
+    const url = new URL(req.url, origin), protocolToken = /(?:^|,\s*)auth\.([^,\s]+)/.exec(req.headers['sec-websocket-protocol'] || '')?.[1];
+    const token = protocolToken ?? url.searchParams.get('token');
     state.wsEvents.push({ event: 'upgrade', endpoint: url.pathname, tokenValid: accessTokens.includes(token), at: stamp() });
     if (!['/ws/websocket', '/ws-notifications/websocket'].includes(url.pathname) || !accessTokens.includes(token)) { socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n'); return; }
     ws.handleUpgrade(req, socket, head, client => { client.actor = token.replace('access-', ''); client.endpoint = url.pathname; ws.emit('connection', client, req); });
