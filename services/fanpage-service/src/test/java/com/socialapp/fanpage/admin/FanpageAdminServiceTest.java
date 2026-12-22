@@ -114,6 +114,27 @@ class FanpageAdminServiceTest {
     }
 
     @Test
+    void pageScopedTransferReadsTheCurrentOwnerAndLetsTheCallerChooseThePreviousOwnersRole() {
+        Fanpage page = page("page-1", "owner-1");
+        when(fanpages.findById("page-1")).thenReturn(Optional.of(page));
+        when(fanpages.findByIdForUpdate("page-1")).thenReturn(Optional.of(page));
+        when(pageAdmins.findByPageIdAndUserId(any(), any())).thenReturn(Optional.empty());
+
+        var view = service.transferOwner("page-1", new FanpageAdminService.OwnerTransferCommand("owner-2", "editor", "Bàn giao"));
+
+        assertThat(view).containsEntry("pageId", "page-1").containsEntry("newOwnerId", "owner-2")
+                .containsEntry("previousOwnerId", "owner-1").containsEntry("previousOwnerNewRole", "EDITOR")
+                .containsEntry("transferredBy", "platform-admin").containsKey("transferredAt");
+        assertThatThrownBy(() -> service.transferOwner("page-1",
+                new FanpageAdminService.OwnerTransferCommand("owner-3", "OWNER", "Bàn giao")))
+                .isInstanceOf(com.socialapp.common.exception.BadRequestException.class);
+        CurrentUserContext.setForTests("manager-1", List.of("USER"));
+        assertThatThrownBy(() -> service.transferOwner("page-1",
+                new FanpageAdminService.OwnerTransferCommand("owner-2", null, "Bàn giao")))
+                .isInstanceOf(ForbiddenException.class);
+    }
+
+    @Test
     void openingADisputeGrantsNothing() {
         when(fanpages.existsById("page-2")).thenReturn(true);
         when(officials.findById("place-1")).thenReturn(Optional.of(grant("place-1", "page-1")));

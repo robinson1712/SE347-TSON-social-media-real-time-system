@@ -34,11 +34,12 @@ class FanpagePlaceServiceTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final FanpagePlaceRepository repository = mock(FanpagePlaceRepository.class);
     private final FanpagePlaceAccessClient access = mock(FanpagePlaceAccessClient.class);
+    private final com.socialapp.post.client.PostMediaClient mediaClient = mock(com.socialapp.post.client.PostMediaClient.class);
     private FanpagePlaceService service;
 
     @BeforeEach
     void setUp() {
-        service = new FanpagePlaceService(repository, access, new TransactionTemplate(mock(PlatformTransactionManager.class)),
+        service = new FanpagePlaceService(repository, access, mediaClient, new TransactionTemplate(mock(PlatformTransactionManager.class)),
                 mapper, Clock.fixed(NOW, ZoneOffset.UTC));
         Map<String, Object> review = Map.of("id", "review-x", "post_type", "REVIEW", "publish_status", "PUBLISHED", "place_id", "place-x");
         when(repository.review("review-x")).thenReturn(Optional.of(review));
@@ -46,6 +47,8 @@ class FanpagePlaceServiceTest {
         when(repository.placeForUpdate("place-x"))
                 .thenReturn(Optional.of(Map.of("id", "place-x", "record_status", "ACTIVE", "business_status", "ACTIVE")));
         when(access.get("page-a", "place-x", "manager-a")).thenReturn(new PlaceAccess(true, true));
+        when(mediaClient.get("g1")).thenReturn(com.socialapp.common.dto.ApiResponse.success(
+                new com.socialapp.post.client.PostMediaClient.Media("g1", "manager-a", "https://cdn.example/pages/g1.jpg", "image/jpeg")));
         when(access.get("page-b", "place-x", "manager-b")).thenReturn(new PlaceAccess(false, true));
         when(access.get("page-a", "place-x", "stranger")).thenReturn(new PlaceAccess(true, false));
         when(repository.reply("review-x")).thenReturn(Optional.of(Map.of("review_id", "review-x", "place_id", "place-x",
@@ -195,5 +198,74 @@ class FanpagePlaceServiceTest {
 
     private static Throwable catchThrowable(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
         return org.assertj.core.api.Assertions.catchThrowable(call);
+    }
+
+    // ---------- web-app profile ----------
+
+    private void declared(String placeId) {
+        when(repository.placeForUpdate(placeId))
+                .thenReturn(Optional.of(Map.of("id", placeId, "record_status", "ACTIVE", "business_status", "ACTIVE")));
+        when(access.get("page-a", placeId, "manager-a")).thenReturn(new PlaceAccess(true, true));
+        when(repository.knownAmenities(any())).thenAnswer(call -> Set.copyOf(call.<java.util.Collection<String>>getArgument(0)));
+    }
+
+    @Test
+    void webProfileSavesStructuredFieldsAndKeepsTheRestAsExtras() throws Exception {
+        declared("place-x");
+        when(repository.selfDeclared("place-x")).thenReturn(Optional.of(Map.of("place_id", "place-x", "fanpage_id", "page-a",
+                "opening_hours", "[]", "menu_media_ids", "[\"m1\"]", "photo_media_ids", "[\"g1\"]",
+                "profile_extras", "{\"openingHours\":{\"mon\":\"08:00-22:00\"},\"catalogImageIds\":[\"c1\"],"
+                        + "\"menuItems\":[{\"name\":\"Cà phê\",\"price\":25000}],\"catalogItems\":[]}",
+                "updated_at", Timestamp.from(NOW))));
+        when(repository.amenitiesOf("place-x")).thenReturn(List.of(Map.of("id", "wifi", "name", "Wi-Fi")));
+
+        var view = service.updateWebProfile("place-x", "manager-a", "page-a", json("""
+                {"openingHours":{"mon":"08:00-22:00","note":"Nghỉ lễ"},"galleryImageIds":["g1"],"menuImageIds":["m1"],
+                 "catalogImageIds":["c1"],"menuItems":[{"name":"Cà phê","price":25000}],"catalogItems":[],"amenityIds":["wifi"]}"""));
+
+        verify(repository).upsertSelfDeclared(org.mockito.ArgumentMatchers.eq("place-x"), org.mockito.ArgumentMatchers.eq("page-a"),
+                org.mockito.ArgumentMatchers.contains("\"MON\""), org.mockito.ArgumentMatchers.eq("[\"m1\"]"),
+                org.mockito.ArgumentMatchers.eq("[\"g1\"]"), org.mockito.ArgumentMatchers.eq("manager-a"),
+                org.mockito.ArgumentMatchers.eq(NOW));
+        verify(repository).setProfileExtras(org.mockito.ArgumentMatchers.eq("place-x"), org.mockito.ArgumentMatchers.contains("Nghỉ lễ"));
+        verify(repository).replaceAmenities("place-x", Set.of("wifi"));
+        assertThat(view).containsEntry("dataSource", "FANPAGE_SELF_DECLARED").containsEntry("amenityIds", List.of("wifi"));
+        assertThat(view.get("galleryImages").toString()).contains("https://cdn.example/pages/g1.jpg");
+    }
+
+    @Test
+    void webProfileRefusesCanonicalFieldsUnknownFieldsAndNonManagers() throws Exception {
+        declared("place-x");
+        assertFailure(catchThrowable(() -> service.updateWebProfile("place-x", "manager-a", "page-a", json("{\"name\":\"X\"}"))),
+                403, "CANONICAL_FIELD_REQUIRES_ADMIN_REVIEW");
+        assertFailure(catchThrowable(() -> service.updateWebProfile("place-x", "manager-a", "page-a", json("{\"foo\":1}"))),
+                400, "BAD_REQUEST");
+        assertFailure(catchThrowable(() -> service.updateWebProfile("place-x", "manager-a", "page-a",
+                json("{\"menuItems\":[{\"name\":\"A\",\"price\":-1}]}"))), 400, "BAD_REQUEST");
+        assertFailure(catchThrowable(() -> service.updateWebProfile("place-x", "stranger", "page-a", json("{}"))),
+                403, "PERMISSION_DENIED");
+        verify(repository, never()).upsertSelfDeclared(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void officialPlaceIsTheRequestedOneOrTheOnlyOne() {
+        when(access.officialPlaces("page-a")).thenReturn(List.of("place-x"));
+        when(access.officialPlaces("page-many")).thenReturn(List.of("p1", "p2"));
+        when(access.officialPlaces("page-none")).thenReturn(List.of());
+
+        assertThat(service.officialPlaceOf("page-a", null)).isEqualTo("place-x");
+        assertThat(service.officialPlaceOf("page-many", "p2")).isEqualTo("p2");
+        assertFailure(catchThrowable(() -> service.officialPlaceOf("page-many", null)), 400, "PLACE_REQUIRED");
+        assertFailure(catchThrowable(() -> service.officialPlaceOf("page-many", "other")), 403, "PERMISSION_DENIED");
+        assertFailure(catchThrowable(() -> service.officialPlaceOf("page-none", null)), 404, "RESOURCE_NOT_FOUND");
+    }
+
+    @Test
+    void webProfileViewIsAbsentWhenNothingWasDeclaredUnlessAnEmptyOneIsAsked() {
+        when(repository.selfDeclared("place-y")).thenReturn(Optional.empty());
+        when(repository.amenitiesOf("place-y")).thenReturn(List.of());
+        assertThat(service.webProfileView("place-y", false, null)).isNull();
+        assertThat(service.webProfileView("place-y", true, "page-a")).containsEntry("fanpageId", "page-a")
+                .containsEntry("updatedAt", null);
     }
 }

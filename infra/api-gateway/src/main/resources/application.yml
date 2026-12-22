@@ -55,7 +55,7 @@ spring:
         - id: place-read
           uri: lb://POST-SERVICE
           predicates:
-            - Path=/api/categories,/api/categories/{id}/attributes,/api/places,/api/places/{id},/api/places/{id}/posts,/api/places/{id}/rating,/api/places/{id}/attributes,/api/places/{id}/self-declared,/api/places/{id}/redirect
+            - Path=/api/categories,/api/categories/{id}/attributes,/api/areas,/api/amenities,/api/places,/api/places/{id},/api/places/{id}/posts,/api/places/{id}/rating,/api/places/{id}/attributes,/api/places/{id}/self-declared,/api/places/{id}/fanpage-profile,/api/places/{id}/redirect
             - Method=GET
           filters:
             - name: RequestRateLimiter
@@ -69,6 +69,18 @@ spring:
           predicates:
             - Path=/api/places/{id}/self-declared
             - Method=PUT
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: ${RATE_LIMIT_REPLENISH:100}
+                redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:200}
+                key-resolver: "#{@userOrIpKeyResolver}"
+        # Web-app form of the Official Fanpage place profile; the page id is the acting Fanpage. Auth required.
+        - id: fanpage-place-profile
+          uri: lb://POST-SERVICE
+          predicates:
+            - Path=/api/pages/{id}/place-profile
+            - Method=GET,PUT
           filters:
             - name: RequestRateLimiter
               args:
@@ -122,7 +134,7 @@ spring:
           uri: lb://FANPAGE-SERVICE
           predicates:
             # PB-47: platform-admin ownership transfer and dispute APIs (ADMIN role enforced by fanpage-service).
-            - Path=/api/pages/**,/api/admin/pages/**,/api/admin/fanpage-disputes/**,/api/admin/fanpage-disputes
+            - Path=/api/pages/**,/api/fanpage-verifications/**,/api/admin/pages/**,/api/admin/fanpage-disputes/**,/api/admin/fanpage-disputes
           filters:
             - name: RequestRateLimiter
               args:
@@ -238,6 +250,49 @@ spring:
             - Path=/docs/fanpage-service/v3/api-docs
           filters:
             - RewritePath=/docs/fanpage-service/v3/api-docs, /v3/api-docs
+        - id: recommendation-review-assist
+          uri: lb://RECOMMENDATION-SERVICE
+          predicates:
+            - Path=/api/recommendations/review-assist/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: ${RATE_LIMIT_REVIEW_ASSIST_REPLENISH:1}
+                redis-rate-limiter.burstCapacity: ${RATE_LIMIT_REVIEW_ASSIST_BURST:3}
+                key-resolver: "#{@userOrIpKeyResolver}"
+        - id: recommendation-service
+          uri: lb://RECOMMENDATION-SERVICE
+          predicates:
+            - Path=/api/recommendations/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: ${RATE_LIMIT_RECOMMENDATION_REPLENISH:150}
+                redis-rate-limiter.burstCapacity: ${RATE_LIMIT_RECOMMENDATION_BURST:300}
+                key-resolver: "#{@userOrIpKeyResolver}"
+        - id: chatbot-service
+          uri: lb://CHATBOT-SERVICE
+          predicates:
+            - Path=/api/chatbot/**
+          filters:
+            # Keep the SSE response body on the gateway's streaming path.
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: ${RATE_LIMIT_CHATBOT_REPLENISH:5}
+                redis-rate-limiter.burstCapacity: ${RATE_LIMIT_CHATBOT_BURST:15}
+                key-resolver: "#{@userOrIpKeyResolver}"
+        - id: recommendation-service-docs
+          uri: lb://RECOMMENDATION-SERVICE
+          predicates:
+            - Path=/docs/recommendation-service/v3/api-docs
+          filters:
+            - RewritePath=/docs/recommendation-service/v3/api-docs, /v3/api-docs
+        - id: chatbot-service-docs
+          uri: lb://CHATBOT-SERVICE
+          predicates:
+            - Path=/docs/chatbot-service/v3/api-docs
+          filters:
+            - RewritePath=/docs/chatbot-service/v3/api-docs, /v3/api-docs
         - id: chat-service-docs
           uri: lb://CHAT-SERVICE
           predicates:
@@ -281,6 +336,10 @@ springdoc:
         url: /docs/reaction-service/v3/api-docs
       - name: fanpage-service
         url: /docs/fanpage-service/v3/api-docs
+      - name: recommendation-service
+        url: /docs/recommendation-service/v3/api-docs
+      - name: chatbot-service
+        url: /docs/chatbot-service/v3/api-docs
       - name: chat-service
         url: /docs/chat-service/v3/api-docs
       - name: notification-service
