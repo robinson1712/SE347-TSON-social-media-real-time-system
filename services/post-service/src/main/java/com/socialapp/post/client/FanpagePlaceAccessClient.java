@@ -12,5 +12,9 @@ public interface FanpagePlaceAccessClient {
     PlaceAccess get(@PathVariable("fanpageId") String fanpageId, @RequestParam("placeId") String placeId,
                     @RequestParam("userId") String userId);
 
+    /** Places the Fanpage is the Official Fanpage of. */
+    @GetMapping("/internal/fanpages/{fanpageId}/official-places")
+    java.util.List<String> officialPlaces(@PathVariable("fanpageId") String fanpageId);
+
     record PlaceAccess(boolean officialForPlace, boolean manager) {}
 }
