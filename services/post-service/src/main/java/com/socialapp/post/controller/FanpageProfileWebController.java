@@ -43,6 +43,8 @@ public class FanpageProfileWebController {
     @GetMapping("/api/pages/{pageId}/place-profile")
     public ApiResponse<Map<String, Object>> forPage(@PathVariable String pageId, @RequestParam(required = false) String placeId) {
         String place = fanpagePlaces.officialPlaceOf(pageId, placeId);
+        places.getPlace(place);
+        fanpagePlaces.requireOfficialManager(pageId, place, CurrentUserContext.getUserId());
         return ApiResponse.success(fanpagePlaces.webProfileView(place, true, pageId));
     }
 

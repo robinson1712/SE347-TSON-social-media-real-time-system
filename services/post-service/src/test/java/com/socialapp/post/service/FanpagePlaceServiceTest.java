@@ -34,11 +34,12 @@ class FanpagePlaceServiceTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final FanpagePlaceRepository repository = mock(FanpagePlaceRepository.class);
     private final FanpagePlaceAccessClient access = mock(FanpagePlaceAccessClient.class);
+    private final com.socialapp.post.client.PostMediaClient mediaClient = mock(com.socialapp.post.client.PostMediaClient.class);
     private FanpagePlaceService service;
 
     @BeforeEach
     void setUp() {
-        service = new FanpagePlaceService(repository, access, new TransactionTemplate(mock(PlatformTransactionManager.class)),
+        service = new FanpagePlaceService(repository, access, mediaClient, new TransactionTemplate(mock(PlatformTransactionManager.class)),
                 mapper, Clock.fixed(NOW, ZoneOffset.UTC));
         Map<String, Object> review = Map.of("id", "review-x", "post_type", "REVIEW", "publish_status", "PUBLISHED", "place_id", "place-x");
         when(repository.review("review-x")).thenReturn(Optional.of(review));
@@ -46,6 +47,8 @@ class FanpagePlaceServiceTest {
         when(repository.placeForUpdate("place-x"))
                 .thenReturn(Optional.of(Map.of("id", "place-x", "record_status", "ACTIVE", "business_status", "ACTIVE")));
         when(access.get("page-a", "place-x", "manager-a")).thenReturn(new PlaceAccess(true, true));
+        when(mediaClient.get("g1")).thenReturn(com.socialapp.common.dto.ApiResponse.success(
+                new com.socialapp.post.client.PostMediaClient.Media("g1", "manager-a", "https://cdn.example/pages/g1.jpg", "image/jpeg")));
         when(access.get("page-b", "place-x", "manager-b")).thenReturn(new PlaceAccess(false, true));
         when(access.get("page-a", "place-x", "stranger")).thenReturn(new PlaceAccess(true, false));
         when(repository.reply("review-x")).thenReturn(Optional.of(Map.of("review_id", "review-x", "place_id", "place-x",
@@ -227,7 +230,7 @@ class FanpagePlaceServiceTest {
         verify(repository).setProfileExtras(org.mockito.ArgumentMatchers.eq("place-x"), org.mockito.ArgumentMatchers.contains("Nghỉ lễ"));
         verify(repository).replaceAmenities("place-x", Set.of("wifi"));
         assertThat(view).containsEntry("dataSource", "FANPAGE_SELF_DECLARED").containsEntry("amenityIds", List.of("wifi"));
-        assertThat(view.get("galleryImages").toString()).contains("/api/media/g1/content/");
+        assertThat(view.get("galleryImages").toString()).contains("https://cdn.example/pages/g1.jpg");
     }
 
     @Test

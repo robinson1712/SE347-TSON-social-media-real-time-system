@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.socialapp.common.moderation.ProfanityFilter;
 import com.socialapp.post.client.FanpagePlaceAccessClient;
+import com.socialapp.post.client.PostMediaClient;
 import com.socialapp.post.repository.FanpagePlaceRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -55,20 +56,22 @@ public class FanpagePlaceService {
 
     private final FanpagePlaceRepository repository;
     private final FanpagePlaceAccessClient fanpageAccess;
+    private final PostMediaClient media;
     private final TransactionTemplate transactions;
     private final ObjectMapper mapper;
     private final Clock clock;
 
     @Autowired
     public FanpagePlaceService(FanpagePlaceRepository repository, FanpagePlaceAccessClient fanpageAccess,
-                               TransactionTemplate transactions, ObjectMapper mapper) {
-        this(repository, fanpageAccess, transactions, mapper, Clock.systemUTC());
+                               PostMediaClient media, TransactionTemplate transactions, ObjectMapper mapper) {
+        this(repository, fanpageAccess, media, transactions, mapper, Clock.systemUTC());
     }
 
     FanpagePlaceService(FanpagePlaceRepository repository, FanpagePlaceAccessClient fanpageAccess,
-                        TransactionTemplate transactions, ObjectMapper mapper, Clock clock) {
+                        PostMediaClient media, TransactionTemplate transactions, ObjectMapper mapper, Clock clock) {
         this.repository = repository;
         this.fanpageAccess = fanpageAccess;
+        this.media = media;
         this.transactions = transactions;
         this.mapper = mapper;
         this.clock = clock;
@@ -302,7 +305,8 @@ public class FanpagePlaceService {
         List<Map<String, Object>> images = new ArrayList<>();
         if (ids != null && ids.isArray()) {
             for (JsonNode id : ids) {
-                images.add(Map.of("mediaId", id.asText(), "url", mediaUrl(id.asText())));
+                String url = mediaUrl(id.asText());
+                if (url != null) images.add(Map.of("mediaId", id.asText(), "url", url));
             }
         }
         return images;
@@ -325,9 +329,14 @@ public class FanpagePlaceService {
         return result;
     }
 
-    /** The media content route ignores the trailing file name, so any name serves the bytes. */
-    private static String mediaUrl(String mediaId) {
-        return "/api/media/" + mediaId + "/content/image";
+    /** The public URL media-service stores for the upload; null when it cannot be resolved (the image is then left out). */
+    private String mediaUrl(String mediaId) {
+        try {
+            var response = media.get(mediaId);
+            return response != null && response.success() && response.data() != null ? response.data().url() : null;
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
     }
 
     // ---------- validation & authorization ----------
@@ -411,7 +420,7 @@ public class FanpagePlaceService {
         return (String) row.get("place_id");
     }
 
-    private void requireOfficialManager(String fanpageId, String placeId, String actor) {
+    public void requireOfficialManager(String fanpageId, String placeId, String actor) {
         FanpagePlaceAccessClient.PlaceAccess access;
         try {
             access = fanpageAccess.get(fanpageId, placeId, actor);
