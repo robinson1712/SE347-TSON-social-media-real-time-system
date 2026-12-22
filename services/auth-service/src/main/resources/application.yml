@@ -76,6 +76,9 @@ management:
     redis:
       # Redis only shortens the access-token window after a ban; auth must stay UP without it.
       enabled: false
+    mail:
+      # SMTP is optional locally (SMTP_HOST empty); a failed mail probe must not take /actuator/health down.
+      enabled: false
   metrics:
     distribution:
       percentiles-histogram:
