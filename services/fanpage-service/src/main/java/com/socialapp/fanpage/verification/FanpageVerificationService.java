@@ -241,6 +241,11 @@ public class FanpageVerificationService {
                 .map(View::of);
     }
 
+    /** Internal: the Places this Fanpage is the Official Fanpage of. */
+    public List<String> officialPlaces(String fanpageId) {
+        return officials.placeIdsOf(fanpageId);
+    }
+
     public PlaceAccess placeAccess(String fanpageId, String placeId, String userId) {
         boolean official = placeId != null && officials.findById(placeId)
                 .map(grant -> grant.getFanpageId().equals(fanpageId)).orElse(false);

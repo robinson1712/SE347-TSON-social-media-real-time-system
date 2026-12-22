@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.socialapp.common.moderation.ProfanityFilter;
 import com.socialapp.post.client.FanpagePlaceAccessClient;
 import com.socialapp.post.repository.FanpagePlaceRepository;
@@ -153,6 +154,180 @@ public class FanpagePlaceService {
 
     public List<Map<String, Object>> amenityDefinitions() {
         return repository.amenityDefinitions();
+    }
+
+    // ---------- Web-app profile (opening hours as text, catalog, menu and catalog items) ----------
+
+    static final Set<String> WEB_PROFILE_FIELDS = Set.of("openingHours", "galleryImageIds", "menuImageIds", "catalogImageIds",
+            "menuItems", "catalogItems", "amenityIds");
+    private static final List<String> HOUR_KEYS = List.of("mon", "tue", "wed", "thu", "fri", "sat", "sun");
+    private static final Pattern HOURS_RANGE =
+            Pattern.compile("^(([01]\\d|2[0-3]):[0-5]\\d)\\s*[-\u2013]\\s*(([01]\\d|2[0-3]):[0-5]\\d)$");
+    static final int MAX_ITEMS = 100;
+
+    /** The Place a Fanpage page edits: the requested one, or its only Official Place. */
+    public String officialPlaceOf(String fanpageId, String requestedPlaceId) {
+        List<String> places = null;
+        try {
+            places = fanpageAccess.officialPlaces(fanpageId);
+        } catch (RuntimeException unavailable) {
+            fail(503, "SERVICE_UNAVAILABLE", "Cannot verify the Fanpage right now; please retry");
+        }
+        if (places == null || places.isEmpty()) fail(404, "RESOURCE_NOT_FOUND", "This Fanpage is not official for any Place");
+        if (requestedPlaceId != null && !requestedPlaceId.isBlank()) {
+            if (!places.contains(requestedPlaceId.strip())) {
+                fail(403, "PERMISSION_DENIED", "This Fanpage is not the Official Fanpage of the Place");
+            }
+            return requestedPlaceId.strip();
+        }
+        if (places.size() > 1) fail(400, "PLACE_REQUIRED", "This Fanpage is official for several Places; send placeId");
+        return places.get(0);
+    }
+
+    /** Web-app view of the self-declared information; null when nothing was declared for the Place. */
+    public Map<String, Object> webProfileView(String placeId, boolean emptyIfNone, String fanpageIdWhenNone) {
+        var row = repository.selfDeclared(placeId);
+        if (row.isEmpty() && !emptyIfNone) return null;
+        JsonNode extras = row.map(r -> parse(r.get("profile_extras"))).orElse(mapper.createObjectNode());
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("fanpageId", row.map(r -> r.get("fanpage_id")).orElse(fanpageIdWhenNone));
+        view.put("fanpageName", null);
+        view.put("placeId", placeId);
+        view.put("officialVerified", true);
+        view.put("dataSource", "FANPAGE_SELF_DECLARED");
+        view.put("openingHours", extras.has("openingHours") && extras.get("openingHours").isObject()
+                ? extras.get("openingHours") : mapper.createObjectNode());
+        view.put("galleryImages", images(row.map(r -> parse(r.get("photo_media_ids"))).orElse(mapper.createArrayNode())));
+        view.put("menuImages", images(row.map(r -> parse(r.get("menu_media_ids"))).orElse(mapper.createArrayNode())));
+        view.put("catalogImages", images(extras.path("catalogImageIds")));
+        view.put("menuItems", items(extras.path("menuItems")));
+        view.put("catalogItems", items(extras.path("catalogItems")));
+        var amenities = repository.amenitiesOf(placeId);
+        view.put("amenities", amenities);
+        view.put("amenityIds", amenities.stream().map(a -> a.get("id")).toList());
+        view.put("updatedAt", row.map(r -> instant(r.get("updated_at"))).orElse(null));
+        return view;
+    }
+
+    public Map<String, Object> updateWebProfile(String placeId, String actor, String fanpageId, JsonNode body) {
+        requireActor(actor);
+        String fanpage = requireFanpageContext(fanpageId);
+        if (body == null || !body.isObject()) fail(400, "BAD_REQUEST", "Body must be a JSON object");
+        List<String> protectedFields = new ArrayList<>();
+        List<String> unsupported = new ArrayList<>();
+        body.fieldNames().forEachRemaining(field -> {
+            if (PROTECTED_FIELDS.contains(field)) protectedFields.add(field);
+            else if (!WEB_PROFILE_FIELDS.contains(field)) unsupported.add(field);
+        });
+        if (!protectedFields.isEmpty()) {
+            fail(403, "CANONICAL_FIELD_REQUIRES_ADMIN_REVIEW",
+                    "A Fanpage cannot change canonical Place data or community ratings; propose the change for admin review",
+                    Map.of("fields", protectedFields));
+        }
+        if (!unsupported.isEmpty()) fail(400, "BAD_REQUEST", "Unsupported field", Map.of("fields", unsupported));
+
+        ObjectNode hours = mapper.createObjectNode();
+        ArrayNode slots = mapper.createArrayNode();
+        JsonNode hoursNode = body.get("openingHours");
+        if (hoursNode != null && !hoursNode.isNull()) {
+            if (!hoursNode.isObject()) invalid("openingHours");
+            hoursNode.fieldNames().forEachRemaining(key -> {
+                if (!HOUR_KEYS.contains(key) && !key.equals("note")) invalid("openingHours");
+                String value = text(hoursNode.get(key));
+                if (value == null || value.length() > 200) invalid("openingHours");
+                if (!value.isBlank()) hours.put(key, value.strip());
+            });
+            for (String day : HOUR_KEYS) {
+                var match = hours.has(day) ? HOURS_RANGE.matcher(hours.get(day).textValue()) : null;
+                // Free text is kept as entered; only a plain "HH:mm-HH:mm" also becomes a structured slot.
+                if (match != null && match.matches() && !match.group(1).equals(match.group(3))) {
+                    slots.addObject().put("day", day.toUpperCase()).put("open", match.group(1)).put("close", match.group(3));
+                }
+            }
+        }
+        List<String> gallery = ids(body.get("galleryImageIds"), "galleryImageIds", MAX_MEDIA);
+        List<String> menuImages = ids(body.get("menuImageIds"), "menuImageIds", MAX_MEDIA);
+        List<String> catalogImages = ids(body.get("catalogImageIds"), "catalogImageIds", MAX_MEDIA);
+        Set<String> amenityIds = new LinkedHashSet<>(ids(body.get("amenityIds"), "amenityIds", MAX_AMENITIES));
+        ArrayNode menuItems = itemsBody(body.get("menuItems"), "menuItems");
+        ArrayNode catalogItems = itemsBody(body.get("catalogItems"), "catalogItems");
+        ObjectNode extras = mapper.createObjectNode();
+        extras.set("openingHours", hours);
+        extras.set("catalogImageIds", mapper.valueToTree(catalogImages));
+        extras.set("menuItems", menuItems);
+        extras.set("catalogItems", catalogItems);
+
+        requireOfficialManager(fanpage, placeId, actor);
+        return transactions.execute(status -> {
+            PlaceWriteGuard.requireOpen(repository.placeForUpdate(placeId).orElse(null));
+            Set<String> known = repository.knownAmenities(amenityIds);
+            if (!known.containsAll(amenityIds)) {
+                Set<String> unknown = new TreeSet<>(amenityIds);
+                unknown.removeAll(known);
+                fail(422, "UNKNOWN_AMENITY", "Unknown amenity", Map.of("amenityIds", List.copyOf(unknown)));
+            }
+            repository.upsertSelfDeclared(placeId, fanpage, json(slots), json(menuImages), json(gallery), actor, clock.instant());
+            repository.setProfileExtras(placeId, json(extras));
+            repository.replaceAmenities(placeId, amenityIds);
+            return webProfileView(placeId, true, fanpage);
+        });
+    }
+
+    private ArrayNode itemsBody(JsonNode node, String field) {
+        ArrayNode items = mapper.createArrayNode();
+        if (node == null || node.isNull()) return items;
+        if (!node.isArray() || node.size() > MAX_ITEMS) invalid(field);
+        for (JsonNode item : node) {
+            if (!item.isObject()) invalid(field);
+            String name = text(item.get("name"));
+            if (name == null || name.isBlank() || name.length() > 255) invalid(field);
+            ObjectNode clean = items.addObject().put("name", name.strip());
+            JsonNode price = item.get("price");
+            if (price != null && !price.isNull()) {
+                if (!price.isNumber() || price.doubleValue() < 0 || !Double.isFinite(price.doubleValue())) invalid(field);
+                clean.put("price", price.decimalValue());
+            }
+            for (String optional : List.of("currency", "description", "mediaId")) {
+                JsonNode value = item.get(optional);
+                if (value == null || value.isNull()) continue;
+                String stringValue = text(value);
+                if (stringValue == null || stringValue.length() > (optional.equals("description") ? 1000 : 255)) invalid(field);
+                if (!stringValue.isBlank()) clean.put(optional, stringValue.strip());
+            }
+        }
+        return items;
+    }
+
+    private List<Map<String, Object>> images(JsonNode ids) {
+        List<Map<String, Object>> images = new ArrayList<>();
+        if (ids != null && ids.isArray()) {
+            for (JsonNode id : ids) {
+                images.add(Map.of("mediaId", id.asText(), "url", mediaUrl(id.asText())));
+            }
+        }
+        return images;
+    }
+
+    private List<Map<String, Object>> items(JsonNode items) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (items == null || !items.isArray()) return result;
+        for (JsonNode item : items) {
+            Map<String, Object> view = new LinkedHashMap<>();
+            view.put("name", item.path("name").asText());
+            view.put("price", item.hasNonNull("price") ? item.get("price").decimalValue() : null);
+            view.put("currency", item.hasNonNull("currency") ? item.get("currency").asText() : null);
+            view.put("description", item.hasNonNull("description") ? item.get("description").asText() : null);
+            String mediaId = item.hasNonNull("mediaId") ? item.get("mediaId").asText() : null;
+            view.put("mediaId", mediaId);
+            view.put("imageUrl", mediaId == null ? null : mediaUrl(mediaId));
+            result.add(view);
+        }
+        return result;
+    }
+
+    /** The media content route ignores the trailing file name, so any name serves the bytes. */
+    private static String mediaUrl(String mediaId) {
+        return "/api/media/" + mediaId + "/content/image";
     }
 
     // ---------- validation & authorization ----------

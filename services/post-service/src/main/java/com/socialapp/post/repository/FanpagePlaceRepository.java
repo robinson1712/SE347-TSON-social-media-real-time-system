@@ -83,7 +83,8 @@ public class FanpagePlaceRepository {
 
     public Optional<Map<String, Object>> selfDeclared(String placeId) {
         return jdbc.queryForList("select place_id, fanpage_id, opening_hours::text as opening_hours,"
-                + " menu_media_ids::text as menu_media_ids, photo_media_ids::text as photo_media_ids, updated_at from "
+                + " menu_media_ids::text as menu_media_ids, photo_media_ids::text as photo_media_ids,"
+                + " profile_extras::text as profile_extras, updated_at from "
                 + schema + "place_self_declared_info where place_id = ?", placeId).stream().findFirst();
     }
 
@@ -97,6 +98,11 @@ public class FanpagePlaceRepository {
                         + " photo_media_ids = excluded.photo_media_ids, updated_by = excluded.updated_by,"
                         + " updated_at = excluded.updated_at",
                 placeId, fanpageId, openingHoursJson, menuJson, photosJson, updatedBy, Timestamp.from(now));
+    }
+
+    public void setProfileExtras(String placeId, String extrasJson) {
+        jdbc.update("update " + schema + "place_self_declared_info set profile_extras = ?::jsonb where place_id = ?",
+                extrasJson, placeId);
     }
 
     public void replaceAmenities(String placeId, Collection<String> amenityIds) {
