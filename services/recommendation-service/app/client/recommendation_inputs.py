@@ -119,7 +119,8 @@ class PostRecommendationClient:
         # Place detail enforces the same visibility check as /attributes and includes the primary category id.
         try:
             response = self._http.get(
-                f"{self._base_url()}/api/places/{quote(place_id, safe='')}", headers=identity_headers(self._trust, viewer_id)
+                f"{self._base_url()}/api/places/{quote(place_id, safe='')}",
+                headers=identity_headers(self._trust, viewer_id),
             )
             response.raise_for_status()
             return PlaceCategoryReply.model_validate(response.json()).data.primary_category_id
@@ -155,7 +156,8 @@ class PostRecommendationClient:
         # Use the existing typed reader in the owner context carried by the moderation event.
         try:
             response = self._http.get(
-                f"{self._base_url()}/api/posts/{quote(post_id, safe='')}", headers=identity_headers(self._trust, owner_id)
+                f"{self._base_url()}/api/posts/{quote(post_id, safe='')}",
+                headers=identity_headers(self._trust, owner_id),
             )
             if response.status_code == 404:
                 return None
