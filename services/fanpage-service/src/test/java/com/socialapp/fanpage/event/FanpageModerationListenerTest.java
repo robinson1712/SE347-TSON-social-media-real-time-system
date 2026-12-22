@@ -1,6 +1,7 @@
 package com.socialapp.fanpage.event;
 
 import com.socialapp.common.event.ContentRemovedEvent;
+import com.socialapp.fanpage.service.FanpagePromotionService;
 import com.socialapp.fanpage.service.FanpageService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,11 +25,14 @@ class FanpageModerationListenerTest {
     @Mock
     private FanpageService fanpageService;
 
+    @Mock
+    private FanpagePromotionService promotionService;
+
     private FanpageModerationListener listener;
 
     @BeforeEach
     void setUp() {
-        listener = new FanpageModerationListener(fanpageService);
+        listener = new FanpageModerationListener(fanpageService, promotionService);
     }
 
     @Test
@@ -38,6 +42,18 @@ class FanpageModerationListenerTest {
         listener.onContentRemoved(event);
 
         verify(fanpageService).removeForModeration("page-1");
+        verify(promotionService, never()).removeForModeration(any(), any());
+    }
+
+    @Test
+    void onContentRemoved_forFanpagePromotionTarget_delegatesToPromotionService() {
+        ContentRemovedEvent event = new ContentRemovedEvent(
+                "FANPAGE_PROMOTION", "promo-1", "report-2", "MISINFORMATION", Instant.now());
+
+        listener.onContentRemoved(event);
+
+        verify(promotionService).removeForModeration("promo-1", "MISINFORMATION");
+        verify(fanpageService, never()).removeForModeration(any());
     }
 
     @Test
@@ -47,5 +63,6 @@ class FanpageModerationListenerTest {
         listener.onContentRemoved(event);
 
         verify(fanpageService, never()).removeForModeration(any());
+        verify(promotionService, never()).removeForModeration(any(), any());
     }
 }
