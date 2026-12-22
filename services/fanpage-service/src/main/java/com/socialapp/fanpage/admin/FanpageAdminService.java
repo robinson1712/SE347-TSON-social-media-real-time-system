@@ -91,8 +91,29 @@ public class FanpageAdminService {
                               DisputeStatus status, DisputeDecision decision, List<String> evidenceMediaIds,
                               String openedBy, Instant openedAt, String decidedBy, Instant decidedAt, String decisionReason) {}
 
+    public record OwnerTransferCommand(String newOwnerUserId, String demotePreviousOwnerTo, String reason) {}
+
+    /** Resource-style transfer: reads the current owner itself and lets the caller choose the previous owner's new role. */
+    @Transactional
+    public Map<String, Object> transferOwner(String pageId, OwnerTransferCommand command) {
+        requireAdmin();
+        if (command == null) throw new BadRequestException("Transfer request is required");
+        AdminRole demoteTo;
+        String requested = command.demotePreviousOwnerTo() == null ? "ADMIN" : command.demotePreviousOwnerTo().trim().toUpperCase();
+        if (requested.equals("ADMIN")) demoteTo = AdminRole.ADMIN;
+        else if (requested.equals("EDITOR")) demoteTo = AdminRole.EDITOR;
+        else throw new BadRequestException("demotePreviousOwnerTo must be ADMIN or EDITOR");
+        String current = fanpages.findById(pageId)
+                .orElseThrow(() -> new ResourceNotFoundException("Fanpage not found: " + pageId)).getOwnerId();
+        return transfer(pageId, new OwnerTransferRequest(command.newOwnerUserId(), current, command.reason()), demoteTo);
+    }
+
     @Transactional
     public Map<String, Object> transferOwner(String pageId, OwnerTransferRequest request) {
+        return transfer(pageId, request, AdminRole.ADMIN);
+    }
+
+    private Map<String, Object> transfer(String pageId, OwnerTransferRequest request, AdminRole demoteTo) {
         String actor = requireAdmin();
         if (request == null) throw new BadRequestException("Transfer request is required");
         String newOwner = requireId(request.newOwnerId(), "newOwnerId");
@@ -119,7 +140,7 @@ public class FanpageAdminService {
         // The previous owner keeps access as ADMIN.
         PageAdmin previous = pageAdmins.findByPageIdAndUserId(pageId, previousOwner)
                 .orElseGet(() -> PageAdmin.builder().pageId(pageId).userId(previousOwner).addedAt(now).build());
-        previous.setRole(AdminRole.ADMIN);
+        previous.setRole(demoteTo);
         pageAdmins.save(previous);
 
         PageAdmin next = pageAdmins.findByPageIdAndUserId(pageId, newOwner)
@@ -134,9 +155,16 @@ public class FanpageAdminService {
         after.put("ownerId", newOwner);
         after.put("ownerRole", AdminRole.OWNER.name());
         after.put("previousOwnerId", previousOwner);
-        after.put("previousOwnerRole", AdminRole.ADMIN.name());
+        after.put("previousOwnerRole", demoteTo.name());
         audit("OWNER_TRANSFER", actor, "FANPAGE", pageId, before, after, reason, now);
-        return after;
+        Map<String, Object> view = new LinkedHashMap<>(after);
+        view.put("pageId", pageId);
+        view.put("newOwnerId", newOwner);
+        view.put("previousOwnerNewRole", demoteTo.name());
+        view.put("transferredBy", actor);
+        view.put("reason", reason);
+        view.put("transferredAt", now.toString());
+        return view;
     }
 
     @Transactional

@@ -202,11 +202,11 @@ class Pb37FanpageAcceptancePostgresTest {
                 txManager);
 
         Constructor<FanpagePlaceService> fanpagePlaceCtor = FanpagePlaceService.class.getDeclaredConstructor(
-                FanpagePlaceRepository.class, FanpagePlaceAccessClient.class, TransactionTemplate.class,
-                ObjectMapper.class, Clock.class);
+                FanpagePlaceRepository.class, FanpagePlaceAccessClient.class, PostMediaClient.class,
+                TransactionTemplate.class, ObjectMapper.class, Clock.class);
         fanpagePlaceCtor.setAccessible(true);
         FanpagePlaceService fanpagePlaceService = fanpagePlaceCtor.newInstance(
-                fanpagePlaceRepository, fanpagePlaceAccess, new TransactionTemplate(txManager), mapper, clock);
+                fanpagePlaceRepository, fanpagePlaceAccess, postMedia, new TransactionTemplate(txManager), mapper, clock);
 
         hibernate = new Configuration()
                 .addAnnotatedClass(Post.class)

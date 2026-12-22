@@ -1,0 +1,16 @@
+[project]
+name = "recommendation-service"
+version = "1.0.0"
+description = "Taste profile: AI reads a user's own reviews to learn what they care about (taste profile)"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "N", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["live: calls a real AI provider; skipped unless the API key is set"]

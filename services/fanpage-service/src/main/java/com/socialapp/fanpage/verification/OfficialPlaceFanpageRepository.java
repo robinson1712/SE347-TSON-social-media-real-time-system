@@ -10,6 +10,9 @@ import java.util.List;
 import java.util.Optional;
 
 public interface OfficialPlaceFanpageRepository extends JpaRepository<OfficialPlaceFanpage, String> {
+    @Query("select o.placeId from OfficialPlaceFanpage o where o.fanpageId = :fanpageId order by o.placeId")
+    java.util.List<String> placeIdsOf(@Param("fanpageId") String fanpageId);
+
 
     /** True when the Fanpage is the Official Fanpage of at least one Place. */
     boolean existsByFanpageId(String fanpageId);

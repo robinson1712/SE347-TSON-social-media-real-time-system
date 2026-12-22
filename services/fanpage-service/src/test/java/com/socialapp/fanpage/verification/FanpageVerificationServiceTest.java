@@ -77,6 +77,32 @@ class FanpageVerificationServiceTest {
         place("shop", "fashion-store");
     }
 
+    @Test
+    void getIsLimitedToAdminSubmitterAndFanpageManagersAndExposesApplicantFields() {
+        as("owner-a", "USER");
+        var submitted = service.submit("page-a", new SubmitRequest("place-a", cafeEvidence()));
+
+        assertThat(service.get(submitted.id()).applicantId()).isEqualTo("owner-a");
+        assertThat(service.get(submitted.id()).evidenceMediaIds()).hasSize(cafeEvidence().size());
+        assertThat(service.get(submitted.id()).rejectionReason()).isNull();
+        as("admin", "USER", "ADMIN");
+        assertThat(service.get(submitted.id()).id()).isEqualTo(submitted.id());
+        as("stranger", "USER");
+        assertThatThrownBy(() -> service.get(submitted.id())).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> service.get("missing")).isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void rejectionReasonIsOnlyExposedForRejectedRequests() {
+        as("owner-a", "USER");
+        String id = service.submit("page-a", new SubmitRequest("place-a", cafeEvidence())).id();
+        as("admin", "USER", "ADMIN");
+        var rejected = service.reject(id, "Ảnh không rõ");
+        assertThat(rejected.rejectionReason()).isEqualTo("Ảnh không rõ");
+        assertThat(rejected.reviewedAt()).isNotNull();
+        assertThat(rejected.updatedAt()).isEqualTo(rejected.reviewedAt());
+    }
+
     @AfterEach
     void clear() {
         CurrentUserContext.clearForTests();

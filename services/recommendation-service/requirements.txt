@@ -1,0 +1,12 @@
+fastapi==0.165.2
+uvicorn==0.55.0
+sqlalchemy==2.0.59
+alembic==1.20.1
+psycopg[binary]==3.3.9
+httpx==0.29.0
+numpy==2.5.5
+scikit-learn==1.9.1
+pydantic==2.14.4
+pydantic-settings==2.16.4
+py-eureka-client==0.13.3
+kafka-python==3.0.13

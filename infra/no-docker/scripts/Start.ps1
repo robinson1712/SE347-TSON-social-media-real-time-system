@@ -118,7 +118,7 @@ try {
         -Environment (Get-ServiceProcessEnvironment -Service $configServer -Cloud $cloud) | Out-Null
     if (-not (Wait-ServiceHealth -Name $configServer.Name -Port $configServer.Port)) { throw 'Config Server failed to start.' }
 
-    $businessServices = @($script:ServiceDefinitions | Where-Object Stage -eq 30)
+    $businessServices = @($script:ServiceDefinitions | Where-Object { $_.Stage -in 22, 23, 30 })
     for ($offset = 0; $offset -lt $businessServices.Count; $offset += $BusinessStartupBatchSize) {
         $last = [math]::Min($offset + $BusinessStartupBatchSize - 1, $businessServices.Count - 1)
         $batch = @($businessServices[$offset..$last])
