@@ -20,6 +20,9 @@ class Settings(BaseSettings):
 
     server_port: int = 8096
 
+    # Shared with api-gateway; verifies the gateway signature on X-User-Id. Empty disables the check (tests, local).
+    jwt_secret: SecretStr = SecretStr("")
+
     # Database. Local default mirrors the other services; the no-docker "cloud-free" profile passes a JDBC URL
     # (its currentSchema parameter selects the sma_recommendation schema) plus username and password.
     db_host: str = "localhost"

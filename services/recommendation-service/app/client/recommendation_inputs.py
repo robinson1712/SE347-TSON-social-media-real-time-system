@@ -11,6 +11,7 @@ from pydantic import Field
 
 from app.client.post_service import AttributeAnswer, TasteReview, _Dto
 from app.errors import ApiError
+from app.gateway_trust import GatewayTrust, identity_headers
 
 
 class PlaceReview(_Dto):
@@ -109,15 +110,16 @@ class RelationshipSource(Protocol):
 
 
 class PostRecommendationClient:
-    def __init__(self, http: httpx.Client, base_url: Callable[[], str]) -> None:
+    def __init__(self, http: httpx.Client, base_url: Callable[[], str], trust: GatewayTrust | None = None) -> None:
         self._http = http
         self._base_url = base_url
+        self._trust = trust
 
     def place_category(self, place_id: str, viewer_id: str) -> str:
         # Place detail enforces the same visibility check as /attributes and includes the primary category id.
         try:
             response = self._http.get(
-                f"{self._base_url()}/api/places/{quote(place_id, safe='')}", headers={"X-User-Id": viewer_id}
+                f"{self._base_url()}/api/places/{quote(place_id, safe='')}", headers=identity_headers(self._trust, viewer_id)
             )
             response.raise_for_status()
             return PlaceCategoryReply.model_validate(response.json()).data.primary_category_id
@@ -153,7 +155,7 @@ class PostRecommendationClient:
         # Use the existing typed reader in the owner context carried by the moderation event.
         try:
             response = self._http.get(
-                f"{self._base_url()}/api/posts/{quote(post_id, safe='')}", headers={"X-User-Id": owner_id}
+                f"{self._base_url()}/api/posts/{quote(post_id, safe='')}", headers=identity_headers(self._trust, owner_id)
             )
             if response.status_code == 404:
                 return None

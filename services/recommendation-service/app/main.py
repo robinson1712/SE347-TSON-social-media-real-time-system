@@ -16,7 +16,7 @@ from typing import Any
 import httpx
 from fastapi import FastAPI
 
-from app import access_log, eureka, migrations
+from app import access_log, eureka, gateway_trust, migrations
 from app.ai import build_identity_hint_detector, build_providers
 from app.ai.base import AspectExtractor, EmbeddingProvider
 from app.ai.http import make_client
@@ -98,7 +98,7 @@ def create_app(
             extractor, embeddings, canonicalizer, AnalysisStore(sessions), claims, settings.taste_max_new_analyses
         )
         taste_input = post_service or PostTasteClient(post_http, directory.post_service_url)
-        post_catalog = PostRecommendationClient(post_http, directory.post_service_url)
+        post_catalog = PostRecommendationClient(post_http, directory.post_service_url, app.state.gateway_trust)
         app.state.review_assist_service = ReviewAssistService(extractor, post_catalog, taste_input)
         app.state.review_privacy_service = ReviewPrivacyService(build_identity_hint_detector(settings, ai_http))
         catalog = place_input or post_catalog
@@ -166,7 +166,8 @@ def create_app(
             ai_http.close()
             engine.dispose()
 
-    app = FastAPI(title="recommendation-service", lifespan=lifespan)
+    app = FastAPI(title="recommendation-service", lifespan=lifespan, openapi_url="/v3/api-docs")
+    app.state.gateway_trust = gateway_trust.from_secret(settings.jwt_secret)
     install_error_handlers(app)
     app.include_router(taste_router)
     app.include_router(recommendation_router)
