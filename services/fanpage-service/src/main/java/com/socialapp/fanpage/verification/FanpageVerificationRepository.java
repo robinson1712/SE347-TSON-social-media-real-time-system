@@ -16,5 +16,7 @@ public interface FanpageVerificationRepository extends JpaRepository<FanpageVeri
 
     Page<FanpageVerification> findByFanpageIdOrderByCreatedAtDesc(String fanpageId, Pageable pageable);
 
+    Page<FanpageVerification> findByRequesterIdOrderByCreatedAtDesc(String requesterId, Pageable pageable);
+
     Page<FanpageVerification> findByStatusOrderByCreatedAtAsc(VerificationStatus status, Pageable pageable);
 }

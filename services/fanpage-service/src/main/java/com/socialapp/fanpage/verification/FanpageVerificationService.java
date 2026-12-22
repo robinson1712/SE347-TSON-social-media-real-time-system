@@ -82,6 +82,32 @@ public class FanpageVerificationService {
     public record View(String id, String fanpageId, String placeId, String requesterId, BusinessSector sector,
                        VerificationStatus status, List<EvidenceInput> evidence, Set<EvidenceKind> requiredEvidence,
                        boolean evidenceComplete, String decisionReason, Instant createdAt, Instant decidedAt) {
+        /** Alias of {@code requesterId} for clients that call the submitter the applicant. */
+        @com.fasterxml.jackson.annotation.JsonProperty("applicantId")
+        public String applicantId() {
+            return requesterId;
+        }
+
+        @com.fasterxml.jackson.annotation.JsonProperty("evidenceMediaIds")
+        public List<String> evidenceMediaIds() {
+            return evidence.stream().map(EvidenceInput::mediaId).toList();
+        }
+
+        @com.fasterxml.jackson.annotation.JsonProperty("rejectionReason")
+        public String rejectionReason() {
+            return status == VerificationStatus.REJECTED ? decisionReason : null;
+        }
+
+        @com.fasterxml.jackson.annotation.JsonProperty("reviewedAt")
+        public Instant reviewedAt() {
+            return decidedAt;
+        }
+
+        @com.fasterxml.jackson.annotation.JsonProperty("updatedAt")
+        public Instant updatedAt() {
+            return decidedAt != null ? decidedAt : createdAt;
+        }
+
         static View of(FanpageVerification v) {
             return new View(v.getId(), v.getFanpageId(), v.getPlaceId(), v.getRequesterId(), v.getSector(), v.getStatus(),
                     v.getEvidence().stream().map(e -> new EvidenceInput(e.getKind(), e.getMediaId())).toList(),
@@ -187,6 +213,25 @@ public class FanpageVerificationService {
         String actor = requireUser();
         if (!hasRole(fanpageId, actor, MANAGERS)) throw new ForbiddenException("Only Fanpage managers may see its verifications");
         return verifications.findByFanpageIdOrderByCreatedAtDesc(fanpageId, pageable).map(View::of);
+    }
+
+    /** One request, for an admin, its submitter, or a manager of its Fanpage. */
+    public View get(String verificationId) {
+        String actor = requireUser();
+        FanpageVerification verification = verifications.findById(verificationId)
+                .orElseThrow(() -> new ResourceNotFoundException("Verification not found: " + verificationId));
+        List<String> roles = CurrentUserContext.getRoles();
+        boolean admin = roles != null && roles.contains("ADMIN");
+        if (!admin && !actor.equals(verification.getRequesterId())
+                && !hasRole(verification.getFanpageId(), actor, MANAGERS)) {
+            throw new ForbiddenException("Not allowed to see this verification");
+        }
+        return View.of(verification);
+    }
+
+    /** The caller's own requests, newest first. */
+    public Page<View> listMine(Pageable pageable) {
+        return verifications.findByRequesterIdOrderByCreatedAtDesc(requireUser(), pageable).map(View::of);
     }
 
     /** Admin review queue. */
