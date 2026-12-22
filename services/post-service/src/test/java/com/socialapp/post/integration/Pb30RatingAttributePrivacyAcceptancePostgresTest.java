@@ -202,11 +202,11 @@ class Pb30RatingAttributePrivacyAcceptancePostgresTest {
         var places = transactional(new PlaceQueryService(new PlaceReadRepository(jdbc, schema)), txManager);
 
         Constructor<FanpagePlaceService> fanpageCtor = FanpagePlaceService.class.getDeclaredConstructor(
-                FanpagePlaceRepository.class, FanpagePlaceAccessClient.class,
+                FanpagePlaceRepository.class, FanpagePlaceAccessClient.class, PostMediaClient.class,
                 TransactionTemplate.class, ObjectMapper.class, Clock.class);
         fanpageCtor.setAccessible(true);
         var fanpagePlaces = fanpageCtor.newInstance(
-                fanpageRepo, fanpageAccess, new TransactionTemplate(txManager), mapper, clock);
+                fanpageRepo, fanpageAccess, postMedia, new TransactionTemplate(txManager), mapper, clock);
 
         hibernate = new Configuration()
                 .addAnnotatedClass(Post.class)
