@@ -113,6 +113,29 @@ public class FanpagePlaceService {
         return view;
     }
 
+    /**
+     * Web-app shape of a reply: a REVIEW has one official reply, so its id is the REVIEW id; the
+     * Fanpage name is not known to this service.
+     */
+    public static Map<String, Object> webReplyView(Map<String, Object> row) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("id", row.get("review_id"));
+        view.put("reviewId", row.get("review_id"));
+        view.put("placeId", row.get("place_id"));
+        view.put("fanpageId", row.get("fanpage_id"));
+        view.put("fanpageName", null);
+        view.put("official", true);
+        view.put("content", row.get("content"));
+        view.put("createdAt", instant(row.get("created_at")));
+        view.put("updatedAt", instant(row.get("updated_at")));
+        return view;
+    }
+
+    /** The official reply of a REVIEW as a list (empty when there is none), in the web-app shape. */
+    public List<Map<String, Object>> webRepliesOf(String reviewId) {
+        return repository.reply(reviewId).map(row -> List.of(webReplyView(row))).orElse(List.of());
+    }
+
     // ---------- AC6: self-declared information ----------
 
     public Map<String, Object> updateSelfDeclared(String placeId, String actor, String fanpageId, JsonNode body) {

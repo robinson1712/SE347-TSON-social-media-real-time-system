@@ -118,7 +118,8 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         boolean mediaContentRead = isGet && safePath
                 && pathMatcher.match("/api/media/{id}/content/**", path);
         boolean reviewRatingSummaryRead = isGet && safePath
-                && pathMatcher.match("/api/reviews/{id}/rating-summary", path);
+                && (pathMatcher.match("/api/reviews/{id}/rating-summary", path)
+                    || pathMatcher.match("/api/reviews/{id}/fanpage-replies", path));
         boolean optionalRead = placeRead || postRead || mediaContentRead || reviewRatingSummaryRead;
         if (optionalRead && !request.getHeaders().containsKey(HttpHeaders.AUTHORIZATION)) {
             return chain.filter(exchange);
