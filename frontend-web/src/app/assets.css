@@ -1,74 +1,23 @@
-/* shortcut: imagery uses the supplied reference; replace with source photos when higher resolution is available. */
-img[src="/assets/george_avatar_circle.png"] {
-  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'/%3E");
-  background: url("/assets/original_reference.png") 29.637097% 19.565217% /
-    3200% 2400% no-repeat;
-}
-img[src="/assets/vitaliy_avatar_circle.png"] {
-  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'/%3E");
-  background: url("/assets/original_reference.png") 29.637097% 64.130435% /
-    3200% 2400% no-repeat;
-}
-img[src="/assets/bogdan_photo.png"] {
-  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'/%3E");
-  background-image: url("/assets/original_reference.png");
-  background-size: 1600% 1200%;
-  background-position: 16.25% 12.784091%;
-  background-repeat: no-repeat;
-}
-img[src="/assets/nick_avatar_circle.png"] {
-  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'/%3E");
-  background-image: url("/assets/original_reference.png");
-  background-size: 3200% 2400%;
-  background-position: 78.729839% 41.847826%;
-  background-repeat: no-repeat;
-}
-img[src="/assets/brittni_avatar_circle.png"] {
-  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'/%3E");
-  background-image: url("/assets/original_reference.png");
-  background-size: 3200% 2400%;
-  background-position: 78.729839% 47.554348%;
-  background-repeat: no-repeat;
-}
-img[src="/assets/ivan_avatar_circle.png"] {
-  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'/%3E");
-  background-image: url("/assets/original_reference.png");
-  background-size: 3200% 2400%;
-  background-position: 78.729839% 53.125%;
-  background-repeat: no-repeat;
-}
+/* Default profile cover and avatar fallback SVGs (Noir & Champagne palette). */
 img[src="/assets/post1_photo3.png"] {
-  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='218' height='179'/%3E");
-  background-image: url("/assets/original_reference.png");
-  background-size: 469.724771% 486.075949%;
-  background-position: 63.523573% 37.04918%;
-  background-repeat: no-repeat;
+  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 360' width='1200' height='360' preserveAspectRatio='xMidYMid slice'%3E%3Crect width='1200' height='360' fill='%23e8e4dc'/%3E%3Cpath d='M0 280 Q 340 185 680 235 T 1200 165' fill='none' stroke='%238c6a3b' stroke-opacity='0.26' stroke-width='2'/%3E%3Ccircle cx='960' cy='116' r='56' fill='none' stroke='%238c6a3b' stroke-opacity='0.22' stroke-width='1.5'/%3E%3Ccircle cx='960' cy='116' r='16' fill='%238c6a3b' fill-opacity='0.14'/%3E%3C/svg%3E");
+  background-image: none;
+  object-fit: cover;
 }
-img[src="/assets/silena_avatar_circle.png"] {
-  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15'/%3E");
-  background-image: url("/assets/original_reference.png");
-  background-size: 6826.666667% 5120%;
-  background-position: 38.949455% 27.622842%;
-  background-repeat: no-repeat;
-}
-img[src="/assets/olya_avatar_circle.png"] {
-  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15'/%3E");
-  background-image: url("/assets/original_reference.png");
-  background-size: 6826.666667% 5120%;
-  background-position: 44.895937% 27.622842%;
-  background-repeat: no-repeat;
-}
-img[src="/assets/davis_avatar_circle.png"] {
-  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15'/%3E");
-  background-image: url("/assets/original_reference.png");
-  background-size: 6826.666667% 5120%;
-  background-position: 52.031715% 27.622842%;
-  background-repeat: no-repeat;
+[data-theme="dark"] img[src="/assets/post1_photo3.png"],
+.dark img[src="/assets/post1_photo3.png"] {
+  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 360' width='1200' height='360' preserveAspectRatio='xMidYMid slice'%3E%3Crect width='1200' height='360' fill='%2314151a'/%3E%3Cpath d='M0 280 Q 340 185 680 235 T 1200 165' fill='none' stroke='%23d6b685' stroke-opacity='0.24' stroke-width='2'/%3E%3Ccircle cx='960' cy='116' r='56' fill='none' stroke='%23d6b685' stroke-opacity='0.2' stroke-width='1.5'/%3E%3Ccircle cx='960' cy='116' r='16' fill='%23d6b685' fill-opacity='0.16'/%3E%3C/svg%3E");
+  background-image: none;
+  object-fit: cover;
 }
 img[src="/assets/share_avatar_circle.png"] {
-  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'/%3E");
-  background-image: url("/assets/original_reference.png");
-  background-size: 4266.666667% 3200%;
-  background-position: 29.7% 87.096774%;
-  background-repeat: no-repeat;
+  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' width='64' height='64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%23e8e4dc'/%3E%3Ccircle cx='32' cy='32' r='29.5' fill='none' stroke='%238c6a3b' stroke-opacity='0.34' stroke-width='1.4'/%3E%3Ccircle cx='32' cy='23' r='8.5' fill='%2370532c'/%3E%3Cpath d='M16.5 49.5c2.1-7.4 7.8-11.5 15.5-11.5s13.4 4.1 15.5 11.5a26.5 26.5 0 0 1-31 0z' fill='%2370532c' fill-opacity='0.92'/%3E%3C/svg%3E");
+  background-image: none;
+  object-fit: cover;
+}
+[data-theme="dark"] img[src="/assets/share_avatar_circle.png"],
+.dark img[src="/assets/share_avatar_circle.png"] {
+  content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' width='64' height='64'%3E%3Ccircle cx='32' cy='32' r='32' fill='%231a1c22'/%3E%3Ccircle cx='32' cy='32' r='29.5' fill='none' stroke='%23d6b685' stroke-opacity='0.38' stroke-width='1.4'/%3E%3Ccircle cx='32' cy='23' r='8.5' fill='%23e4caa0'/%3E%3Cpath d='M16.5 49.5c2.1-7.4 7.8-11.5 15.5-11.5s13.4 4.1 15.5 11.5a26.5 26.5 0 0 1-31 0z' fill='%23e4caa0' fill-opacity='0.92'/%3E%3C/svg%3E");
+  background-image: none;
+  object-fit: cover;
 }

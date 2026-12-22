@@ -33,17 +33,24 @@ export function parseFrames(input: string): { frames: Frame[]; rest: string } {
   return { frames, rest };
 }
 
-type Options = {
-  url: () => string;
-  accessToken: () => string;
-  prepareToken?: () => Promise<void>;
+export type StompConnectionState = "connected" | "connecting" | "disconnected";
+export type StompSubscription = {
+  id: string;
   destination: string;
   onMessage: (message: unknown) => void;
-  /** Further destinations on the same connection, each with its own handler. */
-  subscriptions?: Record<string, (message: unknown) => void>;
+};
+
+type Options = {
+  url: () => string;
+  beforeConnect?: (context: { attempt: number; hadConnected: boolean }) => Promise<void> | void;
+  destination?: string;
+  onMessage?: (message: unknown) => void;
+  subscriptions?: StompSubscription[];
   onStatus?: (connected: boolean) => void;
+  onStateChange?: (state: StompConnectionState) => void;
   onError?: (message: string) => void;
   reconnectDelay?: number;
+  keepaliveMs?: number;
 };
 export class StompConnection {
   private options: Options;
@@ -57,24 +64,52 @@ export class StompConnection {
   private retry?: ReturnType<typeof setTimeout>;
   private timeout?: ReturnType<typeof setTimeout>;
   private heartbeat?: ReturnType<typeof setInterval>;
+  private connectToken = 0;
+  private failedAttempts = 0;
+  private hadConnected = false;
   constructor(options: Options) { this.options = options; }
   isConnected() { return this.connected; }
-  private handlers(): [string, (message: unknown) => void][] {
-    return [[this.options.destination, this.options.onMessage], ...Object.entries(this.options.subscriptions ?? {})];
+  isConnecting() { return this.pending !== null; }
+  private resolvedSubscriptions(): StompSubscription[] {
+    if (this.options.subscriptions?.length) {
+      const seen = new Set<string>();
+      const unique: StompSubscription[] = [];
+      for (const sub of this.options.subscriptions) {
+        if (!sub.destination || seen.has(sub.destination)) continue;
+        seen.add(sub.destination);
+        unique.push(sub);
+      }
+      return unique;
+    }
+    if (this.options.destination && this.options.onMessage) {
+      return [{ id: "user-events", destination: this.options.destination, onMessage: this.options.onMessage }];
+    }
+    return [];
   }
   connect(): Promise<void> {
     if (this.connected) return Promise.resolve();
     if (this.pending) return this.pending;
     this.stopped = false;
     clearTimeout(this.retry);
+    this.retry = undefined;
+    const runToken = ++this.connectToken;
     this.pending = new Promise<void>((resolve, reject) => { this.resolve = resolve; this.reject = reject; });
     const pending = this.pending;
+    this.options.onStateChange?.("connecting");
     const openSocket = () => {
-      if (this.stopped || this.pending !== pending) return;
-      const url = this.options.url();
+      if (this.stopped || this.connectToken !== runToken) return;
+      let url: string;
       let socket: WebSocket;
-      try { socket = new WebSocket(url, ["v12.stomp", "v11.stomp", "v10.stomp", `auth.${this.options.accessToken()}`]); }
-      catch (error) { this.failed(error instanceof Error ? error.message : "Không mở được chat."); return; }
+      try {
+        url = this.options.url();
+        socket = new WebSocket(url, ["v12.stomp", "v11.stomp", "v10.stomp"]);
+      } catch (error) {
+        this.failed(error instanceof Error ? error.message : "Không mở được chat.");
+        return;
+      }
+      const subs = this.resolvedSubscriptions();
+      const byId = new Map(subs.map(sub => [sub.id, sub.onMessage]));
+      const byDestination = new Map(subs.map(sub => [sub.destination, sub.onMessage]));
       this.socket = socket;
       this.buffer = "";
       this.timeout = setTimeout(() => { if (this.socket === socket && !this.connected) socket.close(); }, 10_000);
@@ -94,18 +129,25 @@ export class StompConnection {
             if (frame.command === "CONNECTED") {
               clearTimeout(this.timeout);
               this.connected = true;
-              this.handlers().forEach(([destination], index) => {
-                socket.send(encodeFrame("SUBSCRIBE", { id: index ? `user-events-${index}` : "user-events", destination, ack: "auto" }));
-              });
-              const heartbeat = Number(frame.headers["heart-beat"]?.split(",")[1] || 0);
-              if (heartbeat > 0) this.heartbeat = setInterval(() => { if (socket.readyState === WebSocket.OPEN) socket.send("\n"); }, Math.max(10_000, heartbeat));
+              this.hadConnected = true;
+              this.failedAttempts = 0;
+              for (const sub of subs) {
+                socket.send(encodeFrame("SUBSCRIBE", { id: sub.id, destination: sub.destination, ack: "auto" }));
+              }
+              const serverReceiveMs = Number(frame.headers["heart-beat"]?.split(",")[1] || 0);
+              const keepaliveMs = this.options.keepaliveMs ?? 25_000;
+              const heartbeatMs = serverReceiveMs > 0 ? Math.max(10_000, serverReceiveMs) : keepaliveMs;
+              if (heartbeatMs > 0) this.heartbeat = setInterval(() => { if (socket.readyState === WebSocket.OPEN) socket.send("\n"); }, heartbeatMs);
               this.resolve?.(); this.pending = null; this.resolve = undefined; this.reject = undefined;
               this.options.onStatus?.(true);
+              this.options.onStateChange?.("connected");
             } else if (frame.command === "MESSAGE") {
-              const handlers = this.handlers();
-              const index = handlers.findIndex(([destination], position) =>
-                frame.headers.subscription ? frame.headers.subscription === (position ? `user-events-${position}` : "user-events") : frame.headers.destination === destination);
-              (handlers[index]?.[1] ?? this.options.onMessage)(JSON.parse(frame.body));
+              const payload = JSON.parse(frame.body);
+              const handler =
+                (frame.headers.subscription ? byId.get(frame.headers.subscription) : undefined) ??
+                (frame.headers.destination ? byDestination.get(frame.headers.destination) : undefined) ??
+                this.options.onMessage;
+              handler?.(payload);
             } else if (frame.command === "ERROR") {
               throw new Error(frame.headers.message || frame.body || "Backend từ chối thao tác realtime.");
             }
@@ -118,19 +160,38 @@ export class StompConnection {
       socket.onerror = () => { /* Close carries the single reconnect/error transition. */ };
       socket.onclose = () => { if (this.socket === socket) this.failed("Realtime mất kết nối. Đang thử kết nối lại."); };
     };
-    if (this.options.prepareToken) {
-      void Promise.resolve().then(() => this.options.prepareToken!()).catch(() => {}).then(openSocket);
+    if (this.options.beforeConnect) {
+      const attempt = this.failedAttempts;
+      const hadConnected = this.hadConnected;
+      Promise.resolve()
+        .then(() => this.options.beforeConnect!({ attempt, hadConnected }))
+        .then(
+          () => openSocket(),
+          error => {
+            if (this.stopped || this.connectToken !== runToken) return;
+            this.failed(error instanceof Error ? error.message : "Chưa làm mới được phiên realtime.");
+          },
+        );
     } else {
       openSocket();
     }
     return pending;
   }
+  reconnect(): Promise<void> {
+    clearTimeout(this.retry);
+    this.retry = undefined;
+    if (this.connected) return Promise.resolve();
+    return this.connect();
+  }
   private failed(message: string) {
+    const wasConnected = this.connected;
     clearTimeout(this.timeout); clearInterval(this.heartbeat);
     this.connected = false; this.socket = null;
+    if (!wasConnected) this.failedAttempts += 1;
     this.reject?.(new Error(message));
     this.pending = null; this.resolve = undefined; this.reject = undefined;
     this.options.onStatus?.(false);
+    this.options.onStateChange?.("disconnected");
     if (!this.stopped) this.retry = setTimeout(() => { void this.connect().catch(() => {}); }, this.options.reconnectDelay ?? 5000);
   }
   send(destination: string, payload: unknown) {
@@ -140,8 +201,12 @@ export class StompConnection {
     this.socket.send(encodeFrame("SEND", { destination, "content-type": "application/json" }, body));
   }
   disconnect() {
+    this.connectToken += 1;
     this.stopped = true;
+    this.failedAttempts = 0;
+    this.hadConnected = false;
     clearTimeout(this.retry); clearTimeout(this.timeout); clearInterval(this.heartbeat);
+    this.retry = undefined;
     const socket = this.socket;
     this.socket = null;
     this.connected = false;
@@ -149,5 +214,6 @@ export class StompConnection {
     this.pending = null; this.resolve = undefined; this.reject = undefined;
     if (socket) { socket.onclose = null; socket.close(); }
     this.options.onStatus?.(false);
+    this.options.onStateChange?.("disconnected");
   }
 }

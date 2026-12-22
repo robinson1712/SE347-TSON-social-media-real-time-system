@@ -4,7 +4,7 @@
 
 1. `npm test` / `npm run test:unit`: Node24 `node:test`, HTTP fixture thực và WebSocket/STOMP; không cần test framework mới.
 2. `npm run lint`, `npm run typecheck`, `npm run build`: ESLint, TypeScript và production Next Webpack.
-3. `npm run test:connected`: Chrome headless với HTTP/STOMP fixture có trạng thái, ba module posts/screens/chat; hai profile cho chat, không seed session hoặc React internals.
+3. `npm run test:connected`: Chrome headless với fixture HTTP/STOMP có trạng thái, gồm các luồng posts, screens, chat và assistant. Các test đăng nhập qua UI.
 
 Build riêng cho browser fixture trước khi chạy:
 
@@ -18,7 +18,7 @@ npm run test:connected
 
 Cần Chrome và Python `websockets`; có thể chỉ định `CHROME_PATH`. Cổng3300/3399 phải rảnh. Windows sandbox chặn loopback thì cần chạy bộ kiểm tra ngoài sandbox; không sửa client để bỏ kiểm tra mạng. Runner chỉ dừng process do nó tạo.
 
-Chạy một nhóm: `python tests/run_connected.py test_connected_posts`, `test_connected_screens`, `test_connected_chat` hoặc `test_connected_chat_requests` (hộp yêu cầu tin nhắn PB-35). Kết quả tổng hợp ở `connected_results.json`; khi lỗi, snapshot fixture và screenshot chỉ phục vụ chẩn đoán, không phải dữ liệu Java live. Snapshot lỗi bị Git ignore.
+Chạy một nhóm bằng `python tests/run_connected.py test_connected_screens` hoặc `python tests/run_connected.py test_connected_assistant`. Kết quả tổng hợp ở `connected_results.json`; khi lỗi, snapshot fixture và screenshot chỉ phục vụ chẩn đoán, không phải dữ liệu Java live. Snapshot lỗi bị Git ignore.
 
 Sau fixture, build lại cho gateway thật (máy đã kiểm tra dùng18080) trước khi dùng production. CI dùng3399 để kiểm tra, không phát hành artifact đó.
 

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Be_Vietnam_Pro, Plus_Jakarta_Sans } from "next/font/google";
+import { AntdRegistry } from "@ant-design/nextjs-registry";
 import { SocialProvider } from "@/components/social-provider";
 import { AntdProvider } from "@/components/antd-provider";
 import { AppShell } from "@/components/app-shell";
@@ -24,6 +25,8 @@ export const metadata: Metadata = {
   description: "A place for friends, conversations and everyday discoveries.",
 };
 
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem("vibesocial.theme.mode");if(t==="light"||t==="dark"){var d=document.documentElement;d.dataset.theme=t;d.classList.toggle("dark",t==="dark");}}catch(e){}})();`;
+
 export default function RootLayout({
   children,
 }: {
@@ -32,15 +35,19 @@ export default function RootLayout({
   return (
     <html
       lang="vi"
-      className={`${beVietnamPro.variable} ${plusJakartaSans.variable}`}
+      data-theme="dark"
+      className={`dark ${beVietnamPro.variable} ${plusJakartaSans.variable}`}
       suppressHydrationWarning
     >
       <body>
-        <SocialProvider>
-          <AntdProvider>
-            <AppShell>{children}</AppShell>
-          </AntdProvider>
-        </SocialProvider>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <AntdRegistry>
+          <SocialProvider>
+            <AntdProvider>
+              <AppShell>{children}</AppShell>
+            </AntdProvider>
+          </SocialProvider>
+        </AntdRegistry>
       </body>
     </html>
   );

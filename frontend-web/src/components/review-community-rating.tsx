@@ -1,13 +1,10 @@
 "use client";
-
 import { useEffect, useRef, useState } from "react";
 import { Star } from "lucide-react";
 import { api, ApiError, SessionChangedError } from "@/lib/api-client";
-import {
-  parseReviewRatingSummary,
-  reviewRatingErrorMessage,
-  type ReviewRatingSummary,
-} from "@/lib/place-post";
+import { parseReviewRatingSummary, type ReviewRatingSummary } from "@/lib/place-contract";
+import { createIdempotencyKey, mapTypedPostError } from "@/lib/place-post-contract";
+import { normalizeLocale, translate, type Locale } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -30,6 +27,9 @@ export type ReviewCommunityRatingProps = {
   authenticated: boolean;
   canRate: boolean;
   placeClosed?: boolean;
+  actingFanpageId?: string | null;
+  fanpageModeHint?: string;
+  locale?: Locale;
   refreshRevision?: number;
   onSummaryChange?: (summary: ReviewRatingSummary) => void;
   onRated?: (summary: ReviewRatingSummary) => void;
@@ -45,13 +45,8 @@ function formatDecimal(value: number): string {
   return Number.isInteger(value) ? `${value}.0` : value.toFixed(2).replace(/0$/, "");
 }
 
-function createIdempotencyKey(): string {
-  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `rate-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
-
 function stopPortalEvent(event: { currentTarget: EventTarget; target: EventTarget; stopPropagation: () => void }) {
+  // Only events from the portalled dialog (outside this section's DOM) are stopped.
   if (!(event.currentTarget as Node).contains(event.target as Node)) event.stopPropagation();
 }
 
@@ -67,12 +62,20 @@ export function ReviewCommunityRating({
   authenticated,
   canRate,
   placeClosed = false,
+  actingFanpageId,
+  fanpageModeHint,
+  locale: localeProp,
   refreshRevision = 0,
   onSummaryChange,
   onRated,
   submitRating,
 }: ReviewCommunityRatingProps) {
-  const summaryKey = reviewId;
+  const locale = normalizeLocale(localeProp);
+  const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
+    translate(locale, key, params);
+
+  const normalizedFanpageId = actingFanpageId?.trim() || null;
+  const summaryKey = `${reviewId}:${normalizedFanpageId ?? ""}`;
 
   const [summaryState, setSummaryState] = useState<{
     key: string;
@@ -122,17 +125,18 @@ export function ReviewCommunityRating({
     let active = true;
     const seq = ++fetchSeqRef.current;
     const targetKey = summaryKey;
-    void Promise.resolve().then(() => {
-      if (!active || seq !== fetchSeqRef.current) return;
-      setSummaryState(prev => ({
-        key: targetKey,
-        status: "loading",
-        summary: prev?.key === targetKey ? prev.summary : null,
-      }));
-      return api.request<unknown>(`/api/reviews/${encodeURIComponent(reviewId)}/rating-summary`, {
-        anonymous: !authenticated,
-      });
-    })
+    const query = normalizedFanpageId
+      ? `?actingFanpageId=${encodeURIComponent(normalizedFanpageId)}`
+      : "";
+    setSummaryState(prev => ({
+      key: targetKey,
+      status: "loading",
+      summary: prev?.key === targetKey ? prev.summary : null,
+    }));
+    void api
+      .request<unknown>(`/api/reviews/${encodeURIComponent(reviewId)}/rating-summary${query}`, {
+        anonymous: !authenticated && !normalizedFanpageId,
+      })
       .then(raw => {
         if (!active || seq !== fetchSeqRef.current) return;
         const parsed = parseReviewRatingSummary(raw);
@@ -151,6 +155,7 @@ export function ReviewCommunityRating({
         if (!active || seq !== fetchSeqRef.current) return;
         if (cause instanceof SessionChangedError) return;
         const status = cause instanceof ApiError ? cause.status : 0;
+        // Degrade silently when endpoint is unmounted, unauthenticated, or unreadable.
         if (status === 404 || status === 401 || status === 501) {
           setSummaryState({ key: targetKey, status: "ready", summary: null });
           return;
@@ -164,15 +169,20 @@ export function ReviewCommunityRating({
     return () => {
       active = false;
     };
-  }, [reviewId, authenticated, summaryKey, refreshRevision, summaryRetrySeq]);
+  }, [reviewId, authenticated, normalizedFanpageId, summaryKey, refreshRevision, summaryRetrySeq]);
 
   const effectiveAuthorScore = summary?.authorScore ?? (typeof authorScore === "number" ? authorScore : null);
   const effectiveReviewScore = summary?.reviewScore ?? effectiveAuthorScore;
   const myScore = summary?.myScore ?? null;
-  const interactive = authenticated && !own && canRate && !placeClosed;
+  const interactive = authenticated && !own && canRate && !placeClosed && !normalizedFanpageId;
 
+  // The dialog is inert as soon as the review, account or permission changes.
   const dialogOpen = interactive && dialog?.key === summaryKey;
   const draftScore = dialogOpen && dialog ? dialog.score : null;
+
+  useEffect(() => {
+    if (dialog && (!interactive || dialog.key !== summaryKey)) setDialog(null);
+  }, [dialog, interactive, summaryKey]);
 
   if (effectiveReviewScore === null && !summary) return null;
 
@@ -184,6 +194,7 @@ export function ReviewCommunityRating({
   }
 
   function closeConfirm() {
+    // Never close while the PUT is in flight, otherwise the result could be lost.
     if (submitting || submitLockRef.current === summaryKey) return;
     setDialog(null);
     setUiState(prev => (prev.key === summaryKey ? { ...prev, error: "" } : prev));
@@ -229,13 +240,13 @@ export function ReviewCommunityRating({
               body: { score },
             }),
           );
-      if (!next) throw new ApiError("Dữ liệu điểm cộng đồng không hợp lệ.", 0);
+      if (!next) throw new ApiError("Invalid rating summary", 0);
       if (pendingKeyRef.current?.reviewId === targetReviewId && pendingKeyRef.current.key === key) {
         pendingKeyRef.current = null;
       }
       if (latestKeyRef.current !== targetKey) return;
       setSummaryState({ key: targetKey, status: "ready", summary: next });
-      setUiState({ key: targetKey, submitting: false, error: "", savedNotice: "Đã cập nhật điểm cộng đồng." });
+      setUiState({ key: targetKey, submitting: false, error: "", savedNotice: t("rating.savedToast") });
       setDialog(prev => (prev?.key === targetKey ? null : prev));
       onSummaryChangeRef.current?.(next);
       onRatedRef.current?.(next);
@@ -254,7 +265,7 @@ export function ReviewCommunityRating({
       if (latestKeyRef.current !== targetKey) return;
       setUiState(prev =>
         prev.key === targetKey
-          ? { ...prev, submitting: false, error: reviewRatingErrorMessage(cause), savedNotice: "" }
+          ? { ...prev, submitting: false, error: mapTypedPostError(cause, "rating", locale), savedNotice: "" }
           : prev,
       );
     } finally {
@@ -268,10 +279,11 @@ export function ReviewCommunityRating({
   }
 
   let statusHint = "";
-  if (placeClosed) statusHint = "Địa điểm đã đóng cửa — không thể chấm điểm mới.";
+  if (placeClosed) statusHint = t("rating.closedDisabled");
+  else if (normalizedFanpageId && fanpageModeHint) statusHint = fanpageModeHint;
   else if (own) statusHint = "";
-  else if (!authenticated) statusHint = "Đăng nhập để chấm điểm bài đánh giá này.";
-  else if (!canRate) statusHint = "Bạn không có quyền chấm điểm bài đánh giá này.";
+  else if (!authenticated) statusHint = t("rating.guestPrompt");
+  else if (!canRate) statusHint = t("rating.anonymousDisabled");
 
   return (
     <section
@@ -286,7 +298,7 @@ export function ReviewCommunityRating({
       <dl className="review-score-grid m-0" data-testid="review-score-grid">
         {effectiveAuthorScore !== null && (
           <div className="review-score-tile" data-testid="rating-author-score">
-            <dt>Điểm tác giả</dt>
+            <dt>{t("rating.authorLabel")}</dt>
             <dd>
               <Star className="size-3.5 fill-current" aria-hidden="true" />
               {formatDecimal(effectiveAuthorScore)}/5
@@ -295,7 +307,7 @@ export function ReviewCommunityRating({
         )}
         {summary && (
           <div className="review-score-tile" data-testid="rating-community-score">
-            <dt>Cộng đồng ({summary.communityCount})</dt>
+            <dt>{t("rating.communityLabel", { count: summary.communityCount })}</dt>
             <dd>
               {summary.communityAverage !== null ? (
                 <>
@@ -303,14 +315,14 @@ export function ReviewCommunityRating({
                   {formatDecimal(summary.communityAverage)}/5
                 </>
               ) : (
-                <span className="review-score-none">Chưa có</span>
+                <span className="review-score-none">{t("rating.noScore")}</span>
               )}
             </dd>
           </div>
         )}
         {summary && summary.communityCount > 0 && effectiveReviewScore !== null && (
           <div className="review-score-tile" data-testid="rating-effective-score">
-            <dt>Điểm bài viết</dt>
+            <dt>{t("rating.effectiveLabel")}</dt>
             <dd>
               <Star className="size-3.5 fill-current" aria-hidden="true" />
               {formatDecimal(effectiveReviewScore)}/5
@@ -321,8 +333,8 @@ export function ReviewCommunityRating({
           <div className="review-score-tile" data-testid="rating-place-score">
             <dt>
               {typeof placeReviewCount === "number" && placeReviewCount > 0
-                ? `Điểm quán (${placeReviewCount} đánh giá)`
-                : "Điểm quán"}
+                ? t("rating.placeLabelCount", { count: placeReviewCount })
+                : t("rating.placeLabel")}
             </dt>
             <dd>
               {typeof placeScore === "number" ? (
@@ -331,18 +343,17 @@ export function ReviewCommunityRating({
                   {formatDecimal(placeScore)}/5
                 </>
               ) : (
-                <span className="review-score-none">Chưa có</span>
+                <span className="review-score-none">{t("rating.noScore")}</span>
               )}
             </dd>
           </div>
         )}
       </dl>
-
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2.5 tabular-nums">
           {interactive ? (
             <span className="text-[11.5px] font-medium text-[var(--text-sub)]" data-testid="rating-my-status">
-              {myScore !== null ? `Điểm bạn đã chấm: ${myScore}/5` : "Chấm điểm bài đánh giá này"}
+              {myScore !== null ? t("rating.yourRating", { score: myScore }) : t("rating.ratePrompt")}
             </span>
           ) : statusHint ? (
             <span className="text-[11.5px] text-[var(--text-sub)]" data-testid="rating-readonly-hint">
@@ -355,7 +366,7 @@ export function ReviewCommunityRating({
           <div
             className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-translucent)] px-1.5 py-1 backdrop-blur-md"
             role="group"
-            aria-label="Chấm điểm bài đánh giá này"
+            aria-label={t("rating.ratePrompt")}
           >
             {[1, 2, 3, 4, 5].map(score => {
               const active = myScore === score;
@@ -368,7 +379,7 @@ export function ReviewCommunityRating({
                   variant="ghost"
                   data-community-rate-score={score}
                   aria-pressed={active ? "true" : "false"}
-                  aria-label={`${score} sao`}
+                  aria-label={t("composer.starAria", { score })}
                   className={
                     filled
                       ? "h-7 w-7 rounded-full border border-[rgba(240,194,116,0.34)] bg-[var(--score-amber-soft)] text-[var(--score-amber)] hover:scale-110"
@@ -376,7 +387,11 @@ export function ReviewCommunityRating({
                   }
                   onClick={event => openConfirm(score, event.currentTarget)}
                 >
-                  <Star className="size-3.5" fill={filled ? "currentColor" : "none"} aria-hidden="true" />
+                  <Star
+                    className="size-3.5"
+                    fill={filled ? "currentColor" : "none"}
+                    aria-hidden="true"
+                  />
                 </Button>
               );
             })}
@@ -411,13 +426,17 @@ export function ReviewCommunityRating({
           }}
         >
           <DialogHeader>
-            <DialogTitle>Xác nhận chấm điểm</DialogTitle>
+            <DialogTitle>{t("rating.confirmTitle")}</DialogTitle>
             <DialogDescription>
-              {`Bạn đang chấm điểm ${placeName?.trim() || "địa điểm này"} thông qua bài đánh giá này.`}
+              {t("rating.confirmDesc", { place: placeName?.trim() || t("rating.placeFallback") })}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
-            <div className="inline-flex items-center gap-1" role="group" aria-label="Chọn số sao">
+            <div
+              className="inline-flex items-center gap-1"
+              role="group"
+              aria-label={t("rating.ratePrompt")}
+            >
               {[1, 2, 3, 4, 5].map(score => {
                 const filled = draftScore !== null && score <= draftScore;
                 return (
@@ -429,7 +448,7 @@ export function ReviewCommunityRating({
                     disabled={submitting}
                     data-community-dialog-score={score}
                     aria-pressed={draftScore === score ? "true" : "false"}
-                    aria-label={`${score} sao`}
+                    aria-label={t("composer.starAria", { score })}
                     className={
                       filled
                         ? "h-9 w-9 rounded-full border border-[rgba(240,194,116,0.34)] bg-[var(--score-amber-soft)] text-[var(--score-amber)] focus-visible:ring-2 focus-visible:ring-[var(--score-amber)]"
@@ -443,17 +462,17 @@ export function ReviewCommunityRating({
               })}
             </div>
             <p className="m-0 text-sm font-semibold" data-testid="rating-confirm-selected">
-              {draftScore !== null ? `Điểm bạn chọn: ${draftScore}/5` : ""}
+              {draftScore !== null ? t("rating.confirmSelected", { score: draftScore }) : ""}
             </p>
             {dialogOpen && summaryLoading && (
               <p className="m-0 text-xs text-[var(--text-sub)]" role="status" data-testid="rating-confirm-loading">
-                Đang kiểm tra điểm bạn đã lưu...
+                {t("rating.confirmChecking")}
               </p>
             )}
             {dialogOpen && summaryFailed && (
               <div className="flex flex-wrap items-center justify-between gap-2" data-testid="rating-confirm-summary-error">
                 <p className="m-0 text-xs font-medium text-[var(--danger)]" role="alert">
-                  Chưa tải được điểm đã lưu của bạn. Hãy thử lại trước khi xác nhận.
+                  {t("rating.summaryLoadError")}
                 </p>
                 <Button
                   type="button"
@@ -463,19 +482,17 @@ export function ReviewCommunityRating({
                   onClick={retrySummary}
                   data-testid="rating-confirm-retry-summary"
                 >
-                  Thử lại
+                  {t("rating.summaryRetry")}
                 </Button>
               </div>
             )}
             {canConfirm && myScore !== null && (
               <p className="m-0 text-xs text-[var(--text-sub)]" data-testid="rating-confirm-previous">
-                {`Điểm đã lưu: ${myScore}/5`}
+                {t("rating.confirmPrevious", { score: myScore })}
               </p>
             )}
             {canConfirm && draftScore !== null && draftScore === myScore && (
-              <p className="m-0 text-xs text-[var(--text-sub)]">
-                Điểm này giống điểm bạn đã lưu nên sẽ không có gì thay đổi.
-              </p>
+              <p className="m-0 text-xs text-[var(--text-sub)]">{t("rating.confirmUnchanged")}</p>
             )}
             {error && (
               <p className="m-0 text-xs font-medium text-[var(--danger)]" role="alert">
@@ -485,10 +502,10 @@ export function ReviewCommunityRating({
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={submitting} onClick={closeConfirm} data-testid="rating-confirm-cancel">
-              Hủy
+              {t("rating.confirmCancel")}
             </Button>
             <Button type="button" disabled={submitting || !canConfirm} onClick={confirmRate} data-testid="rating-confirm-submit">
-              {submitting ? "Đang gửi..." : "Xác nhận"}
+              {submitting ? t("rating.confirmSubmitting") : t("rating.confirmSubmit")}
             </Button>
           </DialogFooter>
         </DialogContent>
