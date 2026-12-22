@@ -163,7 +163,8 @@ function Get-ServiceProcessEnvironment {
         # Keep free-plan connection budgets even if optional Config Server loading fails.
         $environment.SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE = '0'
         $environment.SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE = '2'
-        $environment.SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT = '15000'
+        # auth-service sets hikari.data-source-properties; combined with this env var Boot fails with "pool is sealed".
+        if ($Service.Name -ne 'auth-service') { $environment.SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT = '15000' }
         $environment.SPRING_DATASOURCE_HIKARI_VALIDATION_TIMEOUT = '5000'
         $environment.SPRING_DATASOURCE_HIKARI_IDLE_TIMEOUT = '60000'
         $userKey = "SUPABASE_$($Service.EnvPrefix)_USER"
