@@ -1,5 +1,6 @@
 """Clients · post-service HTTP adapter · fetch caller-visible place facts and review attribution."""
 
+import asyncio
 from typing import Any
 
 from app.clients.http import ServiceReader
@@ -7,7 +8,6 @@ from app.clients.models import (
     Area,
     Attribute,
     AuthorPost,
-    AuthorPosts,
     CatalogPlace,
     Identifier,
     Place,
@@ -30,9 +30,25 @@ class PostService:
     async def areas(self, caller: str) -> list[Area]:
         return parse(list[Area], await self._reader.get("/api/areas", caller))
 
+    async def area_names(self, caller: str) -> dict[str, Area]:
+        """Area names are display-only, so a failed read leaves places without one instead of failing the tool."""
+        try:
+            return {area.id: area for area in await self.areas(caller)}
+        except DataUnavailableError:
+            return {}
+
+    async def with_ratings(self, caller: str, places: list[Place]) -> list[Place]:
+        ratings = await asyncio.gather(*(self.rating(caller, place.place_id) for place in places))
+        return [
+            place.model_copy(update={"rating": rating.rating, "review_count": rating.n_review})
+            for place, rating in zip(places, ratings, strict=True)
+        ]
+
     async def search(self, caller: str, params: dict[str, Any]) -> list[Place]:
         rows = await self.catalog_search(caller, params, size=6)
-        return [place for row in rows if (place := row.visible_place()) is not None][:6]
+        areas = await self.area_names(caller) if any(row.area_id for row in rows) else {}
+        places = [place for row in rows if (place := row.visible_place(areas)) is not None][:6]
+        return await self.with_ratings(caller, places)
 
     async def catalog_search(self, caller: str, params: dict[str, Any], *, size: int) -> list[CatalogPlace]:
         payload = await self._reader.get("/api/places", caller, size=size, **params)
@@ -40,17 +56,20 @@ class PostService:
 
     async def place(self, caller: str, place_id: str) -> Place | None:
         row = await self.catalog_place(caller, place_id)
-        return row.visible_place() if row is not None else None
+        if row is None:
+            return None
+        return row.visible_place(await self.area_names(caller) if row.area_id else None)
 
     async def catalog_place(self, caller: str, place_id: str) -> CatalogPlace | None:
         data = await self._reader.get(f"/api/places/{place_id}", caller)
         return parse(CatalogPlace, data) if data is not None else None
 
-    async def author_posts(self, caller: str, *, page: int, size: int) -> list[AuthorPost]:
-        # BR-09 / NFR-10: the same authenticated caller supplies both the path and the identity header.
+    async def author_posts(self, caller: str, *, limit: int) -> list[AuthorPost]:
+        # BR-09 / NFR-10: the same authenticated caller is the author and the viewer. The public author list does not
+        # expose publish status or the review score; this internal view lists published posts with review.authorScore.
         author_id = parse(Identifier, caller)
-        data = await self._reader.get(f"/api/posts/author/{author_id}", caller, page=page, size=size)
-        return parse(AuthorPosts, data).content
+        path = f"/internal/posts/author/{author_id}/recent"
+        return parse(list[AuthorPost], await self._reader.get(path, caller, viewerId=author_id, limit=limit))
 
     async def rating(self, caller: str, place_id: str) -> PlaceRating:
         return parse(PlaceRating, await self._reader.get(f"/api/places/{place_id}/rating", caller))

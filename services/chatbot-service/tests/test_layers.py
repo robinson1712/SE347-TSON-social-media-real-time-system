@@ -21,6 +21,7 @@ LAYERS = {
     "config": 0,
     "errors": 0,
     "identity": 0,
+    "gateway_trust": 0,
     "eureka": 0,
     "__init__": 0,
 }

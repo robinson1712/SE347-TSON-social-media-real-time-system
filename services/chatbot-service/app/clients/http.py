@@ -6,17 +6,21 @@ from typing import Any
 import httpx
 
 from app.errors import DataUnavailableError
+from app.gateway_trust import GatewayTrust, identity_headers
 
 
 class ServiceReader:
-    def __init__(self, http: httpx.AsyncClient, base_url: Callable[[], Awaitable[str]]) -> None:
+    def __init__(
+        self, http: httpx.AsyncClient, base_url: Callable[[], Awaitable[str]], trust: GatewayTrust | None = None
+    ) -> None:
         self._http = http
         self._base_url = base_url
+        self._trust = trust
 
     async def get(self, path: str, caller: str, **params: Any) -> Any:
         try:
             response = await self._http.get(
-                f"{await self._base_url()}{path}", params=params, headers={"X-User-Id": caller}
+                f"{await self._base_url()}{path}", params=params, headers=identity_headers(self._trust, caller)
             )
             if response.status_code == 404:
                 return None

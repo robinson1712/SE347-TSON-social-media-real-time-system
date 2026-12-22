@@ -4,7 +4,7 @@ Bước 1: Read a bounded set of catalog pages with the requested filters.
 Bước 2: Sort by distance and select within the requested radius or the fallback.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import asin, cos, radians, sin, sqrt
 from typing import Any
 
@@ -32,6 +32,7 @@ def haversine_km(start: Coordinates, end: Coordinates) -> float:
 class NearbyPlace:
     place: Place
     meters: float
+    area_id: str | None = None
 
     @property
     def rounded_meters(self) -> int:
@@ -52,7 +53,7 @@ async def nearby_places(
                 continue
             if (place := row.visible_place()) is not None:
                 meters = haversine_km(origin, (point.latitude, point.longitude)) * 1000
-                candidates[place.place_id] = NearbyPlace(place, meters)
+                candidates[place.place_id] = NearbyPlace(place, meters, row.area_id)
         if len(rows) < _PAGE_SIZE:
             break
 
@@ -60,4 +61,11 @@ async def nearby_places(
     ordered = sorted(candidates.values(), key=lambda row: row.meters)
     inside = [row for row in ordered if row.meters <= radius_meters]
     selected = inside or [row for row in ordered if row.meters <= _FALLBACK_METERS]
-    return selected[:limit], bool(selected and not inside)
+    shown = selected[:limit]
+    rated = await post.with_ratings(caller, [row.place for row in shown])
+    areas = await post.area_names(caller) if any(row.area_id for row in shown) else {}
+    result = [
+        replace(row, place=place.model_copy(update={"area": areas.get(row.area_id or "")}))
+        for row, place in zip(shown, rated, strict=True)
+    ]
+    return result, bool(selected and not inside)

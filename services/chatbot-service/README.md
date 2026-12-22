@@ -14,7 +14,7 @@ python -m pip install -r requirements.txt
 python -m uvicorn app.asgi:app --host 0.0.0.0 --port 8097 --no-access-log
 ```
 
-Redis defaults to `localhost:6381`. Configure `REDIS_HOST`, `REDIS_PORT` and
+Redis defaults to `localhost:6379`. Configure `REDIS_HOST`, `REDIS_PORT` and
 `REDIS_PASSWORD` as needed. Eureka defaults to `http://localhost:8761/eureka/`.
 For local direct calls, set `EUREKA_ENABLED=false` and supply
 `POST_SERVICE_URL` and `USER_SERVICE_URL`.

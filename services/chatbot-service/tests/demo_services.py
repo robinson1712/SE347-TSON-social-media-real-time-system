@@ -2,7 +2,7 @@
 
 import httpx
 
-from tests.conftest import OTHER, PLACE, AppServices
+from tests.conftest import OTHER, PLACE, AppServices, backend_place
 from tests.test_my_reviews_api import review
 
 ORIGIN = {"latitude": 10.000123, "longitude": 106.000234}
@@ -47,10 +47,14 @@ class DemoServices(AppServices):
             ]
             if query := params.get("q"):
                 rows = [row for row in rows if query.casefold() in row["name"].casefold()]
-            return self.reply({"content": rows})
-        if path == "/api/posts/author/viewer":
+            return self.reply({"content": [backend_place(row) for row in rows]})
+        if path == "/internal/posts/author/viewer/recent":
             self.calls.append(request)
-            return self.reply({"content": [] if params["page"] != "0" else self.own_reviews})
+            return self.reply(self.own_reviews)
+        if path.endswith("/rating") and (
+            row := next((r for r in self.catalog if path == f"/api/places/{r['id']}/rating"), None)
+        ):
+            return self.reply({"rating": row["rating"], "nReview": row["reviewCount"]})
         try:
             return super().handle(request)
         except KeyError:

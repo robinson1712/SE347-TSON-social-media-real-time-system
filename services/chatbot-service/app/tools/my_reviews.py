@@ -22,7 +22,6 @@ from app.tools.base import Arguments, Command, ToolContext, ToolResult
 from app.tools.own_reviews_answer import OwnReviewsView
 
 _PAGE_SIZE = 50
-_MAX_PAGES = 3
 _MAX_CONCURRENT_READS = 6
 Score = Annotated[int, Field(ge=1, le=5)]
 
@@ -95,8 +94,17 @@ class MyReviews(Command[MyReviewsArguments]):
         shown = matched[: arguments.limit]
         labels = await self._attribute_names(context.caller, shown, places)
         reviews = [self._own_review(post, places[post.place_id], labels.get(post.place_id, {})) for post in shown]
-        visible = [place.visible_place() for post in shown if (place := places[post.place_id]) is not None]
-        cards = {place.place_id: PlaceFacts(**place.model_dump()) for place in visible if place is not None}
+        areas = (
+            await self._post.area_names(context.caller)
+            if any(place and place.area_id for place in places.values())
+            else {}
+        )
+        visible = [place.visible_place(areas) for post in shown if (place := places[post.place_id]) is not None]
+        unique = list({place.place_id: place for place in visible if place is not None}.values())
+        cards = {
+            place.place_id: PlaceFacts(**place.model_dump())
+            for place in await self._post.with_ratings(context.caller, unique)
+        }
         return MyReviewsResult(
             places=list(cards.values()),
             own_reviews=reviews,
@@ -105,20 +113,15 @@ class MyReviews(Command[MyReviewsArguments]):
         )
 
     async def _published_reviews(self, caller: str, arguments: MyReviewsArguments) -> list[AuthorPost]:
-        posts = []
-        for page in range(_MAX_PAGES):
-            rows = await self._post.author_posts(caller, page=page, size=_PAGE_SIZE)
-            posts.extend(
-                post
-                for post in rows
-                if post.post_type == "REVIEW"
-                and post.publish_status == "PUBLISHED"
-                and post.place_id is not None
-                and post.author_id in (None, caller)
-                and self._matches_score(post.score, arguments)
-            )
-            if len(rows) < _PAGE_SIZE:
-                break
+        rows = await self._post.author_posts(caller, limit=_PAGE_SIZE)
+        posts = [
+            post
+            for post in rows
+            if post.post_type == "REVIEW"
+            and post.place_id is not None
+            and post.author_id in (None, caller)
+            and self._matches_score(post.score, arguments)
+        ]
         return sorted(posts, key=lambda post: post.created_at, reverse=True)
 
     async def _filter_by_place(

@@ -23,6 +23,14 @@ OTHER = {**PLACE, "id": "cafe-b", "name": "Lá", "rating": 4.6, "reviewCount": 2
 CLOSED = {**PLACE, "id": "cafe-closed", "businessStatus": "PERMANENTLY_CLOSED"}
 
 
+def backend_place(row: dict[str, Any]) -> dict[str, Any]:
+    """post-service PlaceResponse: no rating or review count, and the area is an ID."""
+    place = {key: value for key, value in row.items() if key not in {"rating", "reviewCount", "area"}}
+    if row.get("area"):
+        place["areaId"] = row["area"]["id"]
+    return place
+
+
 class FakeRedis:
     def __init__(self) -> None:
         self.values: dict[str, int] = {}
@@ -95,15 +103,17 @@ class AppServices:
         caller = request.headers["X-User-Id"]
         path = request.url.path
         if path == "/api/areas":
-            return self.reply([{"id": "hcm-thu-duc", "name": "TP. Thủ Đức", "city": "TP.HCM"}])
+            return self.reply([{"id": "hcm-thu-duc", "name": "TP. Thủ Đức"}, {"id": "hcm-quan-1", "name": "Quận 1"}])
         if path == "/api/places":
-            return self.reply({"content": [PLACE, CLOSED]})
+            return self.reply({"content": [backend_place(PLACE), backend_place(CLOSED)]})
         if path == "/api/users/reviewer":
             return self.reply({"id": "reviewer", "fullName": self.reviewer_name})
         parts = path.split("/")
-        place = {row["id"]: row for row in (PLACE, OTHER, CLOSED)}[parts[3]]
+        rows = {row["id"]: row for row in (PLACE, OTHER, CLOSED)}
+        # Any place has a public rating; only the three fixtures can be read as a place.
+        place = rows.get(parts[3], PLACE if len(parts) > 4 and parts[4] == "rating" else None) or rows[parts[3]]
         if len(parts) == 4:
-            return self.reply(place)
+            return self.reply(backend_place(place))
         if parts[4] == "rating":
             return self.reply({"rating": place["rating"], "nReview": place["reviewCount"]})
         if parts[4] == "attributes":

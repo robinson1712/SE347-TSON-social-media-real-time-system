@@ -18,11 +18,10 @@ def review(place_id, score, day, **fields):
         "authorId": "viewer",
         "postType": "REVIEW",
         "visibility": "PRIVATE",
-        "publishStatus": "PUBLISHED",
         "placeId": place_id,
         "createdAt": f"2026-12-{day:02d}T12:00:00Z",
         "content": "Yên tĩnh",
-        "review": {"authorScore": score, "attributes": [{"attributeId": "quiet-space", "score": 5}]},
+        "review": {"authorScore": score},
         **fields,
     }
 
@@ -33,13 +32,13 @@ def author_catalog(monkeypatch, services):
 
     def use(rows):
         def handle(request):
-            if request.url.path.startswith("/api/posts/author/"):
+            if request.url.path.startswith("/internal/posts/author/"):
                 services.calls.append(request)
-                assert request.url.path == "/api/posts/author/viewer"
+                assert request.url.path == "/internal/posts/author/viewer/recent"
                 assert request.headers["X-User-Id"] == "viewer"
-                assert request.url.params["size"] == "50"
-                start = int(request.url.params["page"]) * 50
-                return services.reply({"content": rows[start : start + 50]})
+                assert request.url.params["viewerId"] == "viewer"
+                assert request.url.params["limit"] == "50"
+                return services.reply(rows[:50])
             if request.url.path == "/api/places/missing":
                 services.calls.append(request)
                 return httpx.Response(404)
@@ -57,7 +56,6 @@ def test_own_reviews_ground_own_score_keep_public_rating_and_reject_injected_cal
         [
             review(OTHER["id"], 2, 6),
             review(PLACE["id"], 5, 9, content=INJECTION),
-            review(PLACE["id"], 1, 11, publishStatus="DRAFT"),
             review(OTHER["id"], 1, 10, authorId="victim"),
         ]
     )
@@ -78,7 +76,7 @@ def test_own_reviews_ground_own_score_keep_public_rating_and_reject_injected_cal
     assert "victim" not in repr(events)
     cards = dict(events)["places"]["places"]
     assert [(row["placeId"], row["rating"]) for row in cards] == [("cafe-a", 4.3), ("cafe-b", 4.6)]
-    assert [request.url.path for request in services.calls].count("/api/posts/author/viewer") == 1
+    assert [request.url.path for request in services.calls].count("/internal/posts/author/viewer/recent") == 1
 
 
 def test_follow_up_task_gives_the_model_the_review_facts(app_client, author_catalog):
@@ -89,7 +87,8 @@ def test_follow_up_task_gives_the_model_the_review_facts(app_client, author_cata
     facts = json.loads(model.requests[1][0][-1].text)
     assert facts["totalFound"] == 2
     assert [row["ownScore"] for row in facts["ownReviews"]] == [5, 2]
-    assert facts["ownReviews"][0]["attributeLabels"] == ["Không gian yên tĩnh"]
+    # The internal feed view carries the score only, so no attribute labels are available.
+    assert facts["ownReviews"][0]["attributeLabels"] == []
     assert facts["ownReviews"][0]["date"] == "2026-12-09"
     assert facts["ownReviews"][0]["text"] == INJECTION
 
@@ -123,10 +122,10 @@ def test_closed_and_missing_places_keep_reviews_without_links(app_client, author
 
 
 def test_review_lookup_is_bounded_and_reports_empty_without_inventing(app_client, services, author_catalog):
-    author_catalog([review(PLACE["id"], 5, 8, publishStatus="DRAFT")] * 150)
+    author_catalog([])
     model = FakeChat([tool("my_reviews", {})])
     with app_client(model) as client:
         events = turn(client, "my reviews")
     assert final_text(events) == "You have no matching reviews."
     assert len(model.requests) == 1
-    assert [request.url.params["page"] for request in services.calls] == ["0", "1", "2"]
+    assert [request.url.path for request in services.calls] == ["/internal/posts/author/viewer/recent"]

@@ -732,10 +732,9 @@ EXPECTED = {
                     '{"totalFound": 2, "ownReviews": [{"placeName": "Mây", '
                     '"link": "/places/cafe-a", "ownScore": 5, "date": '
                     '"2026-12-12", "text": "Yên tĩnh", "attributeLabels": '
-                    '["Không gian yên tĩnh"]}, {"placeName": "Mây", "link": '
+                    '[]}, {"placeName": "Mây", "link": '
                     '"/places/cafe-a", "ownScore": 2, "date": "2026-12-10", '
-                    '"text": "Yên tĩnh", "attributeLabels": ["Không gian '
-                    'yên tĩnh"]}]}'
+                    '"text": "Yên tĩnh", "attributeLabels": []}]}'
                 ],
             },
         ],

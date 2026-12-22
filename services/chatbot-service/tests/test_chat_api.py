@@ -21,11 +21,15 @@ def test_search_thu_duc_quiet_and_sse_sequence(app_client, services, redis):
         events = turn(client, "Quán nào yên tĩnh học nhóm gần Thủ Đức?")
 
     assert [name for name, _ in events] == ["status", "places", "delta", "done"]
-    assert [request.url.path for request in services.calls] == ["/api/areas", "/api/places"]
-    assert dict(services.calls[-1].url.params) == {
+    assert [request.url.path for request in services.calls] == [
+        "/api/areas",
+        "/api/places",
+        "/api/places/cafe-a/rating",
+    ]
+    assert dict(services.calls[1].url.params) == {
         "size": "6",
         "categoryId": "cafe",
-        "areaIds": "hcm-thu-duc",
+        "areaId": "hcm-thu-duc",
         "attributeIds": "quiet-space",
     }
     assert all(request.headers["x-user-id"] == "viewer" for request in services.calls)

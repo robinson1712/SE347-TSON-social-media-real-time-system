@@ -1,5 +1,6 @@
 """Clients · downstream data models · validate place and post responses before tools consume them."""
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -46,27 +47,32 @@ class Location(BaseModel):
     longitude: float | None = Field(default=None, ge=-180, le=180)
 
 
-class CatalogPlace(Place):
+class CatalogPlace(ServiceData):
+    """One row of post-service PlaceResponse. Ratings are a separate read; the area arrives as an ID only."""
+
     place_id: Identifier = Field(validation_alias="id")
+    name: str = Field(max_length=255)
     category_id: Identifier | None = Field(default=None, validation_alias="primaryCategoryId")
     location: Location | None = None
     business_status: str
     record_status: str
     merged_into_place_id: str | None = None
+    price_level: Annotated[int, Field(ge=1, le=4)] | None = None
+    area_id: Identifier | None = None
 
-    def visible_place(self) -> Place | None:
+    def visible_place(self, areas: Mapping[str, Area] | None = None) -> Place | None:
         # BR-37 / BR-40: discovery cards and comparisons include active, unmerged locations only.
         if self.business_status != "ACTIVE" or self.record_status != "ACTIVE" or self.merged_into_place_id:
             return None
         return Place(
             place_id=self.place_id,
             name=self.name,
-            rating=self.rating,
-            review_count=self.review_count,
+            rating=None,  # PostService.with_ratings fills the public rating from /rating
+            review_count=0,
             category_id=self.category_id,
             address=self.location.address if self.location else None,
-            area=self.area,
-            price_level=self.price_level,
+            area=(areas or {}).get(self.area_id) if self.area_id else None,
+            price_level=str(self.price_level) if self.price_level is not None else None,
         )
 
 
@@ -119,12 +125,13 @@ class AuthorReview(ServiceData):
 
 
 class AuthorPost(ServiceData):
+    """One own post from post-service's internal feed view, which lists published posts only."""
+
     author_id: Identifier | None = None
     post_type: str | None = None
     content: str | None = None
     place_id: Identifier | None = None
     created_at: AwareDatetime
-    publish_status: str | None = None
     review: AuthorReview | None = None
 
     @property
@@ -135,10 +142,6 @@ class AuthorPost(ServiceData):
     @classmethod
     def parse_created_at(cls, value: Any) -> Any:
         return datetime.fromisoformat(value) if isinstance(value, str) else value
-
-
-class AuthorPosts(BaseModel):
-    content: list[AuthorPost]
 
 
 class Review(ServiceData):

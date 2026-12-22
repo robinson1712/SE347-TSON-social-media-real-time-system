@@ -12,7 +12,7 @@ import pytest
 from app.facts import PlaceFacts
 from app.llm.fake import FakeChat
 from app.safety.numbers import verify_numbers
-from tests.conftest import CLOSED, OTHER, PLACE, FakePipeline
+from tests.conftest import CLOSED, OTHER, PLACE, FakePipeline, backend_place
 from tests.helpers import answer, tool
 
 PATH = "/api/chatbot/messages"
@@ -25,11 +25,18 @@ def located(place, origin, offset=0):
     return {**place, "location": {**origin, "latitude": origin["latitude"] + offset}}
 
 
+def listings(services):
+    return [call for call in services.calls if call.url.path == "/api/places"]
+
+
 def catalog(monkeypatch, services, pages):
+    original = services.handle
+
     def handle(request):
+        if request.url.path != "/api/places":
+            return original(request)  # public ratings and area names
         services.calls.append(request)
-        assert request.url.path == "/api/places"
-        return services.reply({"content": pages[int(request.url.params["page"])]})
+        return services.reply({"content": [backend_place(row) for row in pages[int(request.url.params["page"])]]})
 
     monkeypatch.setattr(services, "handle", handle)
 
@@ -63,8 +70,8 @@ def test_nearby_cards_are_ranked_and_distance_is_grounded(app_client, services, 
     assert [(card["placeId"], card["distanceMeters"]) for card in cards] == [("cafe-a", 300), ("cafe-b", 1200)]
     assert "".join(delta["text"] for delta in payloads(response, "delta")) == prose
     assert payloads(response, "done")
-    assert len(services.calls) == 2
-    for index, request in enumerate(services.calls):
+    assert len(listings(services)) == 2
+    for index, request in enumerate(listings(services)):
         assert request.headers["X-User-Id"] == "viewer"
         assert dict(request.url.params) == {"page": str(index), "size": "100", "categoryId": "cafe"}
 
@@ -86,7 +93,7 @@ def test_nearby_outside_radius_falls_back_to_six_and_bounds_reads(app_client, se
     assert distances == sorted(distances)
     assert distances[0] == 1100
     assert json.loads(model.requests[1][0][-1].text)["outsideRadius"] is True
-    assert len(services.calls) == 3
+    assert len(listings(services)) == 3
 
 
 def test_nearby_without_location_asks_for_area(app_client, services):
@@ -136,9 +143,13 @@ def test_location_with_a_search_keeps_going_and_shows_only_the_searched_places(
     cafe = {**PLACE, "area": {"id": "hcm-quan-1", "name": "Quận 1"}}
     store = {**OTHER, "primaryCategoryId": "fashion-store"}
 
+    original = services.handle
+
     def handle(request):
+        if request.url.path != "/api/places":
+            return original(request)
         row = store if request.url.params.get("categoryId") == "fashion-store" else cafe
-        return services.reply({"content": [located(row, ORIGIN, 0.0027)]})
+        return services.reply({"content": [backend_place(located(row, ORIGIN, 0.0027))]})
 
     monkeypatch.setattr(services, "handle", handle)
     search = tool("search_places", {"nearMe": True, "categoryId": "fashion-store"})
@@ -194,7 +205,7 @@ def test_malls_request_location_then_returns_fashion_cards(app_client, services,
     assert not payloads(resent, "location_required")
     assert payloads(resent, "places")[0]["places"][0]["distanceMeters"] == 300
     assert payloads(resent, "delta") == [{"text": prose}]
-    assert services.calls[0].url.params["categoryId"] == "fashion-store"
+    assert listings(services)[0].url.params["categoryId"] == "fashion-store"
     assert sum(redis.values.values()) == 75
 
 

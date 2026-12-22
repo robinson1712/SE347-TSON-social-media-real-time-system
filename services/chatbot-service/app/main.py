@@ -20,6 +20,7 @@ from app.chat.router import chat_validation_error, router
 from app.clients.http import ServiceReader
 from app.clients.post_service import PostService
 from app.config import Settings
+from app.gateway_trust import GatewayTrust
 from app.llm.base import ChatModel
 from app.llm.decorators import CostTracking, Fallback, Retry
 from app.llm.gemini import GeminiChat
@@ -78,9 +79,11 @@ def create_app(
             ) as redis,
         ):
             directory = eureka.ServiceDirectory(settings, downstream)
+            secret = settings.jwt_secret.get_secret_value()
+            trust = GatewayTrust(secret) if secret.strip() else None
             post = PostService(
-                ServiceReader(downstream, partial(directory.resolve, "POST-SERVICE", settings.post_service_url)),
-                ServiceReader(downstream, partial(directory.resolve, "USER-SERVICE", settings.user_service_url)),
+                ServiceReader(downstream, partial(directory.resolve, "POST-SERVICE", settings.post_service_url), trust),
+                ServiceReader(downstream, partial(directory.resolve, "USER-SERVICE", settings.user_service_url), trust),
             )
             model = chat_model or _model(settings, providers)
             details = PlaceDetails(post)

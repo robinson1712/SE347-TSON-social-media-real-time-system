@@ -17,9 +17,11 @@ class Settings(BaseSettings):
     eureka_instance_host: str = ""
     post_service_url: str = ""
     user_service_url: str = ""
+    # Shared with api-gateway; signs the identity headers sent to other services. Empty sends X-User-Id only.
+    jwt_secret: SecretStr = SecretStr("")
 
     redis_host: str = "localhost"
-    redis_port: int = 6381
+    redis_port: int = 6379
     redis_password: SecretStr = SecretStr("")
     chatbot_daily_token_budget: int = Field(default=150_000, gt=0)
     chatbot_message_limit: int = Field(default=2000, gt=0)

@@ -112,7 +112,7 @@ class SearchPlaces(Command[SearchArguments]):
             area = await resolve_area(self._post, caller, arguments.area_id)
             if area is None:
                 return None
-            params["areaIds"] = area.id
+            params["areaId"] = area.id
         if arguments.attribute_ids:
             params["attributeIds"] = ",".join(arguments.attribute_ids)
         return params
