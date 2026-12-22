@@ -35,13 +35,14 @@ public class PlaceRecommendationInputRepository {
         // BR-37 and BR-40: only active business locations with an active, unmerged record enter the page.
         var places = jdbc.query("""
                 select p.id, p.name, p.primary_category_id, c.name category_name,
-                       p.record_status, p.business_status, p.merged_into_place_id,
+                       p.record_status, p.business_status, pr.target_place_id merged_into_place_id,
                        r.rating, coalesce(r.review_count, 0) review_count, p.latitude, p.longitude
                 from %1$splaces p
                 join %1$scategories c on c.id = p.primary_category_id
                 left join %1$splace_rating_summary r on r.place_id = p.id
+                left join %1$splace_redirects pr on pr.source_place_id = p.id and pr.kind = 'MERGED'
                 where p.id > :after and p.record_status = 'ACTIVE' and p.business_status = 'ACTIVE'
-                  and p.merged_into_place_id is null
+                  and pr.source_place_id is null
                 order by p.id limit :limit
                 """.formatted(schema), Map.of("after", after, "limit", limit + 1),
                 (rs, row) -> new Place(rs.getString("id"), rs.getString("name"), rs.getString("primary_category_id"),

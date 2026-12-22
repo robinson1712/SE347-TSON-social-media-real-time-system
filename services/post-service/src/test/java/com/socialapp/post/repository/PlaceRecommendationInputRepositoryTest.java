@@ -26,8 +26,9 @@ class PlaceRecommendationInputRepositoryTest {
         jdbc.execute("create schema REC_INPUT");
         jdbc.execute("create table REC_INPUT.categories (id varchar primary key, name varchar)");
         jdbc.execute("create table REC_INPUT.places (id varchar primary key, name varchar, primary_category_id varchar,"
-                + " record_status varchar, business_status varchar, merged_into_place_id varchar,"
+                + " record_status varchar, business_status varchar,"
                 + " latitude double precision, longitude double precision)");
+        jdbc.execute("create table REC_INPUT.place_redirects (source_place_id varchar primary key, target_place_id varchar, kind varchar)");
         jdbc.execute("create table REC_INPUT.place_rating_summary (place_id varchar, rating numeric, review_count int)");
         jdbc.execute("create table REC_INPUT.posts (id varchar primary key, place_id varchar, post_type varchar,"
                 + " publish_status varchar, author_id varchar, privacy varchar, content varchar,"
@@ -42,8 +43,10 @@ class PlaceRecommendationInputRepositoryTest {
     }
 
     private void place(String id, String record, String business, String mergedInto) {
-        jdbc.update("insert into REC_INPUT.places values (?, ?, 'cafe', ?, ?, ?, 10, 106)",
-                id, id, record, business, mergedInto);
+        jdbc.update("insert into REC_INPUT.places values (?, ?, 'cafe', ?, ?, 10, 106)", id, id, record, business);
+        if (mergedInto != null) {
+            jdbc.update("insert into REC_INPUT.place_redirects values (?, ?, 'MERGED')", id, mergedInto);
+        }
     }
 
     private void review(String id, String author, String visibility, String status, int score, int day) {
