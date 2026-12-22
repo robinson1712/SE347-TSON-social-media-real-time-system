@@ -57,7 +57,7 @@ async def run(browser):
     await input_text(browser, '[name="name"]', "Thiên Sơn đã cập nhật")
     control("/__test/fail-next", {"path": "/api/users/me", "method": "PUT", "message": "Profile save failed"})
     await submit(browser, '[data-form="settings"]')
-    await check(browser, "document.querySelector('[data-form=\"settings\"] [role=\"alert\"]')?.textContent.includes('Profile save failed')", "profile API failure is visible")
+    await check(browser, "(() => { const t = document.querySelector('[data-form=\"settings\"] [role=\"alert\"]')?.textContent || ''; return t.includes('tạm gián đoạn') && !t.includes('Profile save failed'); })()", "user-safe profile API failure is visible")
     await check(browser, "document.querySelector('[name=\"name\"]').value === 'Thiên Sơn đã cập nhật'", "profile draft survives failed save")
     assert next(p for p in control("/__test/state")["profiles"] if p["id"] == "user-1")["fullName"] == "Thiên Sơn"
     await submit(browser, '[data-form="settings"]')

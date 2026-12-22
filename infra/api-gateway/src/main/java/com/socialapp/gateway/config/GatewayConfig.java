@@ -10,6 +10,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.cloud.gateway.filter.ratelimit.KeyResolver;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.reactive.CorsWebFilter;
@@ -38,10 +39,12 @@ public class GatewayConfig {
      */
     @Bean
     public JwtTokenProvider jwtTokenProvider(
-            @Value("${jwt.secret:change-this-social-app-jwt-secret-key-must-be-at-least-256-bits}") String secret,
+            @Value("${jwt.secret:" + JwtTokenProvider.KNOWN_DEFAULT_SECRET + "}") String secret,
             @Value("${jwt.access-expiration-ms:900000}") long accessExp,
-            @Value("${jwt.refresh-expiration-ms:604800000}") long refreshExp) {
-        return new JwtTokenProvider(secret, accessExp, refreshExp);
+            @Value("${jwt.refresh-expiration-ms:604800000}") long refreshExp,
+            Environment environment) {
+        JwtTokenProvider.validateSecret(secret, environment);
+        return new JwtTokenProvider(secret, accessExp, refreshExp, environment);
     }
 
     @Bean

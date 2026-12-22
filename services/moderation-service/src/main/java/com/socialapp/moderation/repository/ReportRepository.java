@@ -25,6 +25,9 @@ public interface ReportRepository extends JpaRepository<Report, String> {
 
     Page<Report> findAllByOrderByCreatedAtDesc(Pageable pageable);
 
+    boolean existsByReporterIdAndTargetTypeAndTargetIdAndStatus(
+            String reporterId, ReportTargetType targetType, String targetId, ReportStatus status);
+
     /**
      * Moves a report out of PENDING in one conditional UPDATE. Under concurrent
      * decisions the database lets exactly one statement match the PENDING row;

@@ -54,6 +54,26 @@ export function applyConfirmedSavedState(
   return saved ? [postId, ...rest] : rest;
 }
 
+/** Fold Vietnamese diacritics (NFD + strip combining marks + đ/Đ -> d) for search matching. */
+export function foldVietnamese(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[đĐ]/g, "d")
+    .toLowerCase();
+}
+
+/** Case- and diacritic-insensitive match against saved post content, author, and place name. */
+export function matchesSavedPostQuery(
+  post: Pick<Post, "text" | "author" | "location">,
+  query: string,
+): boolean {
+  const needle = foldVietnamese(query.trim());
+  if (!needle) return true;
+  const haystack = foldVietnamese(`${post.text || ""} ${post.author || ""} ${post.location || ""}`);
+  return haystack.includes(needle);
+}
+
 /**
  * Project saved IDs into currently viewable Post cards in newest-saved-first order.
  */

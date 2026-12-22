@@ -6,6 +6,8 @@ import ts from 'typescript';
 import * as adapters from '../src/lib/adapters.ts';
 import * as relationships from '../src/lib/relationships.ts';
 import * as savedPosts from '../src/lib/saved-posts.ts';
+import * as loadState from '../src/lib/load-state.ts';
+import * as uiError from '../src/lib/ui-error.ts';
 import { ApiError, SessionChangedError } from '../src/lib/api-client.ts';
 
 // Execute the actual hook with controlled HTTP/socket scheduling. Only expose
@@ -18,7 +20,7 @@ function harness() {
     if (path === '/api/chat/conversations') { const chat = { id: 'chat', type: 'PRIVATE', participantIds: ['self', 'friend'] }; return options?.method === 'POST' ? chat : [chat]; }
     if (path.includes('/messages')) return { content: [], last: true };
   };
-  const api = { getSession: () => session, getVersion: () => 0, subscribe: () => () => {}, request: (...args) => { calls.push(args); return Promise.resolve(request(...args)); } };
+  const api = { getSession: () => session, getVersion: () => 0, subscribe: () => () => {}, ensureFreshAccessToken: async () => {}, request: (...args) => { calls.push(args); return Promise.resolve(request(...args)); } };
   const hooks = {
     createContext: () => ({}), useContext: () => null,
     useState: initial => { const i = cursor++; if (!(i in slots)) slots[i] = initial; return [slots[i], value => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }]; },
@@ -34,11 +36,11 @@ function harness() {
     disconnect() {}
   }
   const source = readFileSync(new URL('../src/components/social-provider.tsx', import.meta.url), 'utf8')
-    .replace('    session, ready, loading:', '    __test: { receiveMessage, loadConversations, renderNotifications, chatSocket }, session, ready, loading:')
+    .replace('    session, ready, loading:', '    __test: { receiveMessage, receiveReadReceipt, loadConversations, renderNotifications, chatSocket }, session, ready, loading:')
     + '\nexport { useSocialState };';
   const exports = {};
   runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
-    exports, require: name => name === 'react' ? hooks : name.includes('api-client') ? { api, ApiError, SessionChangedError } : name.includes('adapters') ? adapters : name.includes('relationships') ? relationships : name.includes('saved-posts') ? savedPosts : name.includes('realtime') ? { StompConnection: Socket } : {},
+    exports, require: name => name === 'react' ? hooks : name.includes('api-client') ? { api, ApiError, SessionChangedError } : name.includes('adapters') ? adapters : name.includes('relationships') ? relationships : name.includes('saved-posts') ? savedPosts : name.includes('load-state') ? loadState : name.includes('ui-error') ? uiError : name.includes('skeleton') ? { AppShellSkeleton: () => null } : name.includes('realtime') ? { StompConnection: Socket } : {},
     window: { location: { pathname: '/messages/friend', origin: 'http://localhost' } }, process: { env: {} }, URL, URLSearchParams,
     setTimeout: (...args) => { const timer = setTimeout(...args); timer.unref(); return timer; }, clearTimeout,
     setInterval: () => 1, clearInterval,
@@ -346,4 +348,88 @@ test('PB-66: saved list paginates via hasMoreSaved and preserves state when GET 
   fail503 = true;
   await assert.rejects(() => h.render().loadSavedPosts(), err => err instanceof ApiError && err.status === 503);
   assert.deepEqual(Array.from(h.render().saved), ['post-3', 'post-2', 'post-1']);
+});
+
+test('STOMP /user/queue/read-receipts updates message readBy live without duplicates', async () => {
+  const h = harness();
+  h.setRequest((path, options, previous) => {
+    if (path.includes('/messages')) {
+      return { content: [message('m-1', { readBy: ['self'] }), message('m-2', { readBy: ['self'] })], last: true };
+    }
+    return previous(path, options);
+  });
+  let state = h.render();
+  await state.__test.loadConversations();
+  const socketEffect = h.effects.find(effect => effect.toString().includes('new realtime_1.StompConnection'));
+  assert.ok(socketEffect);
+  socketEffect();
+  await tick();
+  assert.equal(typeof h.sockets[0].options.subscriptions?.['/user/queue/read-receipts'], 'function');
+
+  // Receive read receipt for m-1 only via the actual STOMP subscription callback
+  h.sockets[0].options.subscriptions['/user/queue/read-receipts']({ conversationId: 'chat', readerId: 'friend', messageIds: ['m-1'] });
+  let msgs = h.render().conversations.friend.messages;
+  assert.deepEqual(Array.from(msgs.find(m => m.id === 'm-1').readBy || []), ['self', 'friend']);
+  assert.deepEqual(Array.from(msgs.find(m => m.id === 'm-2').readBy || []), ['self']);
+
+  // Duplicate event does not duplicate readerId; new IDs are added cleanly
+  h.sockets[0].options.subscriptions['/user/queue/read-receipts']({ conversationId: 'chat', readerId: 'friend', messageIds: ['m-1', 'm-2'] });
+  msgs = h.render().conversations.friend.messages;
+  assert.deepEqual(Array.from(msgs.find(m => m.id === 'm-1').readBy || []), ['self', 'friend']);
+  assert.deepEqual(Array.from(msgs.find(m => m.id === 'm-2').readBy || []), ['self', 'friend']);
+});
+
+test('loadComments syncs totalElements and reconciles deleted comments while preserving replies', async () => {
+  const h = harness();
+  let page0 = [
+    { id: 'c-1', authorId: 'user-b', content: 'First', createdAt: '2026-10-25T00:00:00Z' },
+    { id: 'c-2', authorId: 'user-b', content: 'Second', createdAt: '2026-10-25T00:01:00Z' },
+  ];
+  let total = 2;
+  h.setRequest((path, options, previous) => {
+    if (path.startsWith('/api/posts/author/self')) {
+      return { content: [{ id: 'p-1', authorId: 'self', content: 'Post', privacy: 'PUBLIC', commentCount: 0, createdAt: '2026-10-25T00:00:00Z' }], last: true };
+    }
+    if (path.startsWith('/api/comments?')) {
+      return { content: page0, totalElements: total, last: true };
+    }
+    if (path.includes('/c-1/replies')) {
+      return { content: [{ id: 'r-1', authorId: 'self', parentCommentId: 'c-1', content: 'Reply', createdAt: '2026-10-25T00:02:00Z' }], last: true };
+    }
+    if (path.includes('/replies')) return { content: [], last: true };
+    if (path.startsWith('/api/reactions/me')) return null;
+    return previous(path, options);
+  });
+
+  await h.render().loadProfile('self');
+  await h.render().loadComments('p-1');
+  await h.render().loadComments('p-1', { parentId: 'c-1' });
+  let post = h.render().posts.find(p => p.id === 'p-1');
+  assert.equal(post.commentCount, 2);
+  assert.deepEqual(Array.from(post.comments.filter(c => !c.parentId), c => c.id), ['c-1', 'c-2']);
+  assert.deepEqual(Array.from(post.comments.filter(c => c.parentId === 'c-1'), r => r.id), ['r-1']);
+
+  // Backend deletes c-2; reloading page 0 drops c-2, preserves c-1's loaded replies, and updates commentCount
+  page0 = [{ id: 'c-1', authorId: 'user-b', content: 'First', createdAt: '2026-10-25T00:00:00Z' }];
+  total = 1;
+  await h.render().loadComments('p-1');
+  post = h.render().posts.find(p => p.id === 'p-1');
+  assert.equal(post.commentCount, 1);
+  assert.deepEqual(Array.from(post.comments.filter(c => !c.parentId), c => c.id), ['c-1']);
+  assert.deepEqual(Array.from(post.comments.filter(c => c.parentId === 'c-1'), r => r.id), ['r-1']);
+});
+
+test('loadStates isolates load errors from empty states and recovers on retry', async () => {
+  const h = harness();
+  let failConversations = true;
+  h.setRequest((path, options, previous) => {
+    if (path === '/api/chat/conversations' && failConversations) throw new ApiError('Service Unavailable', 503);
+    return previous(path, options);
+  });
+  await assert.rejects(() => h.render().__test.loadConversations(), err => err instanceof ApiError && err.status === 503);
+  assert.equal(loadState.regionStatus(h.render().loadStates, 'conversations'), 'error');
+
+  failConversations = false;
+  await h.render().retryRegion('conversations');
+  assert.equal(loadState.regionStatus(h.render().loadStates, 'conversations'), 'ready');
 });

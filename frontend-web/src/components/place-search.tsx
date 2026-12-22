@@ -7,9 +7,10 @@ import { MapPin, Search, X } from "lucide-react";
 import { api } from "@/lib/api-client";
 import {
   businessStatusLabel, cleanKeyword, EMPTY_PLACE_FILTERS, emptyResultMessage, hasActiveFilters, MIN_RATING_OPTIONS,
-  PRICE_LEVEL_OPTIONS, placeSearchApiPath, placeSearchHref, PLACE_SEARCH_MAX_LENGTH, toggleId, uniquePlaces,
-  withCategory, type PlaceFilters, type PlaceSearchPage,
+  PRICE_LEVEL_OPTIONS, placeSearchApiPath, placeSearchHref, PLACE_SEARCH_MAX_LENGTH, resolveVisiblePlaceCoverImageUrl,
+  toggleId, uniquePlaces, withCategory, type PlaceFilters, type PlaceSearchPage,
 } from "@/lib/place-search";
+import { SecureImage } from "./secure-media";
 import { useSocial } from "./social-provider";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -228,16 +229,31 @@ export function PlaceSearch({ keyword, page, filters = EMPTY_PLACE_FILTERS }: {
           <ul id="place-search-results" className="grid min-w-0 gap-3">
             {items.map(place => {
               const status = businessStatusLabel(place.businessStatus);
+              const coverUrl = resolveVisiblePlaceCoverImageUrl(place.coverImageUrl, Boolean(session));
               return (
                 <li key={place.id} data-place-id={place.id} className="min-w-0">
                   <Link href={`/places/${encodeURIComponent(place.id)}`}
-                    className="grid min-w-0 gap-1 rounded-md border border-border p-3 transition-colors hover:bg-muted/50 focus-visible:outline-2">
-                    <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{place.name}</span>
-                    <span className="flex min-w-0 items-start gap-2 text-sm text-muted-foreground">
-                      <MapPin className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
-                      <span className="min-w-0 [overflow-wrap:anywhere]">{place.location?.address || "Chưa có địa chỉ"}</span>
-                    </span>
-                    {status && <span className="text-xs font-medium text-destructive">{status}</span>}
+                    className="grid min-w-0 overflow-hidden rounded-md border border-border transition-colors hover:bg-muted/50 focus-visible:outline-2">
+                    {coverUrl && (
+                      <div
+                        data-testid={`place-card-cover-${place.id}`}
+                        className="relative h-40 w-full overflow-hidden border-b border-border bg-muted/40"
+                      >
+                        {coverUrl.startsWith("/api/media/") ? (
+                          <SecureImage src={coverUrl} alt={place.name} className="h-40 w-full object-cover" />
+                        ) : (
+                          <img src={coverUrl} alt={place.name} loading="lazy" className="h-40 w-full object-cover" />
+                        )}
+                      </div>
+                    )}
+                    <div className="grid min-w-0 gap-1 p-3">
+                      <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{place.name}</span>
+                      <span className="flex min-w-0 items-start gap-2 text-sm text-muted-foreground">
+                        <MapPin className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{place.location?.address || "Chưa có địa chỉ"}</span>
+                      </span>
+                      {status && <span className="text-xs font-medium text-destructive">{status}</span>}
+                    </div>
                   </Link>
                 </li>
               );

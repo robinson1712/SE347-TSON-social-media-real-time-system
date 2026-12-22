@@ -206,7 +206,9 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
     }
     if (path === '/api/users/search' && method === 'GET') return page(state.profiles.filter(p => !isBlocked(actor, p.id) && p.fullName.toLowerCase().includes((query.get('q') || '').toLowerCase())).map(publicProfile), query);
     if (path === '/api/users/me/friends' && method === 'GET') return page(state.profiles.filter(p => friends(actor).includes(p.id)).map(publicProfile), query);
+    if (path === '/api/users/me/following' && method === 'GET') return page(state.profiles.filter(p => !isBlocked(actor, p.id) && state.follows.some(f => f.followerId === actor && f.followeeId === p.id)).map(publicProfile), query);
     if (path === '/api/users/me/friend-requests' && method === 'GET') return page(state.friendships.filter(f => f.addresseeId === actor && f.status === 'PENDING'), query);
+    if (path === '/api/users/me/friend-requests/sent' && method === 'GET') return page(state.friendships.filter(f => f.requesterId === actor && f.status === 'PENDING'), query);
     if (path === '/api/users/me/blocked' && method === 'GET') return page(state.profiles.filter(p => state.blocks.some(b => b.userId === actor && b.targetId === p.id)).map(publicProfile), query);
     if (path === '/api/users/me/suggestions' && method === 'GET') return state.profiles.filter(p => p.id !== actor && !isBlocked(actor, p.id) && !friendship(actor, p.id) && !state.dismissed.includes(p.id)).slice(0, Number(query.get('limit') || 10)).map(profile => ({ profile: publicProfile(profile), mutualFriendCount: 0 }));
     if ((match = path.match(/^\/api\/users\/me\/suggestions\/([^/]+)$/)) && method === 'DELETE') { state.dismissed.push(match[1]); return null; }
@@ -947,7 +949,7 @@ export function createFixture({ port = Number(process.env.FIXTURE_PORT || 3399),
         state.wsEvents.push({ event: 'frame', actor: socket.actor, endpoint: socket.endpoint, command, destination: headers.destination, at: stamp() });
         try {
           if (command === 'CONNECT' || command === 'STOMP') frame(socket, 'CONNECTED', { version: '1.2', 'heart-beat': '0,0', session: id('session') });
-          else if (command === 'SUBSCRIBE') { valid(socket.endpoint.startsWith('/ws-notifications') ? headers.destination === '/user/queue/notifications' : ['/user/queue/messages', '/user/queue/chat-requests', '/user/queue/errors'].includes(headers.destination), 'Unsupported subscription'); socket.subscriptions.set(headers.id, headers.destination); }
+          else if (command === 'SUBSCRIBE') { valid(socket.endpoint.startsWith('/ws-notifications') ? headers.destination === '/user/queue/notifications' : ['/user/queue/messages', '/user/queue/chat-requests', '/user/queue/read-receipts', '/user/queue/errors'].includes(headers.destination), 'Unsupported subscription'); socket.subscriptions.set(headers.id, headers.destination); }
           else if (command === 'UNSUBSCRIBE') socket.subscriptions.delete(headers.id);
           else if (command === 'DISCONNECT') { if (headers.receipt) frame(socket, 'RECEIPT', { 'receipt-id': headers.receipt }); socket.close(); continue; }
           else if (command === 'SEND') {

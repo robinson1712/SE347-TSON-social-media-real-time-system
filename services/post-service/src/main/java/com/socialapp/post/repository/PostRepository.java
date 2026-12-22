@@ -21,6 +21,12 @@ public interface PostRepository extends JpaRepository<Post, String> {
     List<Post> findOwnedMediaPosts(@org.springframework.data.repository.query.Param("url") String url,
             @org.springframework.data.repository.query.Param("ownerId") String ownerId);
 
+    @Query(value = "select exists(select 1 from {h-schema}places p where p.cover_image_url = :url "
+            + "and (p.record_status = 'ACTIVE' "
+            + "or exists (select 1 from {h-schema}place_redirects r where r.source_place_id = p.id)))",
+            nativeQuery = true)
+    boolean existsVisiblePlaceCoverImage(@Param("url") String url);
+
     @Query(value = "select exists(select 1 from {h-schema}posts where id = :id and post_type is not null)", nativeQuery = true)
     boolean isPlaceLinked(@Param("id") String id);
 
@@ -44,6 +50,23 @@ public interface PostRepository extends JpaRepository<Post, String> {
     Page<Post> findByPlaceIdAndPublishStatusAndPostType(String placeId, String status, String postType, Pageable pageable);
 
     List<Post> findByIdIn(List<String> ids);
+
+    @Query(value = "select r.post_id, r.author_score from {h-schema}review_data r where r.post_id in (:ids)", nativeQuery = true)
+    List<Object[]> findReviewAuthorScores(@Param("ids") java.util.Collection<String> ids);
+
+    // Only PUBLIC reviews may reach the feed of someone who is not the author's friend.
+    @Query(value = "select p.id from {h-schema}posts p join {h-schema}places l on l.id = p.place_id "
+            + "where p.post_type = 'REVIEW' and p.publish_status = 'PUBLISHED' and p.privacy = 'PUBLIC' "
+            + "and p.author_id <> :viewerId and l.record_status = 'ACTIVE' "
+            + "and l.business_status not in ('PERMANENTLY_CLOSED','RELOCATED') "
+            + "order by p.published_at desc, p.id desc limit :limit", nativeQuery = true)
+    List<String> findRecentPublicReviewIds(@Param("viewerId") String viewerId, @Param("limit") int limit);
+
+    @Query("select p from Post p where p.authorId = :authorId and p.privacy in :privacies "
+            + "and (p.publishStatus is null or p.publishStatus = 'PUBLISHED')")
+    Page<Post> findByAuthorIdAndPrivacyIn(@Param("authorId") String authorId,
+                                          @Param("privacies") java.util.Collection<Privacy> privacies,
+                                          Pageable pageable);
 
     // Global search only ever searches PUBLIC posts — see PostService.searchPublicPosts.
     @Query("select p from Post p where lower(p.content) like lower(concat('%', :content, '%')) and p.privacy = :privacy "

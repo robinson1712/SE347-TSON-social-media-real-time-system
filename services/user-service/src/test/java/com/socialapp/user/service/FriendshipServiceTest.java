@@ -516,4 +516,45 @@ class FriendshipServiceTest {
         assertThatThrownBy(() -> friendshipService.listBlocked(null, PageRequest.of(0, 10)))
                 .isInstanceOf(UnauthorizedException.class);
     }
+
+    @Test
+    void listSentFriendRequests_returnsPendingRequestsWithDefaultSort() {
+        Pageable pageable = PageRequest.of(0, 10);
+        Friendship sent = friendship("f-sent-1", "user-1", "user-9", FriendshipStatus.PENDING);
+        Page<Friendship> page = new PageImpl<>(List.of(sent), pageable, 1);
+        org.mockito.ArgumentCaptor<Pageable> pageableCaptor = org.mockito.ArgumentCaptor.forClass(Pageable.class);
+        when(friendshipRepository.findByRequesterIdAndStatus(eq("user-1"), eq(FriendshipStatus.PENDING), pageableCaptor.capture())).thenReturn(page);
+
+        PageResponse<FriendshipResponse> response = friendshipService.listSentFriendRequests("user-1", pageable);
+
+        assertThat(pageableCaptor.getValue().getSort().getOrderFor("createdAt")).isNotNull();
+        assertThat(response.content()).hasSize(1);
+        assertThat(response.content().get(0).addresseeId()).isEqualTo("user-9");
+    }
+
+    @Test
+    void listSentFriendRequests_notAuthenticated_throwsUnauthorized() {
+        assertThatThrownBy(() -> friendshipService.listSentFriendRequests(null, PageRequest.of(0, 10)))
+                .isInstanceOf(UnauthorizedException.class);
+    }
+
+    @Test
+    void accept_alreadyAccepted_throwsConflict() {
+        Friendship accepted = friendship("f-acc", "user-1", "user-2", FriendshipStatus.ACCEPTED);
+        when(friendshipRepository.findById("f-acc")).thenReturn(Optional.of(accepted));
+
+        assertThatThrownBy(() -> friendshipService.accept("user-2", "f-acc"))
+                .isInstanceOf(ConflictException.class);
+        verify(friendshipRepository, never()).save(any());
+    }
+
+    @Test
+    void decline_alreadyAccepted_throwsConflict() {
+        Friendship accepted = friendship("f-acc", "user-1", "user-2", FriendshipStatus.ACCEPTED);
+        when(friendshipRepository.findById("f-acc")).thenReturn(Optional.of(accepted));
+
+        assertThatThrownBy(() -> friendshipService.decline("user-2", "f-acc"))
+                .isInstanceOf(ConflictException.class);
+        verify(friendshipRepository, never()).delete(any());
+    }
 }

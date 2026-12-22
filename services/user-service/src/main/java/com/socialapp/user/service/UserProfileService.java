@@ -15,7 +15,9 @@ import com.socialapp.user.repository.BlockRepository;
 import com.socialapp.user.repository.UserProfileRepository;
 import feign.FeignException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +30,8 @@ import java.util.Locale;
 @Service
 public class UserProfileService {
 
+    public static final String DEFAULT_PROVISIONED_NAME = "Thành viên";
+    private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_FULL_NAME_LENGTH = 100;
     private static final int MAX_BIO_LENGTH = 500;
     private static final int MAX_LOCATION_LENGTH = 120;
@@ -73,8 +77,45 @@ public class UserProfileService {
     }
 
     public UserProfileResponse getMe(String currentUserId) {
+        return getMe(currentUserId, null);
+    }
+
+    /**
+     * C-03: Auth registration returns JWT immediately while {@code USER_REGISTERED} arrives
+     * asynchronously over Kafka. If the authenticated caller's profile row does not exist yet,
+     * lazily provision a minimal default profile row (idempotent under concurrent Kafka arrival).
+     */
+    public UserProfileResponse getMe(String currentUserId, String fallbackEmail) {
         requireAuth(currentUserId);
-        return UserProfileResponse.fromOwner(findOrThrow(currentUserId));
+        return userProfileRepository.findById(currentUserId)
+                .map(UserProfileResponse::fromOwner)
+                .orElseGet(() -> provisionMinimalProfile(currentUserId, fallbackEmail));
+    }
+
+    private UserProfileResponse provisionMinimalProfile(String userId, String fallbackEmail) {
+        Instant now = Instant.now(clock);
+        UserProfile draft = UserProfile.builder()
+                .id(userId)
+                .fullName(deriveFallbackName(fallbackEmail))
+                .readReceiptsEnabled(true)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        try {
+            return UserProfileResponse.fromOwner(userProfileRepository.saveAndFlush(draft));
+        } catch (DataIntegrityViolationException concurrentInsert) {
+            return UserProfileResponse.fromOwner(findOrThrow(userId));
+        }
+    }
+
+    public static String deriveFallbackName(String fallbackEmail) {
+        if (fallbackEmail == null || fallbackEmail.isBlank()) {
+            return DEFAULT_PROVISIONED_NAME;
+        }
+        String trimmed = fallbackEmail.trim();
+        int at = trimmed.indexOf('@');
+        String candidate = at > 0 ? trimmed.substring(0, at).trim() : trimmed;
+        return candidate.isEmpty() ? DEFAULT_PROVISIONED_NAME : candidate;
     }
 
     @Transactional
@@ -149,10 +190,24 @@ public class UserProfileService {
         }
         String stripped = query.strip();
         String viewer = blankToNull(viewerId);
+        Pageable safePageable = boundPageable(pageable);
         Page<UserProfile> page = viewer == null
-                ? userProfileRepository.findByFullNameContainingIgnoreCase(stripped, pageable)
-                : userProfileRepository.searchVisibleByFullName(stripped, viewer, pageable);
+                ? userProfileRepository.findByFullNameContainingIgnoreCase(stripped, safePageable)
+                : userProfileRepository.searchVisibleByFullName(stripped, viewer, safePageable);
         return page.map(UserProfileResponse::fromPublic);
+    }
+
+    private static Pageable boundPageable(Pageable pageable) {
+        if (pageable == null || pageable.isUnpaged()) {
+            return PageRequest.of(0, 20);
+        }
+        if (pageable.getPageSize() >= 1 && pageable.getPageSize() <= MAX_PAGE_SIZE && pageable.getPageNumber() >= 0) {
+            return pageable;
+        }
+        return PageRequest.of(
+                Math.max(0, pageable.getPageNumber()),
+                Math.min(MAX_PAGE_SIZE, Math.max(1, pageable.getPageSize())),
+                pageable.getSort());
     }
 
     private void validateUpdateRequest(UpdateProfileRequest request) {

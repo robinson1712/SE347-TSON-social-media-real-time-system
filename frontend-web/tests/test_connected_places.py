@@ -252,7 +252,7 @@ async def run(browser):
         await poll(browser, "document.querySelector('#proposal-selected-pin')?.textContent.includes('10.773512')", "drag updates pin")
         control("/__test/fail-next", {"path": "/api/place-proposals", "method": "POST", "message": "Đường truyền gián đoạn"})
         await click(browser, '#place-proposal-form button[type=submit]')
-        await poll(browser, "document.querySelector('#proposal-error')?.textContent.includes('Đường truyền gián đoạn')", "retryable proposal failure")
+        await poll(browser, "(() => { const t = document.querySelector('#proposal-error')?.textContent || ''; return t.includes('tạm gián đoạn') || t.includes('Đường truyền gián đoạn'); })()", "retryable proposal failure")
         await click(browser, '#place-proposal-form button[type=submit]')
         await poll(browser, "document.querySelector('#proposal-saved')", "retry sends the proposal", 20)
         state = control("/__test/state")

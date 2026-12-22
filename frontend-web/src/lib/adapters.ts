@@ -34,8 +34,8 @@ export function toFeedPage(data: FeedPageDto | PostDto[] | null | undefined, siz
 export function privacyToApi(value?: string) {
   return ({ Public: "PUBLIC", Friends: "FRIENDS", "Only Me": "PRIVATE" } as Record<string, string>)[value || "Public"] || "PUBLIC";
 }
-type NormalizedPostDto = PostDto & {
-  authorScore?: number;
+type NormalizedPostDto = Omit<PostDto, "authorScore"> & {
+  authorScore?: number | null;
   reviewAttributes?: { attributeId: string; score: number }[];
   accessMode?: PlaceLinkedPostDto["accessMode"];
   authorDisplay?: string;
@@ -46,7 +46,19 @@ type NormalizedPostDto = PostDto & {
 
 /** Accepts both the legacy entity shape and the place-linked read shape (postId/author/visibility). */
 export function normalizePostDto(dto: PostDto | PlaceLinkedPostDto): NormalizedPostDto {
-  if ("id" in dto && dto.id) return dto as NormalizedPostDto;
+  if ("id" in dto && dto.id) {
+    const legacy = dto as PostDto;
+    if (!legacy.review && !legacy.author) {
+      return legacy as NormalizedPostDto;
+    }
+    const authorScore = legacy.review?.authorScore ?? (typeof legacy.authorScore === "number" ? legacy.authorScore : undefined);
+    return {
+      ...legacy,
+      ...(authorScore !== undefined ? { authorScore } : {}),
+      ...(legacy.review?.attributes ? { reviewAttributes: legacy.review.attributes } : {}),
+      ...(legacy.authorDisplay || legacy.author?.displayName ? { authorDisplay: legacy.authorDisplay ?? legacy.author?.displayName } : {}),
+    };
+  }
   const typed = dto as PlaceLinkedPostDto;
   return {
     id: typed.postId, authorId: typed.author?.id ?? "", content: typed.content, mediaUrls: typed.mediaUrls || [],
@@ -70,18 +82,23 @@ export function toPost(input: PostDto | PlaceLinkedPostDto, people: Person[], cu
   const resolvedAuthorId = anonymousReadOnly ? "" : (dto.authorId || (ownerState ? currentUserId : ""));
   const resolvedAuthor = anonymousReadOnly
     ? dto.authorDisplay || "Người dùng ẩn danh"
-    : people.find(person => person.id === resolvedAuthorId)?.name || dto.authorDisplay || resolvedAuthorId;
+    : dto.pageId
+      ? "Fanpage"
+      : people.find(person => person.id === resolvedAuthorId)?.name || dto.authorDisplay || resolvedAuthorId;
   return {
     id: dto.id, authorId: resolvedAuthorId, author: resolvedAuthor,
+    ...(dto.pageId ? { pageId: dto.pageId } : {}),
     text: dto.content || "", theme: "blue", time: dto.createdAt ? new Date(dto.createdAt).toLocaleString("vi") : "",
     likes: dto.reactionCount || 0, comments: [], commentCount: dto.commentCount || 0,
+    ...(dto.shareCount && dto.shareCount > 0 ? { shareCount: dto.shareCount } : {}),
     own: anonymousReadOnly ? false : (ownerState || (!!resolvedAuthorId && resolvedAuthorId === currentUserId)), sharedPostId: dto.sharedPostId,
     audience: ({ PUBLIC: "Public", FRIENDS: "Friends", PRIVATE: "Only Me", CUSTOM: "Custom" } as Record<string, string>)[dto.privacy || "PUBLIC"],
     media: (dto.mediaUrls || []).map(url => ({ url, type: /\.(mp4|webm|mov)(\?|$)/i.test(url) ? "video" : "image", name: decodeURIComponent(url.split("/").at(-1)?.split("?")[0] || "Media") })),
     ...(dto.postType ? { postType: dto.postType } : {}),
     ...(dto.placeId ? { placeId: dto.placeId } : {}),
-    ...(dto.authorScore ? { score: dto.authorScore } : {}),
+    ...(typeof dto.authorScore === "number" ? { score: dto.authorScore } : {}),
     ...(typeof dto.version === "number" ? { version: dto.version } : {}),
+    ...(dto.feedReason ? { feedReason: dto.feedReason } : {}),
     ...(dto.promotion ? { promotion: { fanpageId: dto.promotion.fanpageId, kind: dto.promotion.kind, status: dto.promotion.status } } : {}),
     ...(dto.reviewAttributes?.length ? { reviewAttributes: dto.reviewAttributes } : {}),
     ...(dto.accessMode ? { accessMode: dto.accessMode } : {}),
@@ -98,5 +115,14 @@ export function toComment(dto: CommentDto, people: Person[]): PostComment {
   return { id: dto.id, authorId: dto.authorId, author: people.find(person => person.id === dto.authorId)?.name || dto.authorId, text: dto.content, createdAt: dto.createdAt, parentId: dto.parentCommentId || undefined };
 }
 export function toMessage(dto: MessageDto, currentUserId: string): Message {
-  return { id: dto.id, conversationId: dto.conversationId, senderId: dto.senderId, text: dto.content || (dto.mediaUrl ? "Tệp đính kèm" : ""), own: dto.senderId === currentUserId, sentAt: dto.sentAt, mediaUrl: dto.mediaUrl };
+  return {
+    id: dto.id,
+    conversationId: dto.conversationId,
+    senderId: dto.senderId,
+    text: dto.content || (dto.mediaUrl ? "Tệp đính kèm" : ""),
+    own: dto.senderId === currentUserId,
+    sentAt: dto.sentAt,
+    mediaUrl: dto.mediaUrl,
+    ...(Array.isArray(dto.readBy) ? { readBy: dto.readBy } : {}),
+  };
 }

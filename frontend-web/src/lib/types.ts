@@ -23,8 +23,10 @@ export type Message = {
   senderId?: string;
   sentAt?: string;
   mediaUrl?: string;
+  readBy?: string[];
   text: string;
   own: boolean;
+  pending?: boolean;
   sharedPost?: SharedPost;
 };
 export type Conversation = { id?: string; participantId?: string; unread: number; messages: Message[] };
@@ -35,6 +37,7 @@ export type Attachment = {
   type: "image" | "video" | "document";
   name: string;
   postId?: string;
+  pageId?: string;
   author?: Person;
 };
 export type PostComment = {
@@ -47,8 +50,10 @@ export type PostComment = {
 };
 export type Post = {
   authorId?: string;
+  pageId?: string;
   sharedPostId?: string;
   commentCount?: number;
+  shareCount?: number;
   id: string;
   author: string;
   text: string;
@@ -56,6 +61,7 @@ export type Post = {
   time: string;
   likes: number;
   reaction?: string;
+  reactionSummary?: { counts: Record<string, number>; total: number; reaction?: string };
   comments: PostComment[];
   media?: Attachment[];
   location?: string;
@@ -66,6 +72,7 @@ export type Post = {
   placeId?: string;
   score?: number;
   version?: number;
+  feedReason?: string;
   reviewAttributes?: ReviewAttributeAnswer[];
   /** PB-48: publisher Fanpage and running state of a PROMOTION post. */
   promotion?: { fanpageId: string; kind: "PROMOTION" | "OFFER" | "EVENT"; status: "ACTIVE" | "SCHEDULED" | "EXPIRED" };
@@ -82,6 +89,8 @@ export type Post = {
     canRate: boolean;
   };
   placeBusinessStatus?: string;
+  placeCoverImageUrl?: string | null;
+  placeAddress?: string | null;
 };
 export type Preview = Attachment & { layoutId?: string };
 export type ComposerDraft = {

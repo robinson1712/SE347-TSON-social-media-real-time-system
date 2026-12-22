@@ -29,4 +29,11 @@ public interface FollowRepository extends JpaRepository<Follow, String> {
             + "select 1 from Block b where (b.blockerId = :userId and b.blockedId = f.followeeId) "
             + "or (b.blockerId = f.followeeId and b.blockedId = :userId)) order by f.createdAt asc")
     List<String> findActiveFolloweeIds(@Param("userId") String userId);
+
+    /** Paginated active follows for {@code followerId}, excluding pairs with a Block in either direction. */
+    @Query("select f from Follow f where f.followerId = :followerId "
+            + "and not exists (select 1 from Block b where "
+            + "(b.blockerId = :followerId and b.blockedId = f.followeeId) "
+            + "or (b.blockerId = f.followeeId and b.blockedId = :followerId))")
+    Page<Follow> findActiveFollowing(@Param("followerId") String followerId, Pageable pageable);
 }

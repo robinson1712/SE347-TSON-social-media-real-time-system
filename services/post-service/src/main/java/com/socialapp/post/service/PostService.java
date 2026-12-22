@@ -59,6 +59,13 @@ public class PostService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.socialapp.post.repository.FanpagePlaceRepository fanpagePlaceRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.socialapp.post.client.PostAuthorDisplayNameClient authorDisplayNames;
+
+    void setAuthorDisplayNames(com.socialapp.post.client.PostAuthorDisplayNameClient authorDisplayNames) {
+        this.authorDisplayNames = authorDisplayNames;
+    }
+
     public Post createPost(CreatePostRequest request) {
         String authorId = CurrentUserContext.getUserId();
         if (authorId == null || authorId.isBlank()) {
@@ -263,7 +270,49 @@ public class PostService {
             content = new ArrayList<>(projected.subList(from, to));
         }
         attachOfficialReplies(content);
+        attachAuthorDisplayNames(content);
         return new PageImpl<>(content, pageable, projected.size());
+    }
+
+    private void attachAuthorDisplayNames(List<Map<String, Object>> projected) {
+        if (authorDisplayNames == null || projected.isEmpty()) {
+            return;
+        }
+        List<String> authorIds = projected.stream()
+                .filter(item -> "FULL".equals(item.get("accessMode")))
+                .map(item -> item.get("authorId"))
+                .filter(id -> id instanceof String s && !s.isBlank())
+                .map(id -> ((String) id).trim())
+                .distinct()
+                .toList();
+        if (authorIds.isEmpty()) {
+            return;
+        }
+        Map<String, String> fetched;
+        try {
+            fetched = authorDisplayNames.getDisplayNames(String.join(",", authorIds));
+        } catch (RuntimeException ex) {
+            return;
+        }
+        if (fetched == null || fetched.isEmpty()) {
+            return;
+        }
+        for (Map<String, Object> item : projected) {
+            if (!"FULL".equals(item.get("accessMode"))) {
+                continue;
+            }
+            Object rawAuthorId = item.get("authorId");
+            if (!(rawAuthorId instanceof String authorId) || authorId.isBlank()) {
+                continue;
+            }
+            String displayName = fetched.get(authorId.trim());
+            if (displayName != null && !displayName.isBlank()) {
+                Map<String, Object> author = new LinkedHashMap<>();
+                author.put("id", authorId);
+                author.put("displayName", displayName.trim());
+                item.put("author", author);
+            }
+        }
     }
 
     /**
@@ -392,6 +441,7 @@ public class PostService {
      */
     public boolean canReadMedia(String mediaUrl, String ownerId, String viewerId) {
         if (mediaUrl == null || ownerId == null) return false;
+        if (postRepository.existsVisiblePlaceCoverImage(mediaUrl)) return true;
         String viewer = blankToNull(viewerId);
         return postRepository.findOwnedMediaPosts(mediaUrl, ownerId).stream().anyMatch(post -> canView(post, viewer));
     }
@@ -546,6 +596,72 @@ public class PostService {
             post.setCommentCount(post.getCommentCount() + 1);
             postRepository.save(post);
         });
+    }
+
+    public void decrementCommentCount(String postId, int delta) {
+        if (delta <= 0) {
+            return;
+        }
+        postRepository.findById(postId).ifPresent(post -> {
+            post.setCommentCount(Math.max(0, post.getCommentCount() - delta));
+            postRepository.save(post);
+        });
+    }
+
+    /** Newest PUBLIC reviews by other people. The feed reads them back through the viewer-checked batch. */
+    public List<String> getRecentPublicReviewIds(String viewerId, int limit) {
+        return postRepository.findRecentPublicReviewIds(viewerId, Math.max(1, Math.min(limit, 50)));
+    }
+
+    /** Newest posts of an author visible to {@code viewerId} (used for feed backfill on follow/friend). */
+    public List<Post> getRecentVisibleByAuthor(String authorId, String viewerId, int limit) {
+        int size = Math.max(1, Math.min(limit, 50));
+        String viewer = blankToNull(viewerId);
+        Set<Privacy> privacies = viewer == null
+                ? Set.of(Privacy.PUBLIC)
+                : (authorId.equals(viewer)
+                        ? Set.of(Privacy.PUBLIC, Privacy.FRIENDS, Privacy.PRIVATE, Privacy.CUSTOM)
+                        : Set.of(Privacy.PUBLIC, Privacy.FRIENDS, Privacy.CUSTOM));
+        Pageable page = org.springframework.data.domain.PageRequest.of(
+                0, Math.min(VISIBLE_SCAN_LIMIT, Math.max(size * 4, 40)),
+                org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "createdAt")
+                        .and(org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "id")));
+        Map<String, Optional<com.socialapp.post.client.PostRelationshipClient.Relationship>> cache = new HashMap<>();
+        List<Post> visible = new ArrayList<>();
+        for (Post post : postRepository.findByAuthorIdAndPrivacyIn(authorId, privacies, page).getContent()) {
+            if (canViewCached(post, viewer, cache)) {
+                visible.add(post);
+                if (visible.size() == size) {
+                    break;
+                }
+            }
+        }
+        return visible;
+    }
+
+    /** Enriches visible posts with {@code publishedAt} and {@code review.authorScore} for feed-service ranking. */
+    public List<com.socialapp.post.dto.InternalFeedPostView> toInternalFeedViews(List<Post> posts) {
+        if (posts == null || posts.isEmpty()) {
+            return List.of();
+        }
+        List<String> reviewIds = posts.stream()
+                .filter(post -> "REVIEW".equalsIgnoreCase(post.getPostType()) && post.getId() != null)
+                .map(Post::getId)
+                .toList();
+        Map<String, Integer> scoresByPostId = new HashMap<>();
+        if (!reviewIds.isEmpty()) {
+            List<Object[]> rows = postRepository.findReviewAuthorScores(reviewIds);
+            if (rows != null) {
+                for (Object[] row : rows) {
+                    if (row != null && row.length >= 2 && row[0] != null && row[1] instanceof Number score) {
+                        scoresByPostId.put(String.valueOf(row[0]), score.intValue());
+                    }
+                }
+            }
+        }
+        return posts.stream()
+                .map(post -> com.socialapp.post.dto.InternalFeedPostView.from(post, scoresByPostId.get(post.getId())))
+                .toList();
     }
 
     /**

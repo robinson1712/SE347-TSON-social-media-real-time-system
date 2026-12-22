@@ -8,23 +8,28 @@ import com.socialapp.media.dto.MediaFileResponse;
 import com.socialapp.media.dto.UploadResponse;
 import com.socialapp.media.entity.MediaFile;
 import com.socialapp.media.entity.MediaPurpose;
+import com.socialapp.media.privatecontent.ChatMediaAccessClient;
+import com.socialapp.media.privatecontent.PostMediaAccessClient;
 import com.socialapp.media.repository.MediaFileRepository;
 import com.socialapp.media.storage.ObjectStorageClient;
-import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
 import java.util.EnumSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+@Slf4j
 @Service
-@RequiredArgsConstructor
 public class MediaService {
 
     // Content-type whitelist — the servlet-level max-file-size config only bounds
@@ -70,7 +75,27 @@ public class MediaService {
 
     private final ObjectStorageClient objectStorageClient;
     private final MediaFileRepository mediaFileRepository;
-    private final com.socialapp.media.privatecontent.PostMediaAccessClient postAccess;
+    private final PostMediaAccessClient postAccess;
+    private final ChatMediaAccessClient chatAccess;
+
+    public MediaService(
+            ObjectStorageClient objectStorageClient,
+            MediaFileRepository mediaFileRepository,
+            PostMediaAccessClient postAccess) {
+        this(objectStorageClient, mediaFileRepository, postAccess, null);
+    }
+
+    @Autowired
+    public MediaService(
+            ObjectStorageClient objectStorageClient,
+            MediaFileRepository mediaFileRepository,
+            PostMediaAccessClient postAccess,
+            ChatMediaAccessClient chatAccess) {
+        this.objectStorageClient = objectStorageClient;
+        this.mediaFileRepository = mediaFileRepository;
+        this.postAccess = postAccess;
+        this.chatAccess = chatAccess;
+    }
 
     @Value("${media.private-bucket:}")
     private String privateBucket = "";
@@ -92,21 +117,21 @@ public class MediaService {
         MediaPurpose purpose = parsePurpose(purposeRaw);
         validateFile(file, purpose);
 
-        boolean protectedPost = purpose == MediaPurpose.POST;
-        if (protectedPost && (privateBucket.isBlank() || privateBucket.equals(bucket))) {
+        boolean protectedMedia = isPrivatePurpose(purpose);
+        if (protectedMedia && (privateBucket.isBlank() || privateBucket.equals(bucket))) {
             throw new com.socialapp.common.exception.ApiException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
-                    "Private storage for Post media is not configured");
+                    "Private storage for " + purpose + " media is not configured");
         }
         String id = UUID.randomUUID().toString();
-        String targetBucket = protectedPost ? privateBucket : bucket;
-        // Post media (including friends-only reviews) must not reveal the uploader through the
-        // URL, object key, file name or embedded metadata, so it gets neutral names and still
-        // images are stored without EXIF/XMP/IPTC/text metadata.
-        String storedFilename = protectedPost ? neutralFilename(file.getContentType()) : sanitize(file.getOriginalFilename());
-        String objectKey = protectedPost ? "%s/%s".formatted(purpose.name(), UUID.randomUUID())
+        String targetBucket = protectedMedia ? privateBucket : bucket;
+        // Post and Chat media must not reveal the uploader through the URL, object key, file name or
+        // embedded metadata, so they get neutral names in the private bucket and still images are
+        // stored without EXIF/XMP/IPTC/text metadata.
+        String storedFilename = protectedMedia ? neutralFilename(file.getContentType()) : sanitize(file.getOriginalFilename());
+        String objectKey = protectedMedia ? "%s/%s".formatted(purpose.name(), UUID.randomUUID())
                 : "%s/%s/%s-%s".formatted(purpose.name(), currentUserId, UUID.randomUUID(), storedFilename);
 
-        byte[] cleaned = protectedPost && ImageMetadataStripper.supports(file.getContentType())
+        byte[] cleaned = protectedMedia && ImageMetadataStripper.supports(file.getContentType())
                 ? ImageMetadataStripper.strip(readBytes(file), file.getContentType()) : null;
         long storedSize = cleaned != null ? cleaned.length : file.getSize();
         try (InputStream inputStream = cleaned != null ? new ByteArrayInputStream(cleaned) : file.getInputStream()) {
@@ -115,12 +140,12 @@ public class MediaService {
             throw new BadRequestException("Failed to upload file");
         }
 
-        String url = protectedPost ? "/api/media/" + id + "/content/" + storedFilename
+        String url = protectedMedia ? "/api/media/" + id + "/content/" + storedFilename
                 : publicEndpoint + "/" + bucket + "/" + objectKey;
 
         MediaFile mediaFile = MediaFile.builder()
                 .id(id)
-                .storageBucket(protectedPost ? targetBucket : null)
+                .storageBucket(protectedMedia ? targetBucket : null)
                 .ownerId(currentUserId)
                 .objectKey(objectKey)
                 .url(url)
@@ -163,7 +188,10 @@ public class MediaService {
         }
         MediaFile file = findOrThrow(id);
         if (viewer.equals(file.getOwnerId())) return MediaFileResponse.from(file);
-        if (file.getPurpose() == MediaPurpose.POST) authorize(file, viewer);
+        if (file.getPurpose() == MediaPurpose.POST
+                || (file.getPurpose() == MediaPurpose.CHAT && file.getStorageBucket() != null)) {
+            authorize(file, viewer);
+        }
         return MediaFileResponse.anonymous(file);
     }
 
@@ -186,21 +214,40 @@ public class MediaService {
 
     public Content content(String id, String viewerId) {
         MediaFile file = findOrThrow(id);
-        if (file.getPurpose() != MediaPurpose.POST || privateBucket.isBlank() || !privateBucket.equals(file.getStorageBucket()))
+        if (!isPrivatePurpose(file.getPurpose()) || privateBucket.isBlank() || !privateBucket.equals(file.getStorageBucket()))
             throw new ResourceNotFoundException("Private media not found");
         authorize(file, viewerId);
         try { return new Content(objectStorageClient.getObject(file.getStorageBucket(),file.getObjectKey()),file.getContentType(),file.getSizeBytes()); }
         catch (Exception ex) { throw new com.socialapp.common.exception.ApiException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"Media is temporarily unavailable"); }
     }
 
+    private static boolean isPrivatePurpose(MediaPurpose purpose) {
+        return purpose == MediaPurpose.POST || purpose == MediaPurpose.CHAT;
+    }
+
     /**
-     * Every read asks post-service about the viewer's rights now, so a URL handed out earlier never keeps
-     * access after a Block, an unfriend or a removal. A Guest (no viewer) is asked about too: post-service
-     * grants it only media of PUBLIC Posts.
+     * Every read asks post-service (or chat-service for private CHAT media) about the viewer's rights now,
+     * so a URL handed out earlier never keeps access after a Block, an unfriend or a removal. A Guest (no viewer)
+     * is asked about too for POST media: post-service grants it only media of PUBLIC Posts.
      */
     private void authorize(MediaFile file,String viewerId) {
-        String viewer = viewerId == null || viewerId.isBlank() ? "" : viewerId;
+        String viewer = viewerId == null || viewerId.isBlank() ? "" : viewerId.trim();
         if (!viewer.isEmpty() && viewer.equals(file.getOwnerId())) return;
+        if (file.getPurpose() == MediaPurpose.CHAT) {
+            if (viewer.isEmpty() || chatAccess == null) {
+                throw new ResourceNotFoundException("Media not found");
+            }
+            boolean allowed;
+            try {
+                Map<String, Object> response = chatAccess.checkAccess(file.getId(), viewer);
+                allowed = response != null && Boolean.TRUE.equals(response.get("allowed"));
+            } catch (RuntimeException ex) {
+                log.warn("Chat media access verification failed for mediaId={}; failing closed", file.getId(), ex);
+                throw new ResourceNotFoundException("Media not found");
+            }
+            if (!allowed) throw new ResourceNotFoundException("Media not found");
+            return;
+        }
         boolean allowed;
         try { allowed = postAccess.canRead(file.getUrl(),file.getOwnerId(),viewer); }
         catch (RuntimeException ex) { throw new com.socialapp.common.exception.ApiException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"Media access could not be verified"); }
@@ -245,6 +292,53 @@ public class MediaService {
                 throw new BadRequestException(purpose + " image must be 10MB or smaller");
             }
         }
+        if (isImage) {
+            validateImageMagicBytes(file, contentType);
+        }
+    }
+
+    private void validateImageMagicBytes(MultipartFile file, String contentType) {
+        byte[] header = new byte[12];
+        int readTotal = 0;
+        try (InputStream in = file.getInputStream()) {
+            while (readTotal < header.length) {
+                int read = in.read(header, readTotal, header.length - readTotal);
+                if (read < 0) {
+                    break;
+                }
+                readTotal += read;
+            }
+        } catch (IOException ex) {
+            throw new BadRequestException("Could not inspect uploaded image content");
+        }
+        if (!matchesImageMagicBytes(header, readTotal, contentType)) {
+            throw new BadRequestException("File content does not match declared image type: " + contentType);
+        }
+    }
+
+    private static boolean matchesImageMagicBytes(byte[] bytes, int length, String contentType) {
+        return switch (contentType) {
+            case "image/png" -> length >= 8
+                    && (bytes[0] & 0xFF) == 0x89
+                    && bytes[1] == 0x50
+                    && bytes[2] == 0x4E
+                    && bytes[3] == 0x47
+                    && bytes[4] == 0x0D
+                    && bytes[5] == 0x0A
+                    && bytes[6] == 0x1A
+                    && bytes[7] == 0x0A;
+            case "image/jpeg" -> length >= 3
+                    && (bytes[0] & 0xFF) == 0xFF
+                    && (bytes[1] & 0xFF) == 0xD8
+                    && (bytes[2] & 0xFF) == 0xFF;
+            case "image/gif" -> length >= 6
+                    && bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == '8'
+                    && (bytes[4] == '7' || bytes[4] == '9') && bytes[5] == 'a';
+            case "image/webp" -> length >= 12
+                    && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+                    && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P';
+            default -> false;
+        };
     }
 
     private static byte[] readBytes(MultipartFile file) {
@@ -264,6 +358,20 @@ public class MediaService {
             case "video/mp4" -> "mp4";
             case "video/webm" -> "webm";
             case "video/quicktime" -> "mov";
+            case "audio/webm" -> "webm";
+            case "audio/ogg" -> "ogg";
+            case "audio/mpeg" -> "mp3";
+            case "audio/mp4" -> "m4a";
+            case "audio/wav", "audio/x-wav" -> "wav";
+            case "application/pdf" -> "pdf";
+            case "application/msword" -> "doc";
+            case "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx";
+            case "application/vnd.ms-excel" -> "xls";
+            case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> "xlsx";
+            case "application/vnd.ms-powerpoint" -> "ppt";
+            case "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> "pptx";
+            case "application/zip", "application/x-zip-compressed" -> "zip";
+            case "text/plain" -> "txt";
             default -> "bin";
         };
     }

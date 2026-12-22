@@ -18,13 +18,15 @@ import {
   type NormalizedPlaceAttributes,
   type PlaceAttributeGroup,
 } from "@/lib/place-attributes";
-import { businessStatusLabel } from "@/lib/place-search";
+import { businessStatusLabel, resolveVisiblePlaceCoverImageUrl } from "@/lib/place-search";
 import { dedupeById } from "@/lib/ui-guards";
 import { PlaceLocationMap } from "./place-location-map";
+import { ReviewCommunityRating } from "./review-community-rating";
+import { SecureImage } from "./secure-media";
 import { useSocial } from "./social-provider";
 import { Button } from "./ui/button";
 
-type Place = { name: string; businessStatus?: string; recordStatus?: string; location?: PlaceLocation | null };
+type Place = { name: string; businessStatus?: string; recordStatus?: string; location?: PlaceLocation | null; coverImageUrl?: string | null };
 type PlacePost = {
   id?: string;
   postId?: string;
@@ -32,6 +34,7 @@ type PlacePost = {
   accessMode?: "FULL" | "ANONYMOUS_READ_ONLY";
   author?: { id?: string; displayName?: string } | null;
   authorDisplay?: string;
+  review?: { authorScore?: number };
   permissions?: {
     canViewAuthor?: boolean;
     canReact?: boolean;
@@ -46,7 +49,7 @@ type AttributesFailure = { key: string; expanded: boolean };
 
 export function PlaceDetail({ id }: { id: string }) {
   const { session } = useSocial();
-  return <PlaceContent key={id + ":" + (session?.accountId ?? "")} id={id} guest={!session} />;
+  return <PlaceContent key={id + ":" + (session?.accountId ?? "")} id={id} guest={!session} currentAccountId={session?.accountId ?? ""} />;
 }
 
 function AttributeGroupCard({
@@ -123,10 +126,11 @@ function AttributeGroupCard({
   );
 }
 
-function PlaceContent({ id, guest }: { id: string; guest: boolean }) {
+function PlaceContent({ id, guest, currentAccountId }: { id: string; guest: boolean; currentAccountId: string }) {
   const [place, setPlace] = useState<Place | null>(null);
   const [placeError, setPlaceError] = useState<{ message: string; retryable: boolean } | null>(null);
   const [placeAttempt, setPlaceAttempt] = useState(0);
+  const [ratingAttempt, setRatingAttempt] = useState(0);
   const [reviews, setReviews] = useState<ReviewPage | null>(null);
   const [requestedPage, setRequestedPage] = useState(0);
   const [reviewsError, setReviewsError] = useState(false);
@@ -158,10 +162,10 @@ function PlaceContent({ id, guest }: { id: string; guest: boolean }) {
       }
     });
     void api.request<PlaceRating>(path + "/rating", options).then(value => {
-      if (!controller.signal.aborted) setRating(value);
+      if (!controller.signal.aborted) { setRating(value); setRatingError(false); }
     }).catch(() => { if (!controller.signal.aborted) setRatingError(true); });
     return () => controller.abort();
-  }, [path, guest, placeAttempt]);
+  }, [path, guest, placeAttempt, ratingAttempt]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -219,6 +223,7 @@ function PlaceContent({ id, guest }: { id: string; guest: boolean }) {
   const address = place.location?.address?.trim() ?? "";
   const statusLabel = businessStatusLabel(place.businessStatus);
   const permanentlyClosed = place.businessStatus === "PERMANENTLY_CLOSED" || place.businessStatus === "RELOCATED";
+  const coverUrl = resolveVisiblePlaceCoverImageUrl(place.coverImageUrl, !guest);
   const point = resolvePlacePoint(place.location);
   const attributes = attributesResult?.data ?? null;
   const isAttributesExpanded = attributesResult?.expanded ?? false;
@@ -241,6 +246,18 @@ function PlaceContent({ id, guest }: { id: string; guest: boolean }) {
   return (
     <section lang="vi" className="mx-auto grid w-full min-w-0 max-w-2xl gap-6">
       <header className="grid min-w-0 gap-3 border-b border-border pb-5">
+        {coverUrl && (
+          <div
+            data-testid="place-detail-cover"
+            className="relative h-52 sm:h-64 w-full overflow-hidden rounded-xl border border-border bg-muted/40"
+          >
+            {coverUrl.startsWith("/api/media/") ? (
+              <SecureImage src={coverUrl} alt={place.name} className="h-full w-full object-cover" />
+            ) : (
+              <img src={coverUrl} alt={place.name} className="h-full w-full object-cover" />
+            )}
+          </div>
+        )}
         <h1 id="place-name" className="min-w-0 text-2xl font-semibold leading-tight [overflow-wrap:anywhere] md:text-3xl">{place.name}</h1>
         {statusLabel && (
           <div
@@ -409,9 +426,15 @@ function PlaceContent({ id, guest }: { id: string; guest: boolean }) {
                     </div>
                   ) : post.author?.id ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                      <Link className="w-fit min-w-0 font-medium underline-offset-4 [overflow-wrap:anywhere] hover:underline" href={`/profile/${encodeURIComponent(post.author.id)}`}>
-                        {post.authorDisplay || post.author.displayName || post.author.id}
-                      </Link>
+                      {guest ? (
+                        <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
+                          {post.authorDisplay || post.author.displayName || post.author.id}
+                        </span>
+                      ) : (
+                        <Link className="w-fit min-w-0 font-medium underline-offset-4 [overflow-wrap:anywhere] hover:underline" href={`/profile/${encodeURIComponent(post.author.id)}`}>
+                          {post.authorDisplay || post.author.displayName || post.author.id}
+                        </Link>
+                      )}
                       {readOnlyInteraction && <span className="shrink-0 text-xs text-muted-foreground">Chỉ đọc</span>}
                     </div>
                   ) : (post.authorDisplay || post.author?.displayName) ? (
@@ -421,6 +444,22 @@ function PlaceContent({ id, guest }: { id: string; guest: boolean }) {
                     </div>
                   ) : null}
                   <p className="min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{post.content?.trim() || "Đánh giá có ảnh."}</p>
+                  {(post.postId ?? post.id) && (
+                    <ReviewCommunityRating
+                      reviewId={(post.postId ?? post.id)!}
+                      authorScore={post.review?.authorScore}
+                      placeId={id}
+                      placeName={place.name}
+                      placeScore={rating ? rating.rating : null}
+                      placeReviewCount={rating?.nReview}
+                      showPlaceScore={Boolean(rating)}
+                      own={Boolean(currentAccountId && post.author?.id === currentAccountId)}
+                      authenticated={!guest}
+                      canRate={!anonymous && !permanentlyClosed && post.permissions?.canRate !== false}
+                      placeClosed={permanentlyClosed}
+                      onRated={() => setRatingAttempt(value => value + 1)}
+                    />
+                  )}
                 </li>
               );
             })}

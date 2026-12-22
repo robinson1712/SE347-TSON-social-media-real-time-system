@@ -12,7 +12,8 @@ function useMediaSource(path: string): { url?: string; error?: string } {
   const [source, setSource] = useState<Source | null>(null);
   const protectedMedia = path.startsWith("/api/media/");
   useEffect(() => {
-    if (!protectedMedia || !api.getSession()) return;
+    // Guests load too: the backend decides per request (media of PUBLIC Posts only).
+    if (!protectedMedia) return;
     const controller = new AbortController();
     let active = true, objectUrl: string | undefined;
     const dispose = () => {

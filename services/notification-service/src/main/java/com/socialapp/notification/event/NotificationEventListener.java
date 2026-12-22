@@ -44,13 +44,16 @@ public class NotificationEventListener {
                     null, null, "Someone sent you a friend request");
         } else if ("ACCEPTED".equals(event.status())) {
             notify(key, event.requesterId(), event.targetUserId(), NotificationType.FRIEND_REQUEST,
-                    null, null, "Your friend request was accepted");
+                    "USER", event.targetUserId(), "Your friend request was accepted");
         }
     }
 
     /** Notifies the content owner and, for a reply, the author of the parent comment. */
     @KafkaListener(topics = KafkaTopics.COMMENT_CREATED, groupId = "${spring.kafka.consumer.group-id}")
     public void onCommentCreated(CommentCreatedEvent event) {
+        if ("POST".equalsIgnoreCase(event.targetType()) && !isBlank(event.commentId()) && !isBlank(event.targetId())) {
+            notificationService.rememberCommentPost(event.commentId(), event.targetId());
+        }
         String target = event.targetType() == null ? "content" : event.targetType().toLowerCase();
         notify("comment:" + event.commentId() + ":owner", event.targetOwnerId(), event.authorId(),
                 NotificationType.COMMENT, event.targetType(), event.targetId(), "Someone commented on your " + target);
@@ -67,22 +70,34 @@ public class NotificationEventListener {
         if (!event.addsReaction()) {
             return;
         }
+        String resolvedTargetType = event.targetType();
+        String resolvedTargetId = event.targetId();
+        if ("COMMENT".equalsIgnoreCase(event.targetType())) {
+            var parentPostId = notificationService.findPostIdForComment(event.targetId());
+            if (parentPostId.isPresent()) {
+                resolvedTargetType = "POST";
+                resolvedTargetId = parentPostId.get();
+            }
+        }
         String key = event.reactionId() != null ? "reaction:" + event.reactionId()
                 : "reaction:" + event.userId() + ":" + event.targetType() + ":" + event.targetId() + ":" + millis(event.occurredAt());
-        notify(key, event.targetOwnerId(), event.userId(), NotificationType.REACTION, event.targetType(), event.targetId(),
+        notify(key, event.targetOwnerId(), event.userId(), NotificationType.REACTION, resolvedTargetType, resolvedTargetId,
                 "Someone reacted to your " + (event.targetType() == null ? "content" : event.targetType().toLowerCase()));
     }
 
     @KafkaListener(topics = KafkaTopics.MESSAGE, groupId = "${spring.kafka.consumer.group-id}")
     public void onMessage(MessageEvent event) {
-        if (event.recipientId() == null) {
+        if (event == null || isBlank(event.recipientId()) || event.recipientId().equals(event.senderId())) {
             return;
         }
         String preview = event.preview();
         String truncated = (preview != null && preview.length() > MESSAGE_PREVIEW_MAX_LENGTH)
                 ? preview.substring(0, MESSAGE_PREVIEW_MAX_LENGTH) + "..."
                 : preview;
-        notify("message:" + event.messageId(), event.recipientId(), event.senderId(), NotificationType.MESSAGE,
+        String notificationId = isFanpageConversation(event.conversationId())
+                ? "message:" + event.messageId() + ":" + event.recipientId()
+                : "message:" + event.messageId();
+        notify(notificationId, event.recipientId(), event.senderId(), NotificationType.MESSAGE,
                 "CONVERSATION", event.conversationId(), "New message: " + truncated);
     }
 
@@ -163,6 +178,14 @@ public class NotificationEventListener {
         String shownActor = decision == NotificationAudience.Decision.ANONYMOUS ? null : actorId;
         notificationService.createAndPushOnce(eventId, recipientId, shownActor, type, targetType, targetId,
                 message, null, null);
+    }
+
+    private static boolean isFanpageConversation(String conversationId) {
+        return conversationId != null && conversationId.startsWith("dm-page:");
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     private static String millis(Instant at) {

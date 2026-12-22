@@ -48,7 +48,7 @@ class PostMigrationPostgresTest {
     void cleanDatabaseRunsBothMigrationsAndEnforcesConstraints() throws Exception {
         inSchema(schema -> {
             var flyway = flyway(schema, false);
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(11);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(13);
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             var seedJdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
             assertThat(seedJdbc.queryForList("select id from " + schema + ".categories order by id", String.class))
@@ -121,7 +121,7 @@ class PostMigrationPostgresTest {
                 tx.commit();
             }
             assertThatThrownBy(() -> flyway(schema, false).migrate()).isInstanceOf(FlywayException.class);
-            assertThat(flyway(schema, true).migrate().migrationsExecuted).isEqualTo(10);
+            assertThat(flyway(schema, true).migrate().migrationsExecuted).isEqualTo(12);
             assertThat(flyway(schema, false).migrate().migrationsExecuted).isZero();
 
             try (var factory = hibernate(schema, "validate"); var session = factory.openSession()) {
@@ -208,6 +208,37 @@ class PostMigrationPostgresTest {
                     assertThat(rows.next()).isTrue();
                     assertThat(rows.getInt(1)).isEqualTo(4);
                 }
+            }
+
+            // V12: the Hibernate-made legacy table has comment_count/reaction_count NOT NULL without a default.
+            // A place-linked REVIEW insert omits the counters, so it only succeeds once V12 has restored the defaults.
+            execute(schema, "insert into places(id, name, primary_category_id) values ('legacy-place', 'Legacy Cafe', 'cafe')");
+            execute(schema, "insert into posts(id,author_id,content,privacy,post_type,place_id,place_proposal_id,publish_status,published_at,edit_count,version,created_at,updated_at) "
+                    + "values ('legacy-review','author','Quiet place','PUBLIC','REVIEW','legacy-place',null,'PUBLISHED',now(),null,1,now(),now())");
+            var counters = new JdbcTemplate(new DriverManagerDataSource(url, user, password)).queryForMap(
+                    "select comment_count, reaction_count, share_count, pinned from " + schema + ".posts where id='legacy-review'");
+            assertThat(counters).containsEntry("comment_count", 0).containsEntry("reaction_count", 0)
+                    .containsEntry("share_count", 0).containsEntry("pinned", false);
+        });
+    }
+
+    @Test
+    void visiblePlaceCoverImageAllowsReadWhileArchivedPlaceDenies() throws Exception {
+        inSchema(schema -> {
+            flyway(schema, false).migrate();
+            String activeCover = "/api/media/place-active/content/media.jpg";
+            String archivedCover = "/api/media/place-archived/content/media.jpg";
+            execute(schema, """
+                    insert into places(id, name, primary_category_id, cover_image_url, business_status, record_status)
+                    values ('p-cover-active', 'Active Cafe', 'cafe', '/api/media/place-active/content/media.jpg', 'ACTIVE', 'ACTIVE'),
+                           ('p-cover-archived', 'Archived Cafe', 'cafe', '/api/media/place-archived/content/media.jpg', 'ACTIVE', 'ARCHIVED')
+                    """);
+            try (var factory = hibernate(schema, "validate"); var session = factory.openSession()) {
+                var repository = new JpaRepositoryFactory(session).getRepository(PostRepository.class);
+                var service = new PostService(repository, null, mock(UserServiceClient.class), null);
+                assertThat(service.canReadMedia(activeCover, "proposer", "other-user")).isTrue();
+                assertThat(service.canReadMedia(activeCover, "proposer", "")).isTrue();
+                assertThat(service.canReadMedia(archivedCover, "proposer", "other-user")).isFalse();
             }
         });
     }
@@ -416,7 +447,7 @@ class PostMigrationPostgresTest {
             execute(schema, "insert into place_proposals(id,proposer_id,name,primary_category_id,status,place_id) values ('p1','alice','Cafe','cafe','APPROVED','approved')");
             execute(schema, "insert into place_proposals(id,proposer_id,name,primary_category_id) values ('p2','bob','Cafe','cafe')");
             execute(schema, "insert into posts(id,author_id,privacy,post_type,place_proposal_id,publish_status,version,edit_count) values ('pending','bob','PUBLIC','SHARE','p2','PENDING_PLACE',1,0)");
-            assertThat(flyway(schema, false).migrate().migrationsExecuted).isEqualTo(7);
+            assertThat(flyway(schema, false).migrate().migrationsExecuted).isEqualTo(9);
             var jdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
             assertThat(jdbc.queryForList("select id || ':' || coalesce(source_proposal_id,'-') from " + schema + ".places order by id", String.class))
                     .containsExactly("approved:p1", "manual:-");
@@ -498,7 +529,7 @@ class PostMigrationPostgresTest {
                 session.persist(Post.builder().id("legacy").authorId("author").content("old post").privacy(Privacy.PUBLIC).build());
                 tx.commit();
             }
-            assertThat(flyway(schema, true).migrate().migrationsExecuted).isEqualTo(10);
+            assertThat(flyway(schema, true).migrate().migrationsExecuted).isEqualTo(12);
             var jdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
             String history = "select count(*) from " + schema + ".flyway_schema_history";
             int historyBefore = jdbc.queryForObject(history, Integer.class);

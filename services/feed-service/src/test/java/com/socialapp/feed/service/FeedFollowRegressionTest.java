@@ -93,13 +93,26 @@ class FeedFollowRegressionTest {
                         follows.stream().filter(f -> f.startsWith(id + ">")).map(f -> f.split(">")[1]).sorted().toList());
             }
         };
-        PostClient postService = (ids, viewerId) -> {
-            batchCalls.add(ids);
-            List<PostDto> readable = Arrays.stream(ids.split(","))
-                    .map(posts::get)
-                    .filter(post -> post != null && canView(post, viewerId))
-                    .toList();
-            return ApiResponse.success(readable);
+        PostClient postService = new PostClient() {
+            @Override
+            public ApiResponse<List<PostDto>> getBatch(String ids, String viewerId) {
+                batchCalls.add(ids);
+                List<PostDto> readable = Arrays.stream(ids.split(","))
+                        .map(posts::get)
+                        .filter(post -> post != null && canView(post, viewerId))
+                        .toList();
+                return ApiResponse.success(readable);
+            }
+
+            @Override
+            public List<String> getRecentPublicReviewIds(String viewerId, int limit) {
+                return List.of();
+            }
+
+            @Override
+            public ApiResponse<List<PostDto>> getRecentByAuthor(String authorId, String viewerId, int limit) {
+                return ApiResponse.success(List.of());
+            }
         };
         fanout = new FeedFanoutService(redis, mock(FanpageClient.class), users);
         feed = new FeedQueryService(redis, postService, users);

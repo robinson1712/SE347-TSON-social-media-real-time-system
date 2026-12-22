@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="VibeSocial">
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="#0c0d10" stroke="#3b3428" stroke-width="2"/>
+  <path d="M32 12C22.611 12 15 19.611 15 29c0 11.4 13.7 21.8 16.05 23.52a1.62 1.62 0 0 0 1.9 0C35.3 50.8 49 40.4 49 29c0-9.389-7.611-17-17-17Z" fill="#d6b685"/>
+  <circle cx="32" cy="28.5" r="7.2" fill="#0c0d10"/>
+  <circle cx="32" cy="28.5" r="2.6" fill="#f4f1ec"/>
+</svg>

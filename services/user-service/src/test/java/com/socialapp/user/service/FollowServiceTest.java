@@ -117,7 +117,7 @@ class FollowServiceTest {
     }
 
     @Test
-    void unfollow_existingFollow_deletesAndPublishesNoEvent() {
+    void unfollow_existingFollow_deletesAndPublishesUnfollowTopicOnly() {
         Follow existing = Follow.builder().id("f-1").followerId("user-1").followeeId("user-2").build();
         when(followRepository.findByFollowerIdAndFolloweeId("user-1", "user-2"))
                 .thenReturn(java.util.Optional.of(existing));
@@ -125,7 +125,11 @@ class FollowServiceTest {
         followService.unfollow("user-1", "user-2");
 
         verify(followRepository).delete(existing);
-        verify(kafkaTemplate, never()).send(any(String.class), any());
+        ArgumentCaptor<FollowEvent> captor = ArgumentCaptor.forClass(FollowEvent.class);
+        verify(kafkaTemplate).send(eq(FollowService.UNFOLLOW_TOPIC), captor.capture());
+        assertThat(captor.getValue().followerId()).isEqualTo("user-1");
+        assertThat(captor.getValue().followeeId()).isEqualTo("user-2");
+        verify(kafkaTemplate, never()).send(eq(KafkaTopics.FOLLOW), any());
     }
 
     @Test
@@ -163,23 +167,52 @@ class FollowServiceTest {
     }
 
     @Test
-    void autoFollowBothDirections_createsBothMissingFollowsWithoutEvents() {
+    void autoFollowBothDirections_createsBothMissingFollowsSilentlyWithoutSpuriousFollowEvents() {
         when(followRepository.existsByFollowerIdAndFolloweeId("user-1", "user-2")).thenReturn(false);
         when(followRepository.existsByFollowerIdAndFolloweeId("user-2", "user-1")).thenReturn(false);
 
         followService.autoFollowBothDirections("user-1", "user-2");
 
         verify(followRepository, org.mockito.Mockito.times(2)).save(any(Follow.class));
-        verify(kafkaTemplate, never()).send(any(String.class), any());
+        verify(kafkaTemplate, never()).send(eq(KafkaTopics.FOLLOW), any());
     }
 
     @Test
-    void autoFollowBothDirections_oneDirectionAlreadyExists_onlyCreatesMissingOne() {
+    void autoFollowBothDirections_oneDirectionAlreadyExists_onlyCreatesMissingOneSilently() {
         when(followRepository.existsByFollowerIdAndFolloweeId("user-1", "user-2")).thenReturn(true);
         when(followRepository.existsByFollowerIdAndFolloweeId("user-2", "user-1")).thenReturn(false);
 
         followService.autoFollowBothDirections("user-1", "user-2");
 
         verify(followRepository, org.mockito.Mockito.times(1)).save(any(Follow.class));
+        verify(kafkaTemplate, never()).send(eq(KafkaTopics.FOLLOW), any());
+    }
+
+    @Test
+    void listFollowing_returnsPaginatedProfilesWithDefaultSort() {
+        com.socialapp.user.repository.UserProfileRepository profiles =
+                mock(com.socialapp.user.repository.UserProfileRepository.class);
+        FollowService serviceWithProfiles = new FollowService(followRepository, blockRepository, profiles, kafkaTemplate);
+        org.springframework.data.domain.Pageable pageable = org.springframework.data.domain.PageRequest.of(0, 10);
+        Follow f1 = Follow.builder().followerId("user-1").followeeId("user-2").build();
+        ArgumentCaptor<org.springframework.data.domain.Pageable> pageableCaptor =
+                ArgumentCaptor.forClass(org.springframework.data.domain.Pageable.class);
+        when(followRepository.findActiveFollowing(eq("user-1"), pageableCaptor.capture()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(java.util.List.of(f1), pageable, 1));
+        com.socialapp.user.entity.UserProfile p2 = com.socialapp.user.entity.UserProfile.builder()
+                .id("user-2").fullName("User Two").createdAt(java.time.Instant.now()).updatedAt(java.time.Instant.now()).build();
+        when(profiles.findByIdIn(java.util.List.of("user-2"))).thenReturn(java.util.List.of(p2));
+
+        var response = serviceWithProfiles.listFollowing("user-1", pageable);
+
+        assertThat(pageableCaptor.getValue().getSort().getOrderFor("createdAt")).isNotNull();
+        assertThat(response.content()).extracting(com.socialapp.user.dto.UserProfileResponse::id)
+                .containsExactly("user-2");
+    }
+
+    @Test
+    void listFollowing_notAuthenticated_throwsUnauthorized() {
+        assertThatThrownBy(() -> followService.listFollowing(null, org.springframework.data.domain.PageRequest.of(0, 10)))
+                .isInstanceOf(UnauthorizedException.class);
     }
 }

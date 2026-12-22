@@ -62,7 +62,7 @@ async def run(browser):
     await poll(browser, "document.querySelector('#composerPlace')?.textContent.includes('Café từ SE347')", "selected Place is shown in the composer")
     fail("/api/posts")
     await click(browser, "#sendPostBtn")
-    await poll(browser, "document.querySelector('.toast')?.textContent.includes('Fixture: POST /api/posts failed') && !document.querySelector('#sendPostBtn').disabled", "post error is visible")
+    await poll(browser, "(() => { const t = document.querySelector('#composerSubmitError')?.textContent || ''; return t.includes('tạm gián đoạn') && !t.includes('Fixture: POST /api/posts failed') && !document.querySelector('#sendPostBtn').disabled; })()", "user-safe post error is visible")
     assert await browser.evaluate("document.querySelector('#shareTextInput').value === 'Fixture post draft'")
     await click(browser, "#sendPostBtn")
     await poll(browser, "document.querySelector('#shareTextInput').value === '' && [...document.querySelectorAll('[data-post-text]')].some(el => el.textContent.trim() === 'Fixture post draft')", "retry publishes draft")

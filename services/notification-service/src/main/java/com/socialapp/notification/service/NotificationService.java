@@ -14,15 +14,55 @@ import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class NotificationService {
 
+    private static final int MAX_COMMENT_POST_CACHE = 10_000;
+
     private final NotificationRepository notificationRepository;
     private final SimpMessagingTemplate messagingTemplate;
+
+    private final Map<String, String> commentToPostCache = Collections.synchronizedMap(
+            new LinkedHashMap<>(256, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                    return size() > MAX_COMMENT_POST_CACHE;
+                }
+            });
+
+    /** Records commentId -> postId when a comment arrives so later COMMENT reactions can deep-link to the Post. */
+    public void rememberCommentPost(String commentId, String postId) {
+        if (commentId != null && !commentId.isBlank() && postId != null && !postId.isBlank()) {
+            commentToPostCache.put(commentId.trim(), postId.trim());
+        }
+    }
+
+    /** Resolves parent postId for a comment from cache or stored comment notification, if available. */
+    public Optional<String> findPostIdForComment(String commentId) {
+        if (commentId == null || commentId.isBlank()) {
+            return Optional.empty();
+        }
+        String trimmed = commentId.trim();
+        String cached = commentToPostCache.get(trimmed);
+        if (cached != null) {
+            return Optional.of(cached);
+        }
+        return notificationRepository.findBySourceEventId("comment:" + trimmed + ":owner")
+                .filter(n -> "POST".equalsIgnoreCase(n.getTargetType())
+                        && n.getTargetId() != null && !n.getTargetId().isBlank())
+                .map(n -> {
+                    commentToPostCache.put(trimmed, n.getTargetId());
+                    return n.getTargetId();
+                });
+    }
 
     /**
      * Idempotent notification creation keyed by {@code sourceEventId}. Replayed or

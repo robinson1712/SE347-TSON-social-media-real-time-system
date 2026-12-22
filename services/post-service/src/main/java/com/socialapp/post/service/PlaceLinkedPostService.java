@@ -7,6 +7,7 @@ import com.socialapp.common.event.PostCreatedEvent;
 import com.socialapp.common.moderation.ProfanityFilter;
 import com.socialapp.common.security.CurrentUserContext;
 import com.socialapp.post.client.PostAccountClient;
+import com.socialapp.post.client.PostAuthorDisplayNameClient;
 import com.socialapp.post.client.PostMediaClient;
 import com.socialapp.post.client.PostRelationshipClient;
 import com.socialapp.post.dto.PlaceLinkedPostPayload;
@@ -38,6 +39,26 @@ public class PlaceLinkedPostService {
     private final ObjectMapper mapper;
     private final Clock clock;
     private final PlaceSummaryRepository summaries;
+    private PostAuthorDisplayNameClient authorDisplayNames;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAuthorDisplayNames(PostAuthorDisplayNameClient authorDisplayNames) {
+        this.authorDisplayNames = authorDisplayNames;
+    }
+
+    private String resolveDisplayName(String authorId) {
+        if (authorDisplayNames == null || authorId == null || authorId.isBlank()) {
+            return null;
+        }
+        try {
+            Map<String, String> fetched = authorDisplayNames.getDisplayNames(authorId.trim());
+            if (fetched == null) return null;
+            String name = fetched.get(authorId.trim());
+            return (name != null && !name.isBlank()) ? name.trim() : null;
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     public PlaceLinkedPostService(PlaceLinkedPostRepository posts, PostMediaClient media, PostAccountClient accounts,
@@ -208,7 +229,7 @@ public class PlaceLinkedPostService {
             updated.put("privacy", "PUBLIC");
             updated.put("version", nextVersion);
         }
-        JsonNode json = fullView(updated, id, actor, false);
+        JsonNode json = fullView(updated, id, actor, false, false);
         posts.remember(actor, "UPDATE_POST_VISIBILITY", key, hash, 200, json.toString());
         return json;
     }
@@ -277,11 +298,11 @@ public class PlaceLinkedPostService {
                     mayRate = "REVIEW".equals(row.get("post_type"));
                 }
             }
-            return fullView(row, id, viewer, mayRate);
+            return fullView(row, id, viewer, mayRate, true);
         });
     }
 
-    private JsonNode fullView(Map<String, Object> row, String id, String viewer, boolean mayRate) {
+    private JsonNode fullView(Map<String, Object> row, String id, String viewer, boolean mayRate, boolean enrichAuthorDisplayName) {
         var result = new LinkedHashMap<String, Object>();
         result.put("postId", id);
         result.put("postType", row.get("post_type"));
@@ -291,7 +312,16 @@ public class PlaceLinkedPostService {
         result.put("publishedAt", ((java.sql.Timestamp) row.get("published_at")).toInstant().toString());
         result.put("version", ((Number) row.get("version")).longValue());
         result.put("accessMode", "FULL");
-        result.put("author", Map.of("id", row.get("author_id")));
+        String authorId = (String) row.get("author_id");
+        var author = new LinkedHashMap<String, Object>();
+        author.put("id", authorId);
+        if (enrichAuthorDisplayName && !"PROMOTION".equals(row.get("post_type"))) {
+            String displayName = resolveDisplayName(authorId);
+            if (displayName != null) {
+                author.put("displayName", displayName);
+            }
+        }
+        result.put("author", author);
         if (row.get("content") != null) result.put("content", row.get("content"));
         result.put("mediaUrls", posts.mediaUrls(id));
         boolean authenticated = viewer != null && !viewer.isBlank();

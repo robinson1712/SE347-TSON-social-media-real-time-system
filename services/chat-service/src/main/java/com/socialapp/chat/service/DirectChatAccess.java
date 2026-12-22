@@ -65,6 +65,23 @@ public class DirectChatAccess {
         return relationship;
     }
 
+    /**
+     * Checks whether a personal user has read receipts enabled. Fails safe to {@code true}
+     * (the default UserProfile preference) when user-service is unreachable so chat reading never breaks.
+     */
+    public boolean isReadReceiptsEnabled(String userId) {
+        if (userId == null || userId.isBlank()) {
+            return true;
+        }
+        try {
+            ChatRelationshipClient.ReadReceipts response = relationships.readReceipts(userId);
+            return response == null || response.readReceiptsEnabled();
+        } catch (RuntimeException failure) {
+            log.warn("Could not check readReceiptsEnabled for {}: {}", userId, failure.toString());
+            return true;
+        }
+    }
+
     /** A personal 1–1 conversation may be opened by friends, or after a chat request was accepted. */
     public void requireCanOpenPersonal(String userA, String userB) {
         ChatRelationshipClient.Relationship relationship = requireNotBlocked(userA, userB);
@@ -152,6 +169,28 @@ public class DirectChatAccess {
      * managers of a Fanpage participant. If the managers cannot be looked up the message is still
      * stored and they read it on their next reload; nobody outside the current list is ever added.
      */
+    public List<String> fanpageManagers(String fanpageId) {
+        if (fanpageId == null || fanpageId.isBlank()) {
+            return List.of();
+        }
+        try {
+            List<String> managers = fanpages.chatManagers(fanpageId);
+            if (managers == null || managers.isEmpty()) {
+                return List.of();
+            }
+            Set<String> unique = new LinkedHashSet<>();
+            for (String managerId : managers) {
+                if (managerId != null && !managerId.isBlank()) {
+                    unique.add(managerId.trim());
+                }
+            }
+            return new ArrayList<>(unique);
+        } catch (RuntimeException failure) {
+            log.warn("Could not look up the managers of Fanpage {}: {}", fanpageId, failure.toString());
+            return List.of();
+        }
+    }
+
     public List<String> deliveryTargets(Conversation conversation) {
         String fanpageId = conversation.getFanpageId();
         Set<String> targets = new LinkedHashSet<>();
@@ -161,14 +200,7 @@ public class DirectChatAccess {
             }
         }
         if (fanpageId != null && conversation.getParticipantIds().contains(fanpageId)) {
-            try {
-                List<String> managers = fanpages.chatManagers(fanpageId);
-                if (managers != null) {
-                    targets.addAll(managers);
-                }
-            } catch (RuntimeException failure) {
-                log.warn("Could not look up the managers of Fanpage {}: {}", fanpageId, failure.toString());
-            }
+            targets.addAll(fanpageManagers(fanpageId));
         }
         return new ArrayList<>(targets);
     }

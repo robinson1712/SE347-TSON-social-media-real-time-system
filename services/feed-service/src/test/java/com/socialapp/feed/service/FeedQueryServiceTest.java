@@ -229,6 +229,37 @@ class FeedQueryServiceTest {
     }
 
     @Test
+    void getFeed_whenAllPostsAreOlderThanSevenDaysAndUnseen_neverReturnsEmptyAndKeepsNewerFirst() {
+        Instant now = Instant.now();
+        PostDto older = post("older-15d", now.minus(15, ChronoUnit.DAYS), 0, 0);
+        PostDto newer = post("newer-9d", now.minus(9, ChronoUnit.DAYS), 0, 0);
+        mockPool(List.of("older-15d", "newer-9d"));
+        mockPosts(List.of(older, newer));
+        mockSeen("user1", Set.of());
+
+        List<PostDto> result = feedQueryService.getFeed("user1", 0, 10);
+
+        assertThat(result).extracting(PostDto::id).containsExactly("newer-9d", "older-15d");
+    }
+
+    @Test
+    void getFeed_whenAllPostsAreOlderThanSevenDaysAndSomeAreSeen_keepsUnseenPostsAndPagination() {
+        Instant now = Instant.now();
+        PostDto seenOld = post("seen-9d", now.minus(9, ChronoUnit.DAYS), 0, 0);
+        PostDto unseenMid = post("unseen-10d", now.minus(10, ChronoUnit.DAYS), 0, 0);
+        PostDto unseenOlder = post("unseen-12d", now.minus(12, ChronoUnit.DAYS), 0, 0);
+        mockPool(List.of("seen-9d", "unseen-10d", "unseen-12d"));
+        mockPosts(List.of(seenOld, unseenMid, unseenOlder));
+        mockSeen("user1", Set.of("seen-9d"));
+
+        List<PostDto> page0 = feedQueryService.getFeed("user1", 0, 2);
+        List<PostDto> page1 = feedQueryService.getFeed("user1", 1, 2);
+
+        assertThat(page0).extracting(PostDto::id).containsExactly("unseen-10d", "unseen-12d");
+        assertThat(page1).extracting(PostDto::id).containsExactly("seen-9d");
+    }
+
+    @Test
     void getFeed_seenPostOlderThanSevenDays_isNotFloppedJustDeprioritized() {
         Instant now = Instant.now();
         PostDto staleButSeen = post("stale", now.minus(8, ChronoUnit.DAYS), 0, 0);

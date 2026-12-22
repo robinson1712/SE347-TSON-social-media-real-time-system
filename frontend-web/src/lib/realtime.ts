@@ -36,6 +36,7 @@ export function parseFrames(input: string): { frames: Frame[]; rest: string } {
 type Options = {
   url: () => string;
   accessToken: () => string;
+  prepareToken?: () => Promise<void>;
   destination: string;
   onMessage: (message: unknown) => void;
   /** Further destinations on the same connection, each with its own handler. */
@@ -68,52 +69,60 @@ export class StompConnection {
     clearTimeout(this.retry);
     this.pending = new Promise<void>((resolve, reject) => { this.resolve = resolve; this.reject = reject; });
     const pending = this.pending;
-    const url = this.options.url();
-    let socket: WebSocket;
-    try { socket = new WebSocket(url, ["v12.stomp", "v11.stomp", "v10.stomp", `auth.${this.options.accessToken()}`]); }
-    catch (error) { this.failed(error instanceof Error ? error.message : "Không mở được chat."); return pending; }
-    this.socket = socket;
-    this.buffer = "";
-    this.timeout = setTimeout(() => { if (this.socket === socket && !this.connected) socket.close(); }, 10_000);
-    socket.onopen = () => {
-      if (this.socket !== socket) return;
-      socket.send(encodeFrame("CONNECT", { "accept-version": "1.2", host: new URL(url).hostname, "heart-beat": "10000,10000" }));
-    };
-    socket.onmessage = event => {
-      if (this.socket !== socket || this.stopped) return;
-      try {
-        if (typeof event.data !== "string") throw new Error("STOMP yêu cầu text frame.");
-        this.buffer += event.data;
-        if (this.buffer.length > 262_144) throw new Error("STOMP frame vượt giới hạn.");
-        const { frames, rest } = parseFrames(this.buffer);
-        this.buffer = rest;
-        for (const frame of frames) {
-          if (frame.command === "CONNECTED") {
-            clearTimeout(this.timeout);
-            this.connected = true;
-            this.handlers().forEach(([destination], index) => {
-              socket.send(encodeFrame("SUBSCRIBE", { id: index ? `user-events-${index}` : "user-events", destination, ack: "auto" }));
-            });
-            const heartbeat = Number(frame.headers["heart-beat"]?.split(",")[1] || 0);
-            if (heartbeat > 0) this.heartbeat = setInterval(() => { if (socket.readyState === WebSocket.OPEN) socket.send("\n"); }, Math.max(10_000, heartbeat));
-            this.resolve?.(); this.pending = null; this.resolve = undefined; this.reject = undefined;
-            this.options.onStatus?.(true);
-          } else if (frame.command === "MESSAGE") {
-            const handlers = this.handlers();
-            const index = handlers.findIndex(([destination], position) =>
-              frame.headers.subscription ? frame.headers.subscription === (position ? `user-events-${position}` : "user-events") : frame.headers.destination === destination);
-            (handlers[index]?.[1] ?? this.options.onMessage)(JSON.parse(frame.body));
-          } else if (frame.command === "ERROR") {
-            throw new Error(frame.headers.message || frame.body || "Backend từ chối thao tác realtime.");
+    const openSocket = () => {
+      if (this.stopped || this.pending !== pending) return;
+      const url = this.options.url();
+      let socket: WebSocket;
+      try { socket = new WebSocket(url, ["v12.stomp", "v11.stomp", "v10.stomp", `auth.${this.options.accessToken()}`]); }
+      catch (error) { this.failed(error instanceof Error ? error.message : "Không mở được chat."); return; }
+      this.socket = socket;
+      this.buffer = "";
+      this.timeout = setTimeout(() => { if (this.socket === socket && !this.connected) socket.close(); }, 10_000);
+      socket.onopen = () => {
+        if (this.socket !== socket) return;
+        socket.send(encodeFrame("CONNECT", { "accept-version": "1.2", host: new URL(url).hostname, "heart-beat": "10000,10000" }));
+      };
+      socket.onmessage = event => {
+        if (this.socket !== socket || this.stopped) return;
+        try {
+          if (typeof event.data !== "string") throw new Error("STOMP yêu cầu text frame.");
+          this.buffer += event.data;
+          if (this.buffer.length > 262_144) throw new Error("STOMP frame vượt giới hạn.");
+          const { frames, rest } = parseFrames(this.buffer);
+          this.buffer = rest;
+          for (const frame of frames) {
+            if (frame.command === "CONNECTED") {
+              clearTimeout(this.timeout);
+              this.connected = true;
+              this.handlers().forEach(([destination], index) => {
+                socket.send(encodeFrame("SUBSCRIBE", { id: index ? `user-events-${index}` : "user-events", destination, ack: "auto" }));
+              });
+              const heartbeat = Number(frame.headers["heart-beat"]?.split(",")[1] || 0);
+              if (heartbeat > 0) this.heartbeat = setInterval(() => { if (socket.readyState === WebSocket.OPEN) socket.send("\n"); }, Math.max(10_000, heartbeat));
+              this.resolve?.(); this.pending = null; this.resolve = undefined; this.reject = undefined;
+              this.options.onStatus?.(true);
+            } else if (frame.command === "MESSAGE") {
+              const handlers = this.handlers();
+              const index = handlers.findIndex(([destination], position) =>
+                frame.headers.subscription ? frame.headers.subscription === (position ? `user-events-${position}` : "user-events") : frame.headers.destination === destination);
+              (handlers[index]?.[1] ?? this.options.onMessage)(JSON.parse(frame.body));
+            } else if (frame.command === "ERROR") {
+              throw new Error(frame.headers.message || frame.body || "Backend từ chối thao tác realtime.");
+            }
           }
+        } catch (error) {
+          this.options.onError?.(error instanceof Error ? error.message : "Lỗi realtime.");
+          socket.close();
         }
-      } catch (error) {
-        this.options.onError?.(error instanceof Error ? error.message : "Lỗi realtime.");
-        socket.close();
-      }
+      };
+      socket.onerror = () => { /* Close carries the single reconnect/error transition. */ };
+      socket.onclose = () => { if (this.socket === socket) this.failed("Realtime mất kết nối. Đang thử kết nối lại."); };
     };
-    socket.onerror = () => { /* Close carries the single reconnect/error transition. */ };
-    socket.onclose = () => { if (this.socket === socket) this.failed("Realtime mất kết nối. Đang thử kết nối lại."); };
+    if (this.options.prepareToken) {
+      void Promise.resolve().then(() => this.options.prepareToken!()).catch(() => {}).then(openSocket);
+    } else {
+      openSocket();
+    }
     return pending;
   }
   private failed(message: string) {

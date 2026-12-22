@@ -12,11 +12,13 @@ import {
 } from "react";
 import { useSocial } from "@/components/social-provider";
 import { Card as AntCard } from "antd";
-import { canViewPostByRelationship, isAcceptedFriend, isBlockedRelation } from "@/lib/relationships";
-import { savedListErrorMessage, selectVisibleSavedPosts } from "@/lib/saved-posts";
+import { canViewPostByRelationship, isAcceptedFriend, isBlockedRelation, isRequestAlreadyHandled } from "@/lib/relationships";
+import { matchesSavedPostQuery, savedListErrorMessage, selectVisibleSavedPosts } from "@/lib/saved-posts";
 import { chatRequestSender, pendingRequestFrom, pendingRequestTo, type ChatRequestView } from "@/lib/chat-requests";
 import { motion, useAnimationControls } from "motion/react";
 import { PostCard } from "@/components/post-card";
+import { LoadError } from "@/components/load-error";
+import { SecureImage, SecureVideo } from "@/components/secure-media";
 import { ChangePasswordForm } from "@/components/change-password-form";
 import { MediaGrid } from "@/components/viewers";
 import { Button } from "@/components/ui/button";
@@ -30,7 +32,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { assetUrl } from "@/lib/adapters";
-import { ApiError } from "@/lib/api-client";
+import { ApiError, SessionChangedError } from "@/lib/api-client";
+import type { LoadRegion } from "@/lib/load-state";
+import { userSafeError } from "@/lib/ui-error";
 import { resolveChatTarget } from "@/lib/ui-guards";
 import type { Person } from "@/lib/types";
 
@@ -43,6 +47,7 @@ const matches = (text: string, query: string) =>
 function useAsyncAction() {
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
+  const [stale, setStale] = useState(false);
   const pendingRef = useRef(false);
   const activeToken = useRef(0);
   const run = useCallback(async (key: string, action: () => Promise<unknown>, options?: { replace?: boolean }) => {
@@ -51,10 +56,12 @@ function useAsyncAction() {
     pendingRef.current = true;
     setPending(key);
     setError("");
+    setStale(false);
     try { await action(); }
     catch (cause) {
       if (activeToken.current === token) {
-        setError(cause instanceof Error ? cause.message : "Please try again.");
+        setStale(isRequestAlreadyHandled(cause));
+        setError(userSafeError(cause, "Vui lòng thử lại."));
       }
     }
     finally {
@@ -64,11 +71,117 @@ function useAsyncAction() {
       }
     }
   }, []);
-  return { pending, error, run };
+  const dismiss = useCallback(() => { setError(""); setStale(false); }, []);
+  return { pending, error, stale, dismiss, run };
 }
 
-function ActionFeedback({ pending, error }: { pending: string; error: string }) {
-  return error ? <p role="alert">{error}</p> : pending ? <p role="status">Working…</p> : null;
+function ActionFeedback({ pending, error, stale, onRefresh }: {
+  pending: string;
+  error: string;
+  stale?: boolean;
+  onRefresh?: () => void;
+}) {
+  if (error) {
+    return (
+      <div
+        role="alert"
+        className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-destructive/25 bg-destructive/10 px-3 py-1.5 text-xs font-medium text-destructive"
+      >
+        <p className="m-0">{error}</p>
+        {stale && onRefresh && (
+          <Button type="button" variant="outline" size="sm" data-action="refresh-requests" onClick={onRefresh}>
+            Cập nhật danh sách
+          </Button>
+        )}
+      </div>
+    );
+  }
+  return pending ? <p role="status">Đang xử lý…</p> : null;
+}
+
+/** Unfriend confirmation for the friends list; prevents accidental unfriending. */
+function UnfriendConfirmDialog({
+  person,
+  open,
+  trigger,
+  onClose,
+}: {
+  person: Person;
+  open: boolean;
+  trigger: HTMLElement | null;
+  onClose: () => void;
+}) {
+  const { removeFriend } = useSocial();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const busy = useRef(false);
+
+  function close() {
+    setError("");
+    onClose();
+  }
+
+  async function confirm() {
+    if (busy.current) return;
+    busy.current = true;
+    setPending(true);
+    setError("");
+    try {
+      await removeFriend(person.id, true);
+      onClose();
+    } catch (cause) {
+      if (cause instanceof SessionChangedError) onClose();
+      else setError(userSafeError(cause, "Không thể hủy kết bạn lúc này. Vui lòng thử lại."));
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next && !busy.current) close(); }}>
+      <DialogContent
+        className="platform-dialog"
+        data-testid="friends-unfriend-dialog"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          const target = trigger?.isConnected
+            ? trigger
+            : document.querySelector<HTMLElement>("[data-search]");
+          target?.focus();
+        }}
+      >
+        <DialogHeader className="dialog-heading">
+          <DialogTitle>{`Hủy kết bạn với ${person.name}?`}</DialogTitle>
+        </DialogHeader>
+        <DialogDescription>
+          Bài viết ở chế độ Bạn bè của người này sẽ không còn hiển thị trên trang cá nhân sau khi xác nhận. Bạn vẫn gửi lại lời mời kết bạn được sau đó.
+        </DialogDescription>
+        {error && <p className="relationship-error" role="alert">{error}</p>}
+        <div className="dialog-actions">
+          <Button type="button" className="secondary-btn h-auto" disabled={pending} onClick={close}>
+            Giữ nguyên
+          </Button>
+          <Button
+            type="button"
+            className="danger-btn h-auto"
+            data-action="confirm-unfriend"
+            disabled={pending}
+            onClick={() => void confirm()}
+          >
+            Hủy kết bạn
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+async function openThreadQuietly(open: (key: string) => Promise<unknown>, key: string) {
+  try { await open(key); }
+  catch (failure) {
+    if ((failure as { code?: unknown } | null)?.code === "BLOCKED") throw failure;
+  }
 }
 
 function Screen({ children }: { children: ReactNode }) {
@@ -258,7 +371,12 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
     decideChatRequest,
     setToast,
     loading,
+    loadStates,
+    regionStatus,
+    retryRegion,
   } = useSocial();
+  const conversationsStatus = regionStatus?.("conversations") ?? "ready";
+  const historyStatus = name ? (regionStatus?.(`chat:${name}`) ?? "ready") : "ready";
   const action = useAsyncAction();
   const { run } = action;
   const [query, setQuery] = useState("");
@@ -304,7 +422,7 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
     // Wait for the first data load so pageContacts and existing conversations are hydrated first.
     if (loading) return;
     void run("conversation", async () => {
-      await openConversation(name);
+      await openThreadQuietly(openConversation, name);
     }, { replace: true });
   }, [name, self.id, loading, openConversation, run]);
   useEffect(() => {
@@ -388,7 +506,19 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
               </Link>
             );
           })}
-          {!visible.length && <NoMatches />}
+          {conversationsStatus === "error" && (
+            <LoadError
+              testId="conversations-load-error"
+              message="Chưa tải được danh sách cuộc trò chuyện."
+              hint={visible.length ? "Đang hiển thị dữ liệu đã tải trước đó." : undefined}
+              retrying={Boolean(loadStates?.conversations?.retrying)}
+              onRetry={() => void retryRegion?.("conversations")}
+            />
+          )}
+          {!visible.length && conversationsStatus === "loading" && (
+            <p className="muted" role="status">Đang tải…</p>
+          )}
+          {!visible.length && conversationsStatus === "ready" && <NoMatches />}
           <section className="chat-requests" aria-label="Message requests" data-testid="chat-requests">
             <h2 className="chat-requests-title">
               Message requests
@@ -519,14 +649,70 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
                 aria-live="polite"
                 aria-relevant="additions text"
               >
+                {historyStatus === "error" && (
+                  <LoadError
+                    testId="chat-history-error"
+                    message="Chưa tải được lịch sử tin nhắn."
+                    hint={chat?.messages.length ? "Đang hiển thị dữ liệu đã tải trước đó." : undefined}
+                    retrying={Boolean(loadStates?.[`chat:${name}`]?.retrying)}
+                    onRetry={() => void openThreadQuietly(openConversation, name)}
+                  />
+                )}
                 {chat?.messages.length ? (
-                  chat.messages.map((message, index) => (
+                  chat.messages.map((message, index) => {
+                    const mediaUrl = message.mediaUrl?.trim();
+                    const isVideoAttachment = Boolean(mediaUrl && /\.(mp4|webm|mov|m4v)(?:$|[?#])/i.test(mediaUrl));
+                    const isImageAttachment = Boolean(mediaUrl && /\.(png|jpe?g|gif|webp|avif|bmp)(?:$|[?#])/i.test(mediaUrl));
+                    const attachmentFileName = mediaUrl
+                      ? (() => {
+                          try {
+                            return decodeURIComponent(mediaUrl.split("/").at(-1)?.split("?")[0] || "Tệp đính kèm");
+                          } catch {
+                            return "Tệp đính kèm";
+                          }
+                        })()
+                      : "";
+                    const isSeenByPeer = Boolean(
+                      message.own &&
+                      !message.pending &&
+                      Array.isArray(message.readBy) &&
+                      message.readBy.some((readerId) => readerId && readerId !== self.id),
+                    );
+                    const ownStatusLabel = message.pending
+                      ? "You · sending…"
+                      : isSeenByPeer
+                        ? "You · seen"
+                        : "You · sent";
+                    return (
                     <div
                       key={message.id || index}
                       className={`message-bubble${message.own ? " outgoing" : ""}${message.sharedPost ? " shared-post-message" : ""}`}
                       data-testid={message.sharedPost ? "shared-post-message" : undefined}
                     >
                       <MessageText text={message.text} />
+                      {mediaUrl && (
+                        <div className="message-media mt-1.5" data-testid="message-media-attachment">
+                          {isImageAttachment ? (
+                            <SecureImage
+                              src={mediaUrl}
+                              alt={attachmentFileName}
+                              className="max-h-64 max-w-full rounded-xl object-cover"
+                            />
+                          ) : isVideoAttachment ? (
+                            <SecureVideo
+                              src={mediaUrl}
+                              controls
+                              playsInline
+                              preload="metadata"
+                              className="max-h-64 max-w-full rounded-xl"
+                            />
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-xs font-medium">
+                              📎 {attachmentFileName}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       {message.sharedPost && (
                         <Link
                           className="shared-post-link"
@@ -541,11 +727,14 @@ export function MessagesScreen({ name = "" }: { name?: string }) {
                       )}
                       <span>
                         {message.own
-                          ? "You · sent"
+                          ? ownStatusLabel
                           : person.name}
                       </span>
                     </div>
-                  ))
+                    );
+                  })
+                ) : historyStatus === "error" ? null : historyStatus === "loading" ? (
+                  <p className="muted" role="status">Đang tải…</p>
                 ) : (
                   <Empty title="Say hello">
                     Your first message starts here.
@@ -705,15 +894,18 @@ export function FriendsScreen({ filter = "all" }: { filter?: string }) {
     declineFriend,
     requestFriend,
     cancelFriendRequest,
-    removeFriend,
     blockUser,
     unblockUser,
     searchPeople,
     toggleFollow,
+    loadStates,
+    regionStatus,
+    retryRegion,
   } = useSocial();
   const action = useAsyncAction();
   const { run } = action;
   const [query, setQuery] = useState("");
+  const [unfriendTarget, setUnfriendTarget] = useState<{ person: Person; trigger: HTMLElement; open: boolean } | null>(null);
   const selected = ["all", "requests", "suggestions", "following", "blocked"].includes(
     filter,
   )
@@ -734,11 +926,36 @@ export function FriendsScreen({ filter = "all" }: { filter?: string }) {
   const visible = list.filter((person) =>
     matches(`${person.name} ${person.location}`, query),
   );
+  const [searchFailure, setSearchFailure] = useState("");
+  const [searchedOk, setSearchedOk] = useState("");
+  const [searchRetrying, setSearchRetrying] = useState(false);
+  const searchSeq = useRef(0);
+  const runSearch = useCallback(async (keyword: string) => {
+    const seq = ++searchSeq.current;
+    try {
+      await searchPeople(keyword, { quiet: true });
+      if (seq === searchSeq.current) { setSearchFailure(""); setSearchedOk(keyword.trim()); }
+    } catch {
+      if (seq === searchSeq.current) setSearchFailure(keyword.trim());
+    }
+  }, [searchPeople]);
   useEffect(() => {
     if (!query.trim()) return;
-    const timer = setTimeout(() => { void searchPeople(query).catch(() => {}); }, 300);
+    const timer = setTimeout(() => { void runSearch(query); }, 300);
     return () => clearTimeout(timer);
-  }, [query, searchPeople]);
+  }, [query, runSearch]);
+  const regionKey: LoadRegion | null = selected === "all" ? "friends" : selected === "requests" ? "requests" : selected === "suggestions" ? "suggestions" : null;
+  const searching = selected === "suggestions" && !!query.trim();
+  const regionState = regionKey && !searching ? (regionStatus?.(regionKey) ?? "ready") : "ready";
+  const searchFailed = searching && searchFailure === query.trim();
+  const regionFailed = regionState === "error";
+  const searchPending = searching && !searchFailed && searchedOk !== query.trim();
+  const listReady = regionState === "ready" && !searchFailed && !searchPending;
+  const regionErrorCopy: Record<"friends" | "requests" | "suggestions", string> = {
+    friends: "Chưa tải được danh sách bạn bè.",
+    requests: "Chưa tải được lời mời kết bạn.",
+    suggestions: "Chưa tải được gợi ý kết bạn.",
+  };
 
   return (
     <Screen>
@@ -755,7 +972,10 @@ export function FriendsScreen({ filter = "all" }: { filter?: string }) {
         ]}
       />
       <Search label="Search people" value={query} onChange={setQuery} />
-      <ActionFeedback {...action} />
+      <ActionFeedback
+        {...action}
+        onRefresh={() => { action.dismiss(); void retryRegion?.("requests"); }}
+      />
       {selected === "following" && <p className="muted">Following among loaded profiles. Following alone does not grant Friends access.</p>}
       {selected === "blocked" && <p className="muted">Blocked accounts cannot friend or follow you. Historical comments, reactions and ratings remain intact.</p>}
       <div className="person-list">
@@ -765,7 +985,7 @@ export function FriendsScreen({ filter = "all" }: { filter?: string }) {
           const isFollowing = following.includes(person.id);
           return (
           <div key={person.id} data-search-item>
-            <article className="person-row" data-person-id={person.id} data-relationship-status={blocked.includes(person.id) ? "BLOCKED" : isFriend ? "FRIENDS" : isPendingSent ? "PENDING_SENT" : requests.includes(person.id) ? "PENDING_RECEIVED" : "NONE"}>
+            <article className="person-row friend-row" data-person-id={person.id} data-relationship-status={blocked.includes(person.id) ? "BLOCKED" : isFriend ? "FRIENDS" : isPendingSent ? "PENDING_SENT" : requests.includes(person.id) ? "PENDING_RECEIVED" : "NONE"}>
               <Link
                 href={path("profile", person.id)}
                 aria-label={`View ${person.name} profile`}
@@ -828,7 +1048,7 @@ export function FriendsScreen({ filter = "all" }: { filter?: string }) {
                       data-value={person.id}
                       className="secondary-btn h-auto"
                       disabled={!!action.pending}
-                      onClick={() => void run("remove", () => removeFriend(person.id))}
+                      onClick={(event) => setUnfriendTarget({ person, trigger: event.currentTarget, open: true })}
                     >
                       Unfriend
                     </Button>
@@ -886,7 +1106,30 @@ export function FriendsScreen({ filter = "all" }: { filter?: string }) {
           </div>
           );
         })}
-        {!visible.length &&
+        {regionFailed && regionKey && (
+          <LoadError
+            testId="friends-load-error"
+            message={regionErrorCopy[regionKey as "friends" | "requests" | "suggestions"]}
+            hint={visible.length ? "Đang hiển thị dữ liệu đã tải trước đó." : undefined}
+            retrying={Boolean(loadStates?.[regionKey]?.retrying)}
+            onRetry={() => void retryRegion?.(regionKey)}
+          />
+        )}
+        {searchFailed && (
+          <LoadError
+            testId="friends-search-error"
+            message="Chưa tìm được người theo từ khóa này."
+            retrying={searchRetrying}
+            onRetry={() => {
+              setSearchRetrying(true);
+              void runSearch(query).finally(() => setSearchRetrying(false));
+            }}
+          />
+        )}
+        {!visible.length && (regionState === "loading" || (regionState === "ready" && searchPending)) && (
+          <p className="muted" role="status">Đang tải…</p>
+        )}
+        {!visible.length && listReady &&
           (list.length || query.trim() ? (
             <NoMatches />
           ) : (
@@ -908,22 +1151,37 @@ export function FriendsScreen({ filter = "all" }: { filter?: string }) {
       <Link className="text-link" href={path("friends", "suggestions")}>
         Discover people →
       </Link>
+      {unfriendTarget && (
+        <UnfriendConfirmDialog
+          person={unfriendTarget.person}
+          open={unfriendTarget.open}
+          trigger={unfriendTarget.trigger}
+          onClose={() => setUnfriendTarget((current) => current && { ...current, open: false })}
+        />
+      )}
     </Screen>
   );
 }
 
 export function NotificationsScreen() {
-  const { notifications, readNotifications, people } = useSocial();
+  const { notifications, readNotifications, people, loadStates, regionStatus, retryRegion } = useSocial();
   const action = useAsyncAction();
   const { run } = action;
   const [unreadOnly, setUnreadOnly] = useState(false);
   const unread = notifications.filter((item) => item.unread);
   const visible = unreadOnly ? unread : notifications;
+  const notificationsStatus = regionStatus?.("notifications") ?? "ready";
   return (
     <Screen>
       <div className="notification-toolbar">
         <p className="page-intro" role="status">
-          {unread.length ? `${unread.length} unread notifications` : "You're all caught up."}
+          {unread.length
+            ? `${unread.length} unread notifications`
+            : notificationsStatus === "ready"
+              ? "You're all caught up."
+              : notificationsStatus === "error"
+                ? ""
+                : "Đang tải…"}
         </p>
         <Button
           type="button"
@@ -972,7 +1230,19 @@ export function NotificationsScreen() {
             </Link>
           );
         })}
-        {!visible.length && (
+        {notificationsStatus === "error" && (
+          <LoadError
+            testId="notifications-load-error"
+            message="Chưa tải được thông báo."
+            hint={notifications.length ? "Đang hiển thị dữ liệu đã tải trước đó." : undefined}
+            retrying={Boolean(loadStates?.notifications?.retrying)}
+            onRetry={() => void retryRegion?.("notifications")}
+          />
+        )}
+        {!visible.length && notificationsStatus === "loading" && (
+          <p className="muted" role="status">Đang tải…</p>
+        )}
+        {!visible.length && notificationsStatus === "ready" && (
           <Empty title={unreadOnly ? "All caught up" : "No notifications yet"}>
             {unreadOnly ? "You've read all your notifications." : "Incoming messages and friend requests will appear here."}
           </Empty>
@@ -1697,6 +1967,7 @@ export function SavedScreen() {
   }>({ attempt: -1, status: "loading", error: "" });
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState("");
+  const [savedQuery, setSavedQuery] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -1742,13 +2013,18 @@ export function SavedScreen() {
     posts,
     (post) => canViewPostByRelationship(post, self.id, friends, blocked, relationships),
   );
+  const filteredSaved = savedQuery.trim()
+    ? visibleSaved.filter((post) => matchesSavedPostQuery(post, savedQuery))
+    : visibleSaved;
   const countLabel = loading
     ? "Đang đồng bộ danh sách đã lưu…"
     : state.status === "error"
       ? "Chưa tải được danh sách đã lưu"
-      : hasMoreSaved
-        ? `Đang hiển thị ${visibleSaved.length} bài viết đã lưu`
-        : `${visibleSaved.length} bài viết đã lưu`;
+      : savedQuery.trim()
+        ? `${filteredSaved.length} / ${visibleSaved.length} bài viết đã lưu khớp từ khóa`
+        : hasMoreSaved
+          ? `Đang hiển thị ${visibleSaved.length} bài viết đã lưu`
+          : `${visibleSaved.length} bài viết đã lưu`;
 
   return (
     <Screen>
@@ -1766,6 +2042,11 @@ export function SavedScreen() {
           Làm mới
         </Button>
       </div>
+      {!loading && state.status === "ready" && visibleSaved.length > 0 && (
+        <div className="mb-4">
+          <Search label="Tìm bài viết đã lưu" value={savedQuery} onChange={setSavedQuery} />
+        </div>
+      )}
       {loading ? (
         <p role="status" data-testid="saved-loading">
           Đang tải danh sách bài viết đã lưu…
@@ -1783,11 +2064,15 @@ export function SavedScreen() {
         </div>
       ) : visibleSaved.length || hasMoreSaved ? (
         <>
-          <div id="savedPosts" data-testid="saved-list">
-            {visibleSaved.map((post) => (
-              <PostCard key={post.id} post={post} />
-            ))}
-          </div>
+          {filteredSaved.length ? (
+            <div id="savedPosts" data-testid="saved-list">
+              {filteredSaved.map((post) => (
+                <PostCard key={post.id} post={post} inFeed={false} />
+              ))}
+            </div>
+          ) : (
+            <NoMatches />
+          )}
           {loadMoreError && (
             <p role="alert" className="mt-3 text-sm text-destructive" data-testid="saved-load-more-error">
               {loadMoreError}

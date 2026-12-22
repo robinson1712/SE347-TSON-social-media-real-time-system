@@ -67,6 +67,7 @@ import {
   type ReviewAttributeDraft,
 } from "@/lib/place-post";
 import { businessStatusLabel } from "@/lib/place-search";
+import { userSafeError } from "@/lib/ui-error";
 
 const emojis = emojiGroups.flatMap(([id, , group, records]) =>
   records.split("|").map((record) => {
@@ -768,7 +769,7 @@ export function Composer({ visible }: { visible: boolean }) {
         setToast(`🎉 Đã đăng bài tại ${targetName}!`, true);
       }
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "Không thể gửi bài viết. Nội dung đã nhập vẫn được giữ lại.";
+      const message = userSafeError(cause, "Không thể gửi bài viết. Nội dung đã nhập vẫn được giữ lại.");
       const code = cause instanceof ApiError ? cause.code : undefined;
       const status = cause instanceof ApiError ? cause.status : undefined;
       if (cause instanceof ApiError && cause.fieldErrors) {
@@ -776,7 +777,6 @@ export function Composer({ visible }: { visible: boolean }) {
         if (Object.keys(mapped).length > 0) setFieldErrors(mapped);
       }
       setSubmitError({ message, code, status });
-      setToast(message, true);
     } finally {
       publishingRef.current = false;
       setPublishing(false);

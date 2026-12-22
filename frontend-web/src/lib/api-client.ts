@@ -1,4 +1,5 @@
 export type Session = { accountId: string; email: string; accessToken: string; refreshToken: string };
+const NETWORK_OFFLINE_CODE = "NETWORK_OFFLINE";
 type SessionStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export type RequestOptions = Omit<RequestInit, "body"> & {
   body?: unknown;
@@ -31,17 +32,38 @@ export class ApiError extends Error {
 
 /** Thông báo tiếng Việt cho lỗi đăng ký/đăng nhập theo mã lỗi của backend. */
 export function authErrorMessage(error: unknown): string {
-  if (!(error instanceof ApiError)) return error instanceof Error ? error.message : "Không thể kết nối. Hãy thử lại.";
-  if (error.code === "PHONE_ALREADY_IN_USE") return "Số điện thoại này đã gắn với một tài khoản đang hoạt động.";
-  if (error.code === "EMAIL_ALREADY_IN_USE") return "Email này đã được dùng cho một tài khoản khác.";
+  if (!(error instanceof ApiError)) {
+    const raw = error instanceof Error ? error.message : "";
+    if (/failed\s+to\s+fetch|fetch\s+failed|network\s*error|load\s+failed/i.test(raw)) {
+      return "Không có kết nối mạng. Hãy kiểm tra kết nối rồi thử lại.";
+    }
+    return "Không thể kết nối. Hãy thử lại.";
+  }
+  if (error.code === NETWORK_OFFLINE_CODE) {
+    return "Không có kết nối mạng. Hãy kiểm tra kết nối rồi thử lại.";
+  }
+  if (error.code === "PHONE_ALREADY_IN_USE" || /phone(\s+number)?\s+already\s+(in\s+use|exists|registered)/i.test(error.message)) {
+    return "Số điện thoại này đã gắn với một tài khoản đang hoạt động.";
+  }
+  if (error.code === "EMAIL_ALREADY_IN_USE" || /email\s+already\s+(in\s+use|exists|registered)/i.test(error.message)) {
+    return "Email này đã được dùng cho một tài khoản khác.";
+  }
   if (error.code === "VALIDATION_ERROR") {
     const fields = Object.keys(error.fieldErrors ?? {});
     const labels: Record<string, string> = { email: "email", phone: "số điện thoại", password: "mật khẩu", fullName: "họ và tên" };
     const named = fields.map(field => labels[field]).filter(Boolean);
     return named.length ? `Vui lòng kiểm tra lại ${named.join(", ")}.` : "Thông tin chưa hợp lệ. Vui lòng kiểm tra lại.";
   }
-  if (error.code === "UNAUTHORIZED" && error.status === 401) return "Email hoặc mật khẩu không đúng, hoặc tài khoản đang bị hạn chế.";
-  return error.message;
+  if ((error.code === "UNAUTHORIZED" && error.status === 401) || /invalid credentials|bad credentials|unauthorized/i.test(error.message)) {
+    return "Email hoặc mật khẩu không đúng, hoặc tài khoản đang bị hạn chế.";
+  }
+  if (/phone\s+number\s+is\s+required\s+and\s+must\s+be\s+valid/i.test(error.message)) {
+    return "Số điện thoại chưa hợp lệ. Hãy kiểm tra lại.";
+  }
+  if (error.status === 409) {
+    return "Email hoặc số điện thoại này đã được sử dụng. Vui lòng kiểm tra lại.";
+  }
+  return error.message || "Không thể kết nối. Hãy thử lại.";
 }
 export class SessionChangedError extends Error {
   constructor() { super("Phiên đăng nhập đã thay đổi. Vui lòng thử lại."); this.name = "SessionChangedError"; }
@@ -52,6 +74,12 @@ export class ApiClient {
   private session: Session | null = null;
   private epoch = 0;
   private refreshPromise: Promise<void> | null = null;
+  private authMeInFlight: {
+    epoch: number;
+    controller: AbortController;
+    consumers: number;
+    promise: Promise<unknown>;
+  } | null = null;
   private listeners = new Set<() => void>();
   private storage?: SessionStorage;
   private logoutStorage?: SessionStorage;
@@ -104,6 +132,8 @@ export class ApiClient {
     this.session = session;
     this.logoutMarker = logoutMarker;
     this.refreshPromise = null;
+    this.authMeInFlight?.controller.abort();
+    this.authMeInFlight = null;
     this.persist();
   }
   restoreSession() {
@@ -120,25 +150,68 @@ export class ApiClient {
       }
     } catch { this.setSession(null); }
   }
+  async ensureFreshAccessToken(minTtlSeconds = 30): Promise<void> {
+    this.checkLogout();
+    const token = this.session?.accessToken;
+    if (!token) return;
+    const parts = token.split(".");
+    if (parts.length !== 3) return;
+    try {
+      const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+      const raw = typeof atob === "function"
+        ? atob(padded)
+        : Buffer.from(padded, "base64").toString("utf8");
+      const payload = JSON.parse(raw) as { exp?: unknown };
+      if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) return;
+      if (payload.exp - Date.now() / 1000 <= minTtlSeconds) {
+        await this.refresh();
+      }
+    } catch { /* Opaque or malformed tokens are left untouched. */ }
+  }
+  private sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    return new Promise((resolve, reject) => {
+      const onAbort = () => { clearTimeout(timer); reject(signal?.reason); };
+      const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(); }, ms);
+      if (typeof timer === "object" && timer && "unref" in timer && typeof (timer as { unref?: () => void }).unref === "function") {
+        (timer as { unref: () => void }).unref();
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
   async requestBlob(path: string, options: { signal?: AbortSignal } = {}): Promise<Blob> {
     if (!/^\/api\/media\/[a-zA-Z0-9-]+\/content\/[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(path)) throw new ApiError("Đường dẫn media không hợp lệ.", 0);
     const epoch = this.epoch;
-    if (!this.session) throw new ApiError("Vui lòng đăng nhập để xem media.", 401);
     const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000);
     try {
+      // Guests request without a token; the backend serves only PUBLIC post media to guests.
       const fetchMedia = () => fetch(`${this.baseUrl}${path}`, {
-        headers: { Authorization: `Bearer ${this.session!.accessToken}`, Accept: "image/*, video/*" },
+        headers: this.session
+          ? { Authorization: `Bearer ${this.session.accessToken}`, Accept: "image/*, video/*" }
+          : { Accept: "image/*, video/*" },
         signal, cache: "no-store", redirect: "error",
       });
-      const accessToken = this.session.accessToken;
+      const accessToken = this.session?.accessToken;
       let response = await fetchMedia();
       if (epoch !== this.epoch) { await response.body?.cancel(); throw new SessionChangedError(); }
-      if (response.status === 401) {
+      if (response.status === 401 && accessToken) {
         await response.body?.cancel();
         if (accessToken === this.session?.accessToken) await this.refresh();
         if (epoch !== this.epoch) throw new SessionChangedError();
         signal.throwIfAborted();
         response = await fetchMedia();
+      }
+      if (response.status === 429) {
+        const retryAfter = response.headers.get("Retry-After") ?? "1";
+        const seconds = Number(retryAfter);
+        const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter) - Date.now();
+        if (Number.isFinite(delay) && delay <= 5000) {
+          await response.body?.cancel();
+          await this.sleepAbortable(Math.max(250, Math.min(2500, delay)), signal);
+          if (epoch !== this.epoch) throw new SessionChangedError();
+          response = await fetchMedia();
+        }
       }
       if (epoch !== this.epoch) { await response.body?.cancel(); throw new SessionChangedError(); }
       // A media ACL denial does not invalidate the login session.
@@ -172,12 +245,65 @@ export class ApiClient {
       if (epoch !== this.epoch) throw new SessionChangedError();
       if (signal.aborted) throw signal.reason;
       if (error instanceof ApiError || error instanceof SessionChangedError) throw error;
-      throw new ApiError("Không kết nối được backend để tải media.", 0);
+      throw new ApiError("Không có kết nối mạng để tải tệp.", 0, NETWORK_OFFLINE_CODE);
     }
   }
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
     if (!path.startsWith("/api/")) throw new ApiError("Đường dẫn API không hợp lệ.", 0);
-    const { body, anonymous = false, retryAuth = true, retryRateLimit = false, ...init } = options;
+    const method = (options.method ?? "GET").toUpperCase();
+    const canDedupeAuthMe = path === "/api/auth/me"
+      && method === "GET"
+      && !options.anonymous
+      && options.retryAuth !== false
+      && options.body === undefined
+      && !options.headers;
+    if (canDedupeAuthMe) {
+      if (options.signal?.aborted) throw options.signal.reason;
+      this.checkLogout();
+      const epoch = this.epoch;
+      let shared = this.authMeInFlight;
+      if (!shared || shared.epoch !== epoch || shared.controller.signal.aborted) {
+        const controller = new AbortController();
+        const entry = {
+          epoch,
+          controller,
+          consumers: 0,
+          promise: this.executeRequest<T>(path, { ...options, signal: controller.signal }).finally(() => {
+            if (this.authMeInFlight === entry) this.authMeInFlight = null;
+          }),
+        };
+        this.authMeInFlight = entry;
+        shared = entry;
+      }
+      const entry = shared;
+      entry.consumers++;
+      return new Promise<T>((resolve, reject) => {
+        let settled = false;
+        const release = () => {
+          if (settled) return;
+          settled = true;
+          options.signal?.removeEventListener("abort", onAbort);
+          entry.consumers--;
+          if (entry.consumers <= 0 && !entry.controller.signal.aborted) {
+            if (this.authMeInFlight === entry) this.authMeInFlight = null;
+            entry.controller.abort();
+          }
+        };
+        const onAbort = () => {
+          release();
+          reject(options.signal?.reason);
+        };
+        options.signal?.addEventListener("abort", onAbort, { once: true });
+        entry.promise.then(
+          value => { if (!settled) { release(); resolve(value as T); } },
+          error => { if (!settled) { release(); reject(error); } },
+        );
+      });
+    }
+    return this.executeRequest<T>(path, options);
+  }
+  private async executeRequest<T>(path: string, options: RequestOptions): Promise<T> {
+    const { body, anonymous = false, retryAuth = true, retryRateLimit = true, ...init } = options;
     if (!anonymous) this.checkLogout();
     const epoch = this.epoch;
     const accessToken = this.session?.accessToken;
@@ -196,13 +322,13 @@ export class ApiClient {
     } catch (error) {
       if (epoch !== this.epoch) throw new SessionChangedError();
       if (error instanceof Error && error.name === "AbortError") throw error;
-      throw new ApiError("Không kết nối được backend. Kiểm tra kết nối hoặc thử lại.", 0);
+      throw new ApiError("Không có kết nối mạng. Kiểm tra kết nối hoặc thử lại.", 0, NETWORK_OFFLINE_CODE);
     }
     if (epoch !== this.epoch) throw new SessionChangedError();
     if (response.status === 401 && !anonymous && retryAuth && this.session) {
       if (accessToken === this.session.accessToken) await this.refresh();
       if (epoch !== this.epoch) throw new SessionChangedError();
-      return this.request<T>(path, { ...options, retryAuth: false });
+      return this.executeRequest<T>(path, { ...options, retryAuth: false });
     }
     if (response.status === 401 && !anonymous && accessToken && accessToken === this.session?.accessToken) {
       this.setSession(null);
@@ -213,10 +339,11 @@ export class ApiClient {
       const seconds = Number(retryAfter);
       const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter) - Date.now();
       if (Number.isFinite(delay) && delay <= 5000) {
-        await new Promise(resolve => setTimeout(resolve, Math.max(1000, delay)));
+        await response.body?.cancel().catch(() => {});
+        await this.sleepAbortable(Math.max(250, delay), init.signal ?? undefined);
         if (epoch !== this.epoch) throw new SessionChangedError();
         init.signal?.throwIfAborted();
-        return this.request<T>(path, { ...options, retryRateLimit: false });
+        return this.executeRequest<T>(path, { ...options, retryRateLimit: false });
       }
     }
     if (response.status === 204) return undefined as T;

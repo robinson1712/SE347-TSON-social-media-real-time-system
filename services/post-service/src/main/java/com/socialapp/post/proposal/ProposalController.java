@@ -39,6 +39,12 @@ public class ProposalController {
             @RequestParam(defaultValue="0") int page, @RequestParam(defaultValue="20") int size) {
         return ApiResponse.success(service.minePending(page, size));
     }
+    @GetMapping("/me") public ApiResponse<List<ProposalView>> mine(
+            @RequestParam(required=false) String status,
+            @RequestParam(defaultValue="0") int page,
+            @RequestParam(defaultValue="20") int size) {
+        return ApiResponse.success(service.mine(status, page, size));
+    }
     @GetMapping("/{id}") public ApiResponse<ProposalView> get(@PathVariable String id) { return ApiResponse.success(service.get(id)); }
     @GetMapping public ApiResponse<List<ProposalView>> pending(@RequestParam(defaultValue="0") int page, @RequestParam(defaultValue="20") int size) {
         return ApiResponse.success(service.pending(page,size));
