@@ -99,6 +99,29 @@ spring:
                 redis-rate-limiter.replenishRate: ${RATE_LIMIT_REPLENISH:100}
                 redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:200}
                 key-resolver: "#{@userOrIpKeyResolver}"
+        # Official Fanpage promotions are public reads served by fanpage-service (not post-service).
+        - id: fanpage-place-promotions-read
+          uri: lb://FANPAGE-SERVICE
+          predicates:
+            - Path=/api/places/{id}/promotions
+            - Method=GET
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: ${RATE_LIMIT_REPLENISH:100}
+                redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:200}
+                key-resolver: "#{@userOrIpKeyResolver}"
+        - id: fanpage-promotions-read
+          uri: lb://FANPAGE-SERVICE
+          predicates:
+            - Path=/api/promotions/{id}
+            - Method=GET
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: ${RATE_LIMIT_REPLENISH:100}
+                redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:200}
+                key-resolver: "#{@userOrIpKeyResolver}"
         - id: place-update
           uri: lb://POST-SERVICE
           predicates:

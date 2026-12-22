@@ -158,7 +158,7 @@ class JwtAuthenticationFilterTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
             "/api/places/branch-a", "/api/places/branch-a/posts", "/api/places/branch-a/rating", "/api/places/branch-a/attributes",
-            "/api/places/branch-a/self-declared", "/api/places/branch-a/fanpage-profile", "/api/places/amenities", "/api/areas", "/api/amenities", "/api/places/branch-a/redirect"})
+            "/api/places/branch-a/self-declared", "/api/places/branch-a/fanpage-profile", "/api/places/amenities", "/api/areas", "/api/amenities", "/api/places/branch-a/redirect", "/api/places/branch-a/promotions", "/api/pages/page-a/promotions", "/api/promotions/promo-a"})
     void permitsGuestPlaceDetailWithoutForwardingIdentityHeaders(String path) {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
                 .header("X-User-Id", "admin").header("X-User-Roles", "ADMIN").build());
@@ -182,7 +182,7 @@ class JwtAuthenticationFilterTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
             "/api/places/branch-a", "/api/places/branch-a/posts", "/api/places/branch-a/rating", "/api/places/branch-a/attributes",
-            "/api/places/branch-a/self-declared", "/api/places/branch-a/fanpage-profile", "/api/places/amenities", "/api/areas", "/api/amenities"})
+            "/api/places/branch-a/self-declared", "/api/places/branch-a/fanpage-profile", "/api/places/amenities", "/api/areas", "/api/amenities", "/api/places/branch-a/promotions", "/api/pages/page-a/promotions", "/api/promotions/promo-a"})
     void validatesAuthorizationWhenPresentOnPlaceDetail(String path) {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path)
                 .header("Authorization", "Bearer " + tokenProvider.generateRefreshToken("alice")).build());
