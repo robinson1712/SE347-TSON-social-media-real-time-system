@@ -221,7 +221,7 @@ async def run(browser):
         await poll(browser, 'document.querySelectorAll(\'[data-testid="fanpage-verification-history-item"]\').length >= 1', "verification 1 submitted")
 
         state = control("/__test/state")
-        verif_reqs = [r for r in state["requests"] if r["method"] == "POST" and r["path"] == f"/api/pages/{page1_id}/verifications"]
+        verif_reqs = [r for r in state["requests"] if r["method"] == "POST" and r["path"] == "/api/fanpage-verifications"]
         assert verif_reqs and verif_reqs[-1]["body"].get("fanpageId") == page1_id, verif_reqs
         assert any(u["purpose"] == "PAGE" for u in state["uploads"]), "Evidence uploaded with purpose=PAGE"
 
