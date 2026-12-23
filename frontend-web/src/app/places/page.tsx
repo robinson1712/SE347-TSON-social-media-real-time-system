@@ -1,16 +1,22 @@
-import { PlaceSearch } from "@/components/place-search";
-import { cleanKeyword, parseFilters, parsePage } from "@/lib/place-search";
+import type { Metadata } from "next";
+import { PlaceDiscovery } from "@/components/place-discovery";
 
-export const metadata = { title: "Tìm địa điểm · VibeSocial" };
+export const metadata: Metadata = {
+  title: "Địa điểm · VibeSocial",
+};
 
-type SearchParams = Promise<Record<string, string | string[] | undefined>>;
-
-const first = (value: string | string[] | undefined) => Array.isArray(value) ? value[0] : value;
-
-export default async function Page({ searchParams }: { searchParams: SearchParams }) {
-  const params = await searchParams;
-  const keyword = cleanKeyword(first(params.q));
-  const filters = parseFilters(params);
-  return <PlaceSearch key={keyword} keyword={keyword} filters={filters}
-    page={parsePage(first(params.page))} />;
+export default async function PlacesDiscoveryRoute({
+  searchParams,
+}: {
+  searchParams?: Promise<{ category?: string | string[] }>;
+}) {
+  const params = searchParams ? await searchParams : undefined;
+  const rawCategory = Array.isArray(params?.category) ? params?.category[0] : params?.category;
+  const normalizedCategory = typeof rawCategory === "string" ? rawCategory.trim() : undefined;
+  return (
+    <PlaceDiscovery
+      key={normalizedCategory || "all"}
+      initialCategory={normalizedCategory}
+    />
+  );
 }

@@ -16,15 +16,15 @@
   --share-emoji-color: var(--text-sub, #54586e);
   --share-tools-color: var(--text-sub, #54586e);
   --share-tools-hover: var(--text-main, #141622);
-  --share-send-btn-bg: var(--accent, #4338ca);
+  --share-send-btn-bg: var(--accent, #8c6a3b);
   --share-send-btn-color: var(--accent-fg, #ffffff);
-  --share-send-btn-hover: var(--accent-ink, #3730a3);
+  --share-send-btn-hover: var(--accent-ink, #70532c);
   --share-privacy-menu-bg: var(--surface-glass-strong, rgba(250, 251, 254, 0.92));
   --share-privacy-menu-text: var(--text-main, #141622);
   --share-privacy-menu-hover: var(--surface-subtle, rgba(17, 19, 29, 0.045));
-  /* Danger tokens: 4.82:1 on #ffffff for 11-12px badge/error text (WCAG AA). */
-  --danger: #cc3d53;
-  --danger-hover-bg: #cc3d53;
+  /* Danger tokens: 6.21:1 on #ffffff and 5.47:1 on #f2f0ec for badge/error text (WCAG AA). */
+  --danger: #b42c43;
+  --danger-hover-bg: #b42c43;
   --danger-hover-text: #ffffff;
 }
 
@@ -52,9 +52,9 @@
   --share-emoji-color: var(--text-sub, #9ea3b8);
   --share-tools-color: #d4d7e6;
   --share-tools-hover: var(--text-main, #f4f5f8);
-  --share-send-btn-bg: var(--accent, #c7bfff);
+  --share-send-btn-bg: var(--accent, #d6b685);
   --share-send-btn-color: var(--accent-fg, #0b0c14);
-  --share-send-btn-hover: var(--accent-ink, #dbd5ff);
+  --share-send-btn-hover: var(--accent-ink, #e4caa0);
   --share-privacy-menu-bg: var(--surface-glass-strong, rgba(15, 17, 26, 0.88));
   --share-privacy-menu-text: var(--text-main, #f4f5f8);
   --share-privacy-menu-hover: var(--surface-subtle, rgba(255, 255, 255, 0.055));
@@ -502,7 +502,7 @@ body {
 }
 
 .dropdown-item.text-danger {
-  color: #ef4444;
+  color: var(--danger);
 }
 
 .post-text-content {
@@ -605,7 +605,6 @@ body {
 }
 
 .action-svg {
-  fill: currentColor;
   width: 17px;
   height: 17px;
 }
@@ -835,7 +834,6 @@ body {
 }
 
 .tool-btn svg {
-  fill: currentColor;
   width: 14px;
   height: 14px;
 }
@@ -895,14 +893,15 @@ body {
   color: var(--share-send-btn-color);
   border: none;
   border-radius: 16px;
-  padding: 0;
+  padding: 0 16px;
   font-family: var(--font-primary);
   font-weight: 700;
   cursor: pointer;
   transition:
     transform 0.15s ease,
     background-color 0.2s ease;
-  width: 68px;
+  width: auto;
+  min-width: 76px;
   height: 30px;
   font-size: 11px;
   flex-shrink: 0;
@@ -1329,11 +1328,18 @@ body {
   bottom: 24px;
   left: 50%;
   transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
   z-index: 9999;
   display: flex;
   flex-direction: column;
   gap: 8px;
   pointer-events: none;
+}
+
+@media (max-width: 1023px) {
+  .toast-container {
+    bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .toast {
@@ -1344,10 +1350,11 @@ body {
   font-family: var(--font-primary);
   font-size: 12px;
   font-weight: 700;
+  overflow-wrap: anywhere;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
   animation:
     toastFadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1),
-    toastFadeOut 0.25s ease 2.75s forwards;
+    toastFadeOut 0.25s ease 3.95s forwards;
 }
 
 html {
@@ -1370,12 +1377,12 @@ html {
 
 button:focus-visible,
 input:focus-visible {
-  outline: 2px solid #7555b5;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 
 a:focus-visible {
-  outline: 2px solid #7555b5;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 
@@ -1609,10 +1616,6 @@ a:focus-visible {
     gap: 4px;
   }
 
-  .send-post-btn {
-    width: 64px;
-  }
-
   .share-text-input {
     font-size: 13px;
   }
@@ -1712,14 +1715,12 @@ a:focus-visible {
   overflow-y: auto;
 }
 .comment-sort-label {
-  display: grid;
-  gap: 6px;
   color: var(--text-sub);
   font-size: 12px;
 }
 .comments-dialog .comment-sort {
-  min-height: 44px;
-  width: 100%;
+  min-height: 36px;
+  width: auto;
   padding-inline: 12px;
   border: 1px solid var(--border-subtle);
   border-radius: 999px;
@@ -1857,10 +1858,6 @@ a:focus-visible {
     gap: 3px;
   }
 
-  .send-post-btn {
-    width: 52px;
-  }
-
   .filter-tab {
     font-size: 11px;
   }
@@ -1868,7 +1865,6 @@ a:focus-visible {
 
 .new-post {
   margin-bottom: 9px;
-  animation: toastFadeIn 0.3s ease;
 }
 
 .post-media {
@@ -1922,7 +1918,7 @@ button:active {
 [tabindex]:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
-  outline: 2px solid #7555b5;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 #mainContent:focus {
@@ -2343,7 +2339,7 @@ select:focus-visible {
 .profile-cover {
   height: 180px;
   overflow: hidden;
-  border-radius: 20px;
+  border-radius: 0;
 }
 .profile-cover img {
   width: 100%;
@@ -2359,6 +2355,7 @@ select:focus-visible {
   border: 5px solid var(--bg-window);
   margin: -44px 0 12px;
   position: relative;
+  z-index: 2;
 }
 .profile-heading {
   display: flex;
@@ -2382,8 +2379,8 @@ select:focus-visible {
   flex-direction: column;
   gap: 20px;
 }
-.screen-content form label:not(.ant-segmented-item):not([data-action]),
-.platform-dialog form label:not(.ant-segmented-item):not([data-action]) {
+.settings-form label:not(.ant-segmented-item):not([data-action]):not(.search-field),
+.platform-dialog form label:not(.ant-segmented-item):not([data-action]):not(.search-field):not([class*="flex"]):not([class*="inline-"]) {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2391,12 +2388,12 @@ select:focus-visible {
   font-weight: 600;
   margin: 12px 0;
 }
-.screen-content form input:not([type="checkbox"]):not([type="radio"]):not(.sr-only),
-.screen-content textarea,
-.screen-content select:not(.sr-only),
-.platform-dialog input:not([type="checkbox"]):not([type="radio"]),
-.platform-dialog textarea,
-.platform-dialog select {
+.settings-form input:not([type="checkbox"]):not([type="radio"]):not(.sr-only):not([data-slot="input"]),
+.settings-form textarea:not([data-slot="textarea"]),
+.settings-form select:not(.sr-only),
+.platform-dialog form input:not([type="checkbox"]):not([type="radio"]):not(.sr-only):not([data-slot="input"]):not([data-search]),
+.platform-dialog form textarea:not([data-slot="textarea"]),
+.platform-dialog form select:not(.sr-only):not([class]) {
   width: 100%;
   min-width: 0;
   padding: 8px 12px;
@@ -2406,8 +2403,9 @@ select:focus-visible {
   color: var(--text-main);
   font: inherit;
 }
-textarea {
-  min-height: 100px;
+.settings-form textarea:not([data-slot="textarea"]),
+.platform-dialog form textarea:not([data-slot="textarea"]) {
+  min-height: 88px;
   resize: vertical;
 }
 .settings-section {
@@ -2425,7 +2423,7 @@ textarea {
 .switch-row input {
   width: 20px;
   height: 20px;
-  accent-color: #7555b5;
+  accent-color: var(--accent);
 }
 .settings-footer {
   display: flex;
@@ -2656,13 +2654,6 @@ body:has(
 ) {
   overflow: hidden;
 }
-.toast-container {
-  max-width: calc(100vw - 24px);
-  bottom: 142px;
-}
-.toast {
-  overflow-wrap: anywhere;
-}
 
 @media (max-width: 1180px) and (min-width: 1101px), (max-width: 850px) {
   .messenger {
@@ -2782,9 +2773,6 @@ body:has(
   .profile-cover {
     height: 140px;
   }
-  .profile-summary {
-    padding: 0 4px;
-  }
   .profile-heading {
     flex-wrap: wrap;
   }
@@ -2823,9 +2811,6 @@ body:has(
   }
   .chat-header .muted {
     font-size: 10px;
-  }
-  .toast-container {
-    bottom: 202px;
   }
   .platform-dialog {
     padding: 20px;
@@ -2869,7 +2854,7 @@ body:has(
 }
 .story-card-item.story-unseen,
 .story-tile.story-unseen img {
-  outline-color: #ae8ad8;
+  outline-color: var(--accent);
 }
 .stories-track {
   padding: 6px;
@@ -3002,26 +2987,13 @@ body:has(
   font-weight: 600;
   padding-left: 4px;
 }
-.minimize-composer {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 22px;
-  border: 0;
-  border-radius: 7px;
-  background: var(--share-capsule-bg);
-  color: var(--share-input-color);
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
-}
 .share-text-input:focus,
 .share-text-input:focus-visible {
   outline: none;
   box-shadow: none;
 }
 .keyboard-navigation .share-input-capsule:focus-within {
-  outline: 2px solid #7555b5;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 .feed-column:has(.floating-share-dock.collapsed):not(.without-composer) {
@@ -3370,7 +3342,6 @@ body:has(
     min-height: 44px;
   }
 }
-
 
 /* Friends list rows: long names/addresses wrap, actions never squeeze the text (scoped to .friend-row). */
 .friend-row .row-copy .text-link,

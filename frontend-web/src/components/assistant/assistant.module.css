@@ -1,0 +1,229 @@
+/* Presentation · assistant styles · layout the conversation, composer and result views. */
+
+.page {
+  display: grid;
+  gap: 0.9rem;
+  width: min(100%, 42rem);
+  min-width: 0;
+  margin-inline: auto;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+
+.header, .composeRow {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.header { justify-content: space-between; flex-wrap: wrap; }
+.header h1 {
+  margin: 0;
+  font-size: clamp(1.35rem, 3vw, 1.85rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.panel {
+  min-width: 0;
+  background: var(--surface-solid, var(--surface-card));
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  box-shadow: var(--shadow-bento);
+}
+
+.empty, .messages, .composer { padding: clamp(0.95rem, 3vw, 1.35rem); }
+.empty { display: grid; justify-items: center; gap: 0.85rem; padding-block: clamp(1.5rem, 5vw, 2.75rem); }
+.empty h2 { margin: 0; font-size: clamp(1.05rem, 2.5vw, 1.2rem); font-weight: 600; letter-spacing: -0.015em; text-align: center; }
+.emptyIcon {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
+  color: var(--text-sub);
+}
+
+.suggestions, .messages, .places { list-style: none; margin: 0; }
+.suggestions, .places {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  padding: 0;
+  width: 100%;
+}
+
+.suggestions button, .place {
+  display: flex;
+  gap: 0.5rem;
+  width: 100%;
+  height: 100%;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.7rem;
+  background: var(--surface-card);
+  color: var(--text-main);
+  font-size: 0.875rem;
+  text-align: start;
+}
+
+.suggestions button { justify-content: space-between; align-items: center; min-height: 44px; cursor: pointer; }
+.suggestions svg, .place svg { flex-shrink: 0; color: var(--accent-ink); }
+.suggestions button:hover, .place:hover, .secondary:hover { border-color: var(--border-accent); background: var(--accent-soft); }
+
+.messages {
+  display: grid;
+  gap: 1.15rem;
+  max-height: min(60vh, 38rem);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.turn { display: grid; gap: 0.65rem; min-width: 0; }
+.userBubble, .answer {
+  margin: 0;
+  padding: 0.65rem 0.85rem;
+  border-radius: 0.9rem;
+  font-size: 0.925rem;
+  line-height: 1.6;
+}
+
+.userBubble {
+  justify-self: end;
+  max-width: 82%;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-main);
+  white-space: pre-wrap;
+}
+
+.answer { width: fit-content; max-width: 100%; padding: 0.2rem 0; border-radius: 0; background: transparent; }
+.response { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 0.65rem; }
+.responseBody { min-width: 0; }
+.responseBody > :not(:empty) ~ :not(:empty) { margin-block-start: 0.55rem; }
+.avatar { padding: 0.28rem; border-radius: 8px; border: 1px solid var(--border-subtle); background: var(--surface-subtle); color: var(--text-sub); }
+
+.markdown p { margin: 0; white-space: pre-line; }
+.markdown > * + * { margin-block-start: 0.5rem; }
+.markdown h3 { margin: 0; font-size: 0.98rem; font-weight: 700; line-height: 1.35; }
+.markdown h4 { margin: 0; font-size: 0.9rem; font-weight: 700; line-height: 1.35; }
+.markdown ul { list-style: disc; padding-inline-start: 1.25rem; }
+.markdown ul ul { list-style: circle; }
+.markdown ol { list-style: decimal; padding-inline-start: 1.35rem; }
+.markdown ol ul { list-style: disc; padding-inline-start: 1.15rem; }
+.markdown code {
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.35rem;
+  background: var(--surface-subtle);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.84em;
+}
+.markdown pre {
+  margin: 0;
+  padding: 0.65rem 0.8rem;
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.6rem;
+  background: var(--surface-subtle);
+}
+.markdown pre code { padding: 0; background: transparent; font-size: 0.82rem; }
+.markdown a, .table a { color: var(--accent-ink); text-decoration: underline; }
+
+.progress, .notice { margin: 0; color: var(--text-sub); font-size: 0.85rem; }
+/* The button sits under its message, so a long message never squeezes it into several lines. */
+.failure { display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; }
+.failure .secondary { min-height: 44px; white-space: nowrap; }
+.progress { display: flex; align-items: center; gap: 0.45rem; min-height: 30px; }
+.progress span {
+  width: 0.5rem;
+  height: 0.5rem;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--accent-ink);
+  animation: pulse 1.25s ease-in-out infinite alternate;
+}
+@keyframes pulse { to { opacity: 0.35; } }
+
+.place { flex-direction: column; gap: 0.25rem; text-decoration: none; }
+.place strong { display: flex; justify-content: space-between; align-items: start; gap: 0.35rem; }
+.meta { color: var(--text-sub); font-size: 0.78rem; }
+
+/* Intrinsic table width stays inside the keyboard-scrollable comparison region. */
+.tableScroll {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.7rem;
+  background:
+    linear-gradient(to right, var(--surface-solid, var(--surface-card)) 30%, transparent),
+    linear-gradient(to left, var(--surface-solid, var(--surface-card)) 30%, transparent) 100% 0,
+    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--text-main) 14%, transparent), transparent),
+    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--text-main) 14%, transparent), transparent) 100% 0;
+  background-repeat: no-repeat;
+  background-size: 28px 100%, 28px 100%, 10px 100%, 10px 100%;
+  background-attachment: local, local, scroll, scroll;
+}
+.table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 0.82rem; text-align: start; }
+.table caption { padding: 0.55rem 0.75rem; text-align: start; font-weight: 700; }
+.table th, .table td { min-width: 7.7rem; padding: 0.45rem 0.75rem; border-top: 1px solid var(--border-subtle); text-align: start; vertical-align: top; }
+.table th:last-child, .table td:last-child { padding-inline-end: 1.25rem; }
+.table thead { background: var(--surface-subtle); }
+
+.composer { border-top: 1px solid var(--border-subtle); }
+.composeRow { align-items: end; }
+.composeRow textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  max-height: 9rem;
+  padding: 0.6rem 0.72rem;
+  resize: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.7rem;
+  background: var(--surface-card);
+  color: var(--text-main);
+  font: inherit;
+}
+.composeRow textarea:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.composeRow textarea::placeholder { color: var(--text-sub); }
+.footnote { margin: 0.55rem 0 0; color: var(--text-sub); font-size: 0.78rem; }
+
+.secondary, .send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 40px;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.7rem;
+  background: var(--surface-card);
+  color: var(--text-main);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.send { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+.send:hover:not(:disabled) { border-color: var(--accent-ink); background: var(--accent-ink); color: var(--accent-fg); }
+.page button:disabled { opacity: 0.55; cursor: default; }
+.page :focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+
+@media (max-width: 480px) {
+  .suggestions, .places { grid-template-columns: minmax(0, 1fr); }
+  .response { gap: 0.32rem; }
+  .avatar { width: 1.5rem; height: 1.5rem; }
+}
+
+@media (prefers-reduced-motion: reduce) { .progress span { animation: none; } }

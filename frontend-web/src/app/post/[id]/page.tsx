@@ -1,6 +1,11 @@
-export const metadata = {title: "Post · VibeSocial"};
+import type { Metadata } from "next";
 import { decodeRoute } from "@/lib/route";
 import { PostDetail } from "@/components/post-detail";
+
+export const metadata: Metadata = {
+  title: "Bài viết · VibeSocial",
+};
+
 export default async function Page({
   params,
 }: {

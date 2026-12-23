@@ -6,7 +6,7 @@ import asyncio
 import json
 
 from run_connected import chrome, control
-from test_connected_screens import navigate, server_check
+from test_connected_screens import arm_failures, failed_count, navigate, server_check, wait_failed
 from test_next import check, click, input_text, poll, submit
 
 FORM = '[data-form="message"]'
@@ -47,7 +47,7 @@ async def run(browser):
 
         text = "Tin realtime từ tài khoản Sơn"
         await input_text(browser, INPUT, text)
-        await click(browser, FORM + ' button[type="submit"]')
+        await submit(browser, FORM)
         message = await delivered(browser, friend, text)
         await server_check(lambda state: any(r["method"] == "STOMP" and r["path"] == "/app/chat.send" and r["status"] == 200 and r["body"].get("conversationId") == "conversation-1" and r["body"].get("content") == text for r in state["requests"]), "SEND uses backend conversation ID")
 
@@ -64,7 +64,7 @@ async def run(browser):
 
         reply = "Phản hồi realtime của bạn"
         await input_text(friend, INPUT, reply)
-        await click(friend, FORM + ' button[type="submit"]')
+        await submit(friend, FORM)
         response = await delivered(friend, browser, reply)
         await server_check(lambda state: any(m["id"] == response["id"] and "user-1" in m["readBy"] for m in state["messages"]), "reverse delivery marks read for selected sender")
 
@@ -81,7 +81,7 @@ async def run(browser):
         connections = sum(e.get("event") == "connected" and e.get("actor") == "user-1" and e.get("endpoint") == "/ws/websocket" for e in control("/__test/state")["wsEvents"])
         control("/__test/fail-next", {"path": "/app/chat.send", "method": "STOMP", "message": "Chat send failed"})
         await input_text(browser, INPUT, failed_text)
-        await click(browser, FORM + ' button[type="submit"]')
+        await submit(browser, FORM)
         await server_check(lambda state: any(r["method"] == "STOMP" and r["status"] == 500 and r["body"].get("content") == failed_text for r in state["requests"]), "fixture rejects actual SEND")
         await check(browser, f'document.querySelector({json.dumps(INPUT)}).value === {json.dumps(failed_text)} && !document.querySelector({json.dumps(INPUT)}).disabled', "failed SEND keeps editable draft", timeout=15)
         await check(browser, 'Boolean(document.querySelector(".messenger + [role=alert]"))', "send failure is visible in chat")
@@ -91,8 +91,28 @@ async def run(browser):
         await check(friend, bubble_count(failed_text) + " === 0", "recipient does not see rejected SEND")
 
         await server_check(lambda state: sum(e.get("event") == "connected" and e.get("actor") == "user-1" and e.get("endpoint") == "/ws/websocket" for e in state["wsEvents"]) > connections, "sender reconnects after STOMP ERROR", timeout=15)
-        await click(browser, FORM + ' button[type="submit"]')
+        await submit(browser, FORM)
         await delivered(browser, friend, failed_text)
         await asyncio.sleep(.25)
         await check(browser, bubble_count(failed_text) + " === 1", "retry has no duplicate sender bubble")
         await check(friend, bubble_count(failed_text) + " === 1", "retry has no duplicate recipient bubble")
+
+        # #270: failed history / conversation list is an error with Retry, never "say hello" or "no conversations".
+        # Opening the thread is the history load: POST /api/chat/conversations is only sent by it.
+        open_path = "/api/chat/conversations"
+        before = failed_count(open_path)
+        arm_failures(open_path, 1, "POST")
+        await navigate(browser, "/messages/user-2", '[data-testid="chat-history-error"]')
+        await wait_failed(open_path, before, 1)
+        await check(browser, '!document.body.textContent.includes("Gửi lời chào")', "failed history is not reported as a new conversation")
+        await click(browser, '[data-testid="chat-history-error-retry"]')
+        await check(browser, "!document.querySelector('[data-testid=\"chat-history-error\"]') && " + bubble_count("Tin nhắn từ backend") + " === 1", "history retry restores the selected conversation")
+
+        list_path = "/api/chat/conversations"
+        before = failed_count(list_path)
+        arm_failures(list_path)
+        await navigate(browser, "/messages", '[data-testid="conversations-load-error"]')
+        await wait_failed(list_path, before)
+        await check(browser, '!document.body.textContent.includes("Chưa có cuộc trò chuyện nào")', "failed conversation list is not reported as empty")
+        await click(browser, '[data-testid="conversations-load-error-retry"]')
+        await check(browser, "!document.querySelector('[data-testid=\"conversations-load-error\"]') && document.querySelector('.conversation') !== null", "conversation list retry shows the conversations")

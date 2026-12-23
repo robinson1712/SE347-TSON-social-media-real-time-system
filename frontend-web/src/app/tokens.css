@@ -8,6 +8,8 @@
 
   /* Warm Matte Limestone (optional light mode; zero glare, zero green, zero gradients) */
   --surface-canvas: #f2f0ec;
+  --surface-solid: #ffffff;
+  --surface-raised: #f7f5f1;
   --surface-card: rgba(255, 255, 255, 0.82);
   --surface-subtle: rgba(23, 22, 20, 0.045);
   --surface-translucent: rgba(255, 255, 255, 0.62);
@@ -39,11 +41,11 @@
   /* Cool Slate Blue for media/open status — ZERO green */
   --status-open: #3b6b94;
   --status-open-soft: rgba(59, 107, 148, 0.11);
-  --score-amber: #9a6d28;
-  --score-amber-soft: rgba(154, 109, 40, 0.11);
+  --score-amber: #82591b;
+  --score-amber-soft: rgba(130, 89, 27, 0.11);
 
-  --danger: #cc3d53;
-  --danger-hover-bg: #cc3d53;
+  --danger: #b42c43;
+  --danger-hover-bg: #b42c43;
   --danger-hover-text: #ffffff;
 
   --shadow-dock: 0 1px 0 rgba(23, 22, 20, 0.06);
@@ -71,6 +73,8 @@
   color-scheme: dark;
   /* Noir Champagne — Quiet Luxury Smoked Glass & Solid Brushed Champagne (Zero gradients, Zero green, Zero neon) */
   --surface-canvas: #0c0d10;
+  --surface-solid: #14151a;
+  --surface-raised: #1a1c22;
   --surface-card: rgba(20, 21, 26, 0.76);
   --surface-subtle: rgba(255, 255, 255, 0.045);
   --surface-translucent: rgba(255, 255, 255, 0.03);
@@ -169,19 +173,16 @@ option {
 }
 
 .bento-core {
-  background: var(--surface-card);
-  backdrop-filter: blur(28px) saturate(155%);
-  -webkit-backdrop-filter: blur(28px) saturate(155%);
+  background: var(--surface-solid);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-bento-inner);
-  box-shadow: var(--shadow-bento);
-  transition: transform 0.22s var(--ease-spring), border-color 0.2s var(--ease-spring), box-shadow 0.22s var(--ease-spring), background-color 0.2s ease;
+  border-radius: 14px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
   min-width: 0;
 }
 
 .bento-shell:hover .bento-core {
   border-color: var(--border-strong);
-  box-shadow: var(--shadow-bento-hover);
 }
 
 .font-editorial {
@@ -215,9 +216,7 @@ option {
 
 /* Social Shell Chrome */
 .pill-dock {
-  background: var(--surface-glass);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: var(--surface-solid);
   border-bottom: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-dock);
 }
@@ -260,7 +259,9 @@ option {
 
 @media (min-width: 1024px) {
   .social-shell {
-    grid-template-columns: 248px minmax(0, 1fr);
+    max-width: 1440px;
+    grid-template-columns: 240px minmax(0, 1fr);
+    min-height: calc(100dvh - 56px);
   }
 
   .social-left-rail {
@@ -269,17 +270,15 @@ option {
     align-items: stretch;
     justify-content: flex-start;
     position: sticky;
-    top: 20px;
-    height: calc(100dvh - 40px);
-    width: 232px;
-    margin-left: 16px;
-    padding: 16px 12px;
-    border-radius: 24px;
-    border: 1px solid var(--border-subtle);
-    background: var(--surface-glass);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    box-shadow: var(--shadow-dock);
+    top: 56px;
+    height: calc(100dvh - 56px);
+    width: 240px;
+    margin-left: 0;
+    padding: 16px 12px 20px;
+    border-radius: 0;
+    border: 0;
+    border-right: 1px solid var(--border-subtle);
+    background: var(--surface-solid);
     overflow-y: auto;
   }
 
@@ -298,17 +297,18 @@ option {
   .social-left-rail .social-nav-link .badge {
     position: static;
     margin-left: auto;
-    min-width: 20px;
-    height: 20px;
-    padding: 0 6px;
-    line-height: 20px;
-    font-size: 11px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    line-height: 18px;
+    font-size: 10px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
   }
 
   .social-left-rail .social-nav-link:hover {
+    transform: none;
     background: var(--surface-subtle);
   }
 
@@ -319,24 +319,24 @@ option {
     padding: 0;
     margin: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
     clip: auto;
     white-space: nowrap;
+    text-overflow: ellipsis;
   }
 
   .spatial-workbench {
-    padding: 24px 28px 56px;
+    padding: 24px 32px 56px;
   }
 
   .spatial-workbench[data-split="true"] {
     grid-template-columns: minmax(0, 1fr) 336px;
-    gap: 30px;
+    gap: 28px;
   }
 }
 
 @media (min-width: 1280px) {
   .social-shell {
-    grid-template-columns: 248px minmax(0, 1fr) 320px;
+    grid-template-columns: 240px minmax(0, 1fr);
   }
 
   .spatial-workbench[data-split="true"] {
@@ -350,27 +350,26 @@ option {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
-  min-height: 44px;
-  border-radius: 14px;
-  font-size: 14.5px;
+  gap: 10px;
+  padding: 8px 11px;
+  min-height: 38px;
+  border-radius: 9px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--text-sub);
   text-decoration: none;
-  transition: background-color 0.16s var(--ease-spring), color 0.16s var(--ease-spring), transform 0.16s var(--ease-spring);
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 .social-nav-link:hover {
   background: var(--surface-subtle);
   color: var(--text-main);
-  transform: translateX(2px);
 }
 
 .social-nav-link.active {
-  background: transparent;
+  background: var(--surface-subtle);
   color: var(--text-main);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .no-scrollbar::-webkit-scrollbar {

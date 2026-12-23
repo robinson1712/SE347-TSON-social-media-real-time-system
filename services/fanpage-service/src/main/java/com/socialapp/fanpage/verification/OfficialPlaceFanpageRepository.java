@@ -17,6 +17,9 @@ public interface OfficialPlaceFanpageRepository extends JpaRepository<OfficialPl
     /** True when the Fanpage is the Official Fanpage of at least one Place. */
     boolean existsByFanpageId(String fanpageId);
 
+    /** Grants held by any of the given Fanpages, so a list of pages is decorated in one query. */
+    java.util.List<OfficialPlaceFanpage> findByFanpageIdIn(java.util.Collection<String> fanpageIds);
+
     List<OfficialPlaceFanpage> findByFanpageId(String fanpageId);
 
     /** PB-47: the Official grant of a Place, locked while a dispute is decided. */

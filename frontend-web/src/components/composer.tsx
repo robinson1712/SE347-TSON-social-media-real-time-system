@@ -3,37 +3,25 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
-import Link from "next/link";
 import { motion } from "motion/react";
 import {
   ChevronDown,
-  ChevronRight,
-  Clock,
-  Star,
   FileText,
   Globe,
   ImagePlus,
   MapPin,
   Minus,
-  Plus,
   Smile,
+  Star,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 import {
   Popover,
   PopoverContent,
@@ -47,27 +35,79 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useSocial } from "@/components/social-provider";
+import type { ApiError } from "@/lib/api-client";
+import { PlaceTargetPicker } from "@/components/place-target-picker";
+import { DeepReviewSection } from "@/components/deep-review-section";
+import { ReviewAiAssist } from "@/components/review-ai-assist";
 import { emojiGroups, normalize } from "@/lib/data";
+import { DEFAULT_LOCALE, resolveLocaleTools, translate, type CopyKey, type Locale } from "@/lib/i18n";
+import { userSafeError } from "@/lib/ui-error";
 import type { Attachment } from "@/lib/types";
 import { assetUrl } from "@/lib/adapters";
-import { api, ApiError } from "@/lib/api-client";
-import type { AttributeDto, PageDto, PlaceDto, ProposalDto } from "@/lib/backend";
+import { isPlaceInteractionClosed } from "@/lib/place-contract";
 import {
-  audienceToVisibility,
-  composerAudiences,
-  mapPostFieldErrors,
-  parseScoreInput,
-  placeAudience,
-  placeWriteBlockedReason,
-  postKinds,
-  validatePlaceLinkedDraft,
-  visibilityLabel,
-  type ComposerFieldErrors,
+  AUDIENCE_OPTIONS,
+  buildCreateTypedPostBody,
+  createIdempotencyKey,
+  mapTypedPostError,
+  normalizeAudiencePreference,
+  targetCategoryId,
+  validateTypedPostDraft,
+  type DeepReviewDraftRow,
   type PlaceTarget,
-  type ReviewAttributeDraft,
-} from "@/lib/place-post";
-import { businessStatusLabel } from "@/lib/place-search";
-import { userSafeError } from "@/lib/ui-error";
+  type PostType,
+  type TypedPostValidationErrors,
+} from "@/lib/place-post-contract";
+
+const MAX_ATTACHMENTS = 20;
+const MAX_FILE_BYTES = 50 * 1024 * 1024;
+const ACCEPTED_FILE_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+  "video/mp4",
+  "video/webm",
+  "video/quicktime",
+];
+const POST_TYPE_LABELS: Record<PostType, string> = { SHARE: "Chia sẻ", REVIEW: "Đánh giá" };
+
+const AVATAR_TONES = ["#4F4685", "#383D5B", "#274B6E", "#646982"] as const;
+
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function monogramDataUrl(name: string): string {
+  const safeName = name.trim() || "?";
+  const initials = initialsOf(safeName).replace(/[<>&"']/g, "") || "?";
+  let hash = 0;
+  for (let i = 0; i < safeName.length; i++) {
+    hash = (hash * 31 + safeName.charCodeAt(i)) >>> 0;
+  }
+  const bg = AVATAR_TONES[hash % AVATAR_TONES.length];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" rx="40" fill="${bg}"/><text x="50%" y="52%" dominant-baseline="central" text-anchor="middle" fill="#ffffff" font-family="system-ui,-apple-system,sans-serif" font-size="30" font-weight="700">${initials}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+function isBlankPlaceholderAvatar(raw?: string | null): boolean {
+  const value = raw?.trim() ?? "";
+  return (
+    !value ||
+    value.includes("share_avatar_circle.png") ||
+    value.startsWith("http://fixture/") ||
+    /\/media\/avatar\.png(?:$|[?#])/i.test(value)
+  );
+}
+
+function resolveAvatarSrc(rawAvatar: string | undefined | null, displayName: string): string {
+  if (isBlankPlaceholderAvatar(rawAvatar)) return monogramDataUrl(displayName);
+  const resolved = typeof assetUrl === "function" ? assetUrl(rawAvatar ?? undefined) : rawAvatar ?? "";
+  return isBlankPlaceholderAvatar(resolved) ? monogramDataUrl(displayName) : resolved;
+}
 
 const emojis = emojiGroups.flatMap(([id, , group, records]) =>
   records.split("|").map((record) => {
@@ -86,6 +126,8 @@ function EmojiPicker({
   restoreSelection: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const social = useSocial();
+  const isEn = social.locale === "en";
   const [group, setGroup] = useState("faces");
   const [search, setSearch] = useState("");
   const inserted = useRef(false);
@@ -112,7 +154,7 @@ function EmojiPicker({
           variant="ghost"
           size="icon"
           className="emoji-picker-btn h-7 w-7 shrink-0"
-          aria-label="Add Emoji"
+          aria-label={isEn ? "Add Emoji" : "Thêm biểu tượng cảm xúc"}
           aria-controls="emojiMenu"
           aria-expanded={open}
         >
@@ -121,7 +163,7 @@ function EmojiPicker({
       </PopoverTrigger>
       <PopoverContent
         id="emojiMenu"
-        className="emoji-menu z-[70] overflow-y-auto"
+        className="emoji-menu z-[90] overflow-y-auto"
         side="top"
         align="end"
         sideOffset={12}
@@ -133,7 +175,7 @@ function EmojiPicker({
           width: "min(360px, calc(100vw - 32px))",
           maxHeight: "var(--radix-popover-content-available-height)",
         }}
-        aria-label="Emoji picker"
+        aria-label={isEn ? "Emoji picker" : "Bảng chọn biểu tượng"}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           searchInput.current?.focus();
@@ -147,22 +189,22 @@ function EmojiPicker({
         }}
       >
         <div className="emoji-heading">
-          <strong>Emoji</strong>
-          <span>{emojis.length} to choose from</span>
+          <strong>{isEn ? "Emoji" : "Biểu tượng"}</strong>
+          <span>{isEn ? `${emojis.length} to choose from` : `${emojis.length} lựa chọn`}</span>
         </div>
         <Input
           ref={searchInput}
           type="search"
           className="emoji-search"
-          aria-label="Search emoji"
-          placeholder="Search emoji…"
+          aria-label={isEn ? "Search emoji" : "Tìm biểu tượng"}
+          placeholder={isEn ? "Search emoji…" : "Tìm biểu tượng…"}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           autoComplete="off"
         />
         <nav
           className="emoji-categories"
-          aria-label="Emoji categories"
+          aria-label={isEn ? "Emoji categories" : "Nhóm biểu tượng"}
           style={{
             display: "grid",
             gridTemplateColumns: "repeat(9, minmax(0, 1fr))",
@@ -191,7 +233,9 @@ function EmojiPicker({
         </nav>
         <p className="emoji-group-label" role="status">
           {query
-            ? `${matches.length} results`
+            ? isEn
+              ? `${matches.length} results`
+              : `${matches.length} kết quả`
             : emojiGroups.find((item) => item[0] === group)?.[2]}
         </p>
         <div className="emoji-grid">
@@ -214,208 +258,55 @@ function EmojiPicker({
               {emoji}
             </Button>
           ))}
-          {!matches.length && <p className="emoji-empty">No emoji found.</p>}
+          {!matches.length && (
+            <p className="emoji-empty">
+              {isEn ? "No emoji found." : "Không tìm thấy biểu tượng phù hợp."}
+            </p>
+          )}
         </div>
       </PopoverContent>
     </Popover>
   );
 }
 
-/** PB-16 / PB-17: pick the Place (or one of the author's pending Proposals) the Post is linked to. */
-function LocationDialog({
-  selected,
-  onSelect,
-  children,
-}: {
-  selected?: PlaceTarget;
-  onSelect: (target: PlaceTarget) => void;
-  children: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const [places, setPlaces] = useState<PlaceDto[]>([]);
-  const [proposals, setProposals] = useState<ProposalDto[]>([]);
-  const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const request = useRef(0);
-  const input = useRef<HTMLInputElement>(null);
-
-  function clearTimer() {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
+function safeLocale(social: unknown): {
+  locale: Locale;
+  t: (key: CopyKey, params?: Record<string, string | number>) => string;
+} {
+  if (typeof resolveLocaleTools === "function") {
+    const tools = resolveLocaleTools(social as { locale?: unknown; setLocale?: (next: Locale) => void });
+    return { locale: tools.locale, t: tools.t };
   }
-
-  useEffect(
-    () => () => {
-      if (timer.current !== null) clearTimeout(timer.current);
-    },
-    [],
-  );
-
-  async function loadPlaces(value: string) {
-    const current = ++request.current;
-    setPending(true);
-    setFailed(false);
-    try {
-      const params = new URLSearchParams({ page: "0", size: "20", ...(value.trim() ? { q: value.trim() } : {}) });
-      const page = await api.request<PageDto<PlaceDto>>(`/api/places?${params}`);
-      if (current === request.current) setPlaces(page.content);
-    } catch {
-      if (current === request.current) { setPlaces([]); setFailed(true); }
-    } finally {
-      if (current === request.current) setPending(false);
-    }
-  }
-
-  function changeOpen(next: boolean) {
-    clearTimer();
-    if (next) {
-      setSearch("");
-      void loadPlaces("");
-      // Only the author's own PENDING Proposals may be targeted (AC1/AC3).
-      api.request<ProposalDto[]>("/api/place-proposals/mine").then(setProposals, () => setProposals([]));
-    } else request.current++;
-    setOpen(next);
-  }
-
-  function searchLocations(value: string) {
-    setSearch(value);
-    setPending(true);
-    clearTimer();
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      void loadPlaces(value);
-    }, 300);
-  }
-
-  const query = normalize(search.trim());
-  const pendingMatches = proposals.filter((proposal) => !query || normalize(`${proposal.name} ${proposal.address || ""}`).includes(query));
-  const choose = (target: PlaceTarget) => { onSelect(target); changeOpen(false); };
-
-  return (
-    <Dialog open={open} onOpenChange={changeOpen}>
-      {children}
-      <DialogContent
-        className="platform-dialog location-dialog"
-        style={{
-          width: "min(480px, calc(100vw - 32px))",
-          maxHeight: "calc(100dvh - 32px)",
-          overflowY: "auto",
-        }}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          input.current?.focus();
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle>Chọn địa điểm</DialogTitle>
-          <DialogDescription>
-            Mỗi bài viết phải gắn với một địa điểm hoặc một đề xuất địa điểm đang chờ duyệt của bạn.
-          </DialogDescription>
-        </DialogHeader>
-        <Input
-          ref={input}
-          id="locationSearch"
-          type="search"
-          aria-label="Tìm địa điểm"
-          placeholder="Tìm tên địa điểm…"
-          autoComplete="off"
-          value={search}
-          onChange={(event) => searchLocations(event.target.value)}
-        />
-        <p id="locationStatus" className="location-status" role="status">
-          {pending
-            ? "Đang tìm địa điểm…"
-            : failed
-              ? "Không tải được danh sách địa điểm. Hãy thử lại."
-              : places.length || pendingMatches.length
-                ? `${places.length} địa điểm${pendingMatches.length ? ` · ${pendingMatches.length} đề xuất chờ duyệt` : ""}`
-                : "Không tìm thấy địa điểm. Bạn có thể đề xuất địa điểm mới."}
-        </p>
-        <div
-          id="locationResults"
-          className="location-results"
-          aria-busy={pending}
-        >
-          {places.map((place) => {
-            const active = selected?.kind === "place" && selected.id === place.id;
-            const statusLabel = businessStatusLabel(place.businessStatus);
-            return (
-              <Button
-                key={`place-${place.id}`}
-                type="button"
-                variant="ghost"
-                className="location-option h-auto whitespace-normal"
-                data-place-id={place.id}
-                data-business-status={place.businessStatus || "ACTIVE"}
-                aria-pressed={active}
-                onClick={() => choose({
-                  kind: "place",
-                  id: place.id,
-                  name: place.name,
-                  detail: place.location?.address || undefined,
-                  primaryCategoryId: place.primaryCategoryId,
-                  businessStatus: place.businessStatus,
-                })}
-              >
-                <span className="location-pin shrink-0" aria-hidden="true">
-                  <MapPin />
-                </span>
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  <strong>{place.name}</strong>
-                  {place.location?.address && <small className="block">{place.location.address}</small>}
-                  {statusLabel && <small className="block font-medium text-destructive">{statusLabel}</small>}
-                </span>
-                {active && <span aria-label="Đã chọn">✓</span>}
-              </Button>
-            );
-          })}
-          {pendingMatches.length > 0 && (
-            <p className="location-status" id="pendingProposalHeading">Đề xuất của bạn đang chờ duyệt</p>
-          )}
-          {pendingMatches.map((proposal) => {
-            const active = selected?.kind === "proposal" && selected.id === proposal.id;
-            return (
-              <Button
-                key={`proposal-${proposal.id}`}
-                type="button"
-                variant="ghost"
-                className="location-option h-auto whitespace-normal"
-                data-proposal-id={proposal.id}
-                aria-pressed={active}
-                onClick={() => choose({
-                  kind: "proposal",
-                  id: proposal.id,
-                  name: proposal.name,
-                  detail: proposal.address || undefined,
-                  primaryCategoryId: proposal.primaryCategoryId,
-                })}
-              >
-                <span className="location-pin" aria-hidden="true">
-                  <Clock />
-                </span>
-                <span>
-                  <strong>{proposal.name}</strong>
-                  <small>Chờ duyệt · bài viết chỉ hiển thị sau khi đề xuất được duyệt</small>
-                </span>
-                {active && <span aria-label="Đã chọn">✓</span>}
-              </Button>
-            );
-          })}
-        </div>
-        <Link className="location-status underline" href="/place-proposals/new" onClick={() => changeOpen(false)}>
-          Không thấy địa điểm? Đề xuất địa điểm mới
-        </Link>
-      </DialogContent>
-    </Dialog>
-  );
+  return {
+    locale: DEFAULT_LOCALE,
+    t: (key, params) => (typeof translate === "function" ? translate(DEFAULT_LOCALE, key, params) : String(key)),
+  };
 }
 
-export function Composer({ visible }: { visible: boolean }) {
+function targetLabel(target: PlaceTarget | null, locale: Locale): string | null {
+  if (!target) return null;
+  if (target.kind === "place") return target.place.name;
+  return locale === "en" ? `${target.proposal.name} (pending)` : `${target.proposal.name} (chờ duyệt)`;
+}
+
+export function Composer({
+  visible,
+  initialExpanded = false,
+  modal = false,
+  onPublished,
+}: {
+  visible: boolean;
+  initialExpanded?: boolean;
+  modal?: boolean;
+  onPublished?: () => void;
+}) {
+  const social = useSocial();
+  const { locale, t } = safeLocale(social);
   const {
     self,
-    createPost,
+    session,
+    createTypedPost,
+    uploadMedia,
     preferences,
     preview,
     setPreview,
@@ -424,168 +315,158 @@ export function Composer({ visible }: { visible: boolean }) {
     setToast,
     composerDraft,
     setComposerDraft,
-  } = useSocial();
-  const [expanded, setExpanded] = useState(false);
+    composerSignal,
+  } = social;
+  const [expanded, setExpanded] = useState(initialExpanded || modal);
   const [publishing, setPublishing] = useState(false);
+  const [deepReviewExpanded, setDeepReviewExpanded] = useState(false);
+  const [reviewAiUnavailable, setReviewAiUnavailable] = useState(false);
   const publishingRef = useRef(false);
-  const [fieldErrors, setFieldErrors] = useState<ComposerFieldErrors>({});
-  const [submitError, setSubmitError] = useState<{ message: string; code?: string; status?: number } | null>(null);
-  const [submitStatus, setSubmitStatus] = useState<{ message: string; publishStatus: string } | null>(null);
-  const [attributeCatalogs, setAttributeCatalogs] = useState<Record<string, AttributeDto[]>>({});
-  const [attributesLoadingCategory, setAttributesLoadingCategory] = useState<string | null>(null);
-  const [attributesLoadError, setAttributesLoadError] = useState("");
-  const seededCategoryRef = useRef<string | null>(null);
-
-  const {
-    text,
-    attachment,
-    target,
-    postType = "SHARE",
-    score,
-    scoreInput,
-    attributes = [],
-    attributesOpen = false,
-    audience: selectedAudience,
-  } = composerDraft;
-  const displayedScoreInput = scoreInput ?? (score !== undefined ? String(score) : "");
-  const categoryId = target?.primaryCategoryId;
-  const closedBlockReason = target?.kind === "place" ? placeWriteBlockedReason(target.businessStatus, postType) : null;
-  const categoryAttributes = categoryId ? (attributeCatalogs[categoryId] ?? []) : [];
-  const activeAttributeIds = new Set(attributes.map((item) => item.attributeId));
-  const remainingAttributes = categoryAttributes.filter((item) => !activeAttributeIds.has(item.id));
-  const nextSuggestedAttribute = remainingAttributes[0];
-  const loadingAttributes = Boolean(categoryId && attributesLoadingCategory === categoryId);
-
+  const { text: draftText, attachments, audience: selectedAudience } = composerDraft;
+  const [localText, setLocalText] = useState(draftText ?? "");
+  const lastSyncedTextRef = useRef(draftText ?? "");
+  const localTextRef = useRef(localText);
+  const draftSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const postType: PostType = composerDraft.postType ?? "SHARE";
+  const target = composerDraft.target ?? null;
+  const authorScore = composerDraft.authorScore ?? null;
+  const attributes = useMemo<DeepReviewDraftRow[]>(
+    () => composerDraft.attributes ?? [],
+    [composerDraft.attributes],
+  );
+  const syncTextNow = (next: string) => {
+    if (draftSyncTimerRef.current && typeof clearTimeout === "function") {
+      clearTimeout(draftSyncTimerRef.current);
+      draftSyncTimerRef.current = null;
+    }
+    localTextRef.current = next;
+    lastSyncedTextRef.current = next;
+    setComposerDraft((draft) => (draft.text === next ? draft : { ...draft, text: next }));
+  };
   const setText = (next: string) => {
-    setComposerDraft((draft) => ({ ...draft, text: next }));
-    setFieldErrors((prev) => (prev.content ? { ...prev, content: undefined } : prev));
-    setSubmitError(null);
-    setSubmitStatus(null);
+    setLocalText(next);
+    localTextRef.current = next;
+    if (typeof setTimeout !== "function") {
+      syncTextNow(next);
+      return;
+    }
+    if (draftSyncTimerRef.current && typeof clearTimeout === "function") {
+      clearTimeout(draftSyncTimerRef.current);
+    }
+    draftSyncTimerRef.current = setTimeout(() => {
+      draftSyncTimerRef.current = null;
+      lastSyncedTextRef.current = next;
+      setComposerDraft((draft) => (draft.text === next ? draft : { ...draft, text: next }));
+    }, 300);
   };
-  const setAttachment = (next: Attachment | null) => {
-    setComposerDraft((draft) => ({ ...draft, attachment: next }));
-    setFieldErrors((prev) => (prev.content ? { ...prev, content: undefined } : prev));
-    setSubmitError(null);
-    setSubmitStatus(null);
-  };
-  const setTarget = (next: PlaceTarget | undefined) => {
-    const nextCategory = next?.primaryCategoryId;
-    const categoryChanged = nextCategory !== target?.primaryCategoryId;
-    if (categoryChanged) seededCategoryRef.current = null;
-    setComposerDraft((draft) => {
-      if (!categoryChanged) return { ...draft, target: next };
-      const cached = nextCategory ? attributeCatalogs[nextCategory] : undefined;
-      if (draft.attributesOpen && nextCategory && cached) {
-        seededCategoryRef.current = nextCategory;
-        return {
-          ...draft,
-          target: next,
-          attributes: cached.length ? [{ attributeId: cached[0].id, score: null }] : [],
-        };
+  useEffect(() => {
+    localTextRef.current = localText;
+  }, [localText]);
+  useEffect(() => {
+    const incoming = draftText ?? "";
+    if (incoming !== lastSyncedTextRef.current) {
+      if (draftSyncTimerRef.current) {
+        clearTimeout(draftSyncTimerRef.current);
+        draftSyncTimerRef.current = null;
       }
-      return { ...draft, target: next, attributes: [] };
-    });
-    setFieldErrors((prev) => (prev.target || prev.attributes ? { ...prev, target: undefined, attributes: undefined } : prev));
-    setSubmitError(null);
-    setSubmitStatus(null);
-    setAttributesLoadError("");
-  };
-  const setPostType = (next: "SHARE" | "REVIEW") => {
-    setComposerDraft((draft) => ({ ...draft, postType: next }));
-    setFieldErrors((prev) => (next === "SHARE" ? { ...prev, score: undefined, attributes: undefined } : prev));
-    setSubmitError(null);
-    setSubmitStatus(null);
-  };
-  const setStarScore = (value: number) => {
-    setComposerDraft((draft) => ({ ...draft, score: value, scoreInput: String(value) }));
-    setFieldErrors((prev) => (prev.score ? { ...prev, score: undefined } : prev));
-    setSubmitError(null);
-    setSubmitStatus(null);
-  };
-  const handleScoreInputChange = (raw: string) => {
-    const parsed = parseScoreInput(raw);
-    setComposerDraft((draft) => ({
-      ...draft,
-      scoreInput: raw,
-      score: typeof parsed === "number" && Number.isInteger(parsed) && parsed >= 1 && parsed <= 5 ? parsed : undefined,
-    }));
-    setFieldErrors((prev) => (prev.score ? { ...prev, score: undefined } : prev));
-    setSubmitError(null);
-    setSubmitStatus(null);
-  };
-  const setSelectedAudience = (next: string | null) => {
-    setComposerDraft((draft) => ({ ...draft, audience: next }));
-    setSubmitError(null);
-  };
-  const toggleReviewAttributes = () => {
-    const nextOpen = !attributesOpen;
-    setAttributesLoadError("");
-    setComposerDraft((draft) => {
-      if (nextOpen && categoryId && attributeCatalogs[categoryId] && seededCategoryRef.current !== categoryId) {
-        seededCategoryRef.current = categoryId;
-        const catalog = attributeCatalogs[categoryId];
-        return {
-          ...draft,
-          attributesOpen: true,
-          attributes: draft.attributes?.length ? draft.attributes : catalog.length ? [{ attributeId: catalog[0].id, score: null }] : [],
-        };
+      lastSyncedTextRef.current = incoming;
+      setLocalText(incoming);
+    }
+  }, [draftText]);
+  useEffect(() => {
+    return () => {
+      if (draftSyncTimerRef.current) {
+        clearTimeout(draftSyncTimerRef.current);
+        draftSyncTimerRef.current = null;
+        const latest = localTextRef.current;
+        if (latest !== lastSyncedTextRef.current) {
+          lastSyncedTextRef.current = latest;
+          setComposerDraft((draft) => (draft.text === latest ? draft : { ...draft, text: latest }));
+        }
       }
-      return { ...draft, attributesOpen: nextOpen };
-    });
-  };
-  const setAttributeScore = (attributeId: string, value: number) => {
-    setComposerDraft((draft) => ({
-      ...draft,
-      attributes: (draft.attributes ?? []).map((item) =>
-        item.attributeId === attributeId ? { ...item, score: value } : item,
-      ),
-    }));
-    setFieldErrors((prev) => (prev.attributes ? { ...prev, attributes: undefined } : prev));
-    setSubmitError(null);
-  };
-  const removeAttribute = (attributeId: string) => {
-    setComposerDraft((draft) => ({
-      ...draft,
-      attributes: (draft.attributes ?? []).filter((item) => item.attributeId !== attributeId),
-    }));
-    setFieldErrors((prev) => (prev.attributes ? { ...prev, attributes: undefined } : prev));
-    setSubmitError(null);
-  };
-  const addNextAttribute = (attributeId?: string) => {
-    const candidate = attributeId
-      ? remainingAttributes.find((item) => item.id === attributeId)
-      : nextSuggestedAttribute;
-    if (!candidate) return;
+    };
+  }, [setComposerDraft]);
+  const text = localText;
+  const setAttachments = (next: Attachment[]) => setComposerDraft((draft) => ({ ...draft, attachments: next }));
+  const setSelectedAudience = (next: string | null) => setComposerDraft((draft) => ({ ...draft, audience: next }));
+  const setPostType = (next: PostType) => setComposerDraft((draft) => ({ ...draft, postType: next }));
+  const setAuthorScore = (next: number | null) => setComposerDraft((draft) => ({ ...draft, authorScore: next }));
+  const setAttributes = (next: DeepReviewDraftRow[]) => setComposerDraft((draft) => ({ ...draft, attributes: next }));
+  const setTarget = (next: PlaceTarget) =>
     setComposerDraft((draft) => {
-      const current: ReviewAttributeDraft[] = draft.attributes ?? [];
-      if (current.some((item) => item.attributeId === candidate.id)) return draft;
-      return { ...draft, attributes: [...current, { attributeId: candidate.id, score: null }] };
+      const sameCategory = targetCategoryId(next) === targetCategoryId(draft.target ?? null);
+      const isTempClosed =
+        next.kind === "place" &&
+        !isPlaceInteractionClosed(next.place) &&
+        next.place.businessStatus === "TEMPORARILY_CLOSED";
+      const forceShare = isTempClosed && (draft.postType ?? "SHARE") === "REVIEW";
+      return {
+        ...draft,
+        target: next,
+        postType: forceShare ? "SHARE" : draft.postType,
+        authorScore: forceShare || !sameCategory ? null : draft.authorScore,
+        // A target from another category cannot keep deep-review attributes (422 INVALID_ATTRIBUTE).
+        attributes: forceShare || !sameCategory ? [] : draft.attributes ?? [],
+      };
     });
-    setFieldErrors((prev) => (prev.attributes ? { ...prev, attributes: undefined } : prev));
-    setSubmitError(null);
-  };
-
+  const targetPlace = target?.kind === "place" ? target.place : null;
+  const reviewCategoryId = targetCategoryId(target);
+  // The section used to reset when it unmounted, including when the draft is cleared.
+  if (deepReviewExpanded && (!visible || !expanded || postType !== "REVIEW" || !reviewCategoryId)) {
+    setDeepReviewExpanded(false);
+  }
+  const targetClosedHard = isPlaceInteractionClosed(targetPlace);
+  const targetTempClosed = Boolean(targetPlace && !targetClosedHard && targetPlace.businessStatus === "TEMPORARILY_CLOSED");
+  const reviewTabBlocked = targetTempClosed || targetClosedHard;
   const [keyboardFocus, setKeyboardFocus] = useState(false);
-  // Place-linked Posts support Public/Friends only; narrower defaults fall back to Friends.
-  const audience = placeAudience(selectedAudience ?? preferences.audience);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<TypedPostValidationErrors | null>(null);
+  const [submitError, setSubmitError] = useState("");
+  const [notice, setNotice] = useState("");
+  const audience = normalizeAudiencePreference(selectedAudience ?? preferences.audience);
   const input = useRef<HTMLTextAreaElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const mediaInput = useRef<HTMLInputElement>(null);
   const selection = useRef({ start: 0, end: 0 });
   const focusTarget = useRef<"input" | "toggle" | null>(null);
   const retiredURLs = useRef(new Set<string>());
-  const layoutId = attachment ? `composer-media-${attachment.url}` : undefined;
+  const idempotency = useRef<{ fingerprint: string; key: string } | null>(null);
+  const lastHandledSignal = useRef(0);
 
   useLayoutEffect(() => {
     if (!visible || !focusTarget.current) return;
     const { start, end } = selection.current;
-    const targetEl =
-      focusTarget.current === "input" ? input.current : toggle.current;
-    targetEl?.focus({ preventScroll: true });
+    const targetElement = focusTarget.current === "input" ? input.current : toggle.current;
+    targetElement?.focus({ preventScroll: true });
     if (focusTarget.current === "input")
       input.current?.setSelectionRange(start, end);
     focusTarget.current = null;
   }, [expanded, visible]);
+
+  // `/places/[id]` and `SpatialMapRail` open the inline studio dock with scroll & focus.
+  useEffect(() => {
+    if (!visible || !composerSignal || composerSignal === lastHandledSignal.current) return;
+    const timer = setTimeout(() => {
+      lastHandledSignal.current = composerSignal;
+      setNotice("");
+      if (input.current) {
+        input.current.focus({ preventScroll: true });
+      } else {
+        focusTarget.current = "input";
+      }
+      setExpanded(true);
+      if (typeof document !== "undefined" && !modal) {
+        const reducedMotion =
+          typeof window !== "undefined" &&
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        document
+          .getElementById("shareDock")
+          ?.scrollIntoView?.({ behavior: reducedMotion ? "auto" : "smooth", block: "center" });
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [visible, composerSignal, modal]);
 
   useEffect(() => {
     // A replaced attachment remains valid for as long as the viewer uses it.
@@ -596,47 +477,6 @@ export function Composer({ visible }: { visible: boolean }) {
       }
     }
   }, [preview, releaseObjectURL]);
-
-  useEffect(() => {
-    if (!visible || !expanded || postType !== "REVIEW" || !attributesOpen || !categoryId) return;
-    if (attributeCatalogs[categoryId]) return;
-    const controller = new AbortController();
-    void Promise.resolve()
-      .then(() => {
-        if (!controller.signal.aborted) {
-          setAttributesLoadingCategory(categoryId);
-          setAttributesLoadError("");
-        }
-        return api.request<AttributeDto[]>(
-          `/api/categories/${encodeURIComponent(categoryId)}/attributes`,
-          { signal: controller.signal, retryRateLimit: true },
-        );
-      })
-      .then((items) => {
-        if (controller.signal.aborted) return;
-        setAttributeCatalogs((prev) => ({ ...prev, [categoryId]: items }));
-        setAttributesLoadingCategory((current) => (current === categoryId ? null : current));
-        if (seededCategoryRef.current !== categoryId) {
-          seededCategoryRef.current = categoryId;
-          setComposerDraft((draft) => {
-            if (draft.target?.primaryCategoryId !== categoryId) return draft;
-            if (draft.attributes && draft.attributes.length > 0) return draft;
-            return {
-              ...draft,
-              attributes: items.length ? [{ attributeId: items[0].id, score: null }] : [],
-            };
-          });
-        }
-      })
-      .catch((cause) => {
-        if (controller.signal.aborted) return;
-        setAttributesLoadingCategory((current) => (current === categoryId ? null : current));
-        setAttributesLoadError(
-          cause instanceof Error ? cause.message : "Không tải được danh sách thuộc tính chuyên sâu.",
-        );
-      });
-    return () => controller.abort();
-  }, [visible, expanded, postType, attributesOpen, categoryId, attributeCatalogs, setComposerDraft]);
 
   function rememberSelection() {
     if (input.current)
@@ -661,691 +501,797 @@ export function Composer({ visible }: { visible: boolean }) {
     input.current?.setSelectionRange(start, end);
   }
 
-  function retireAttachment() {
-    if (!attachment) return;
-    if (preview?.url === attachment.url)
-      retiredURLs.current.add(attachment.url);
+  function retireAttachment(attachment: Attachment) {
+    if (preview?.url === attachment.url) retiredURLs.current.add(attachment.url);
     else releaseObjectURL(attachment.url);
   }
 
-  function attachFile(file: File) {
-    const type: Attachment["type"] = file.type.startsWith("image/")
-      ? "image"
-      : file.type.startsWith("video/")
-        ? "video"
-        : "document";
-    if (
-      !["image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "video/webm", "video/quicktime"].includes(file.type) ||
-      file.size >= 50 * 1024 * 1024
-    ) {
-      setToast("Choose a JPEG, PNG, GIF, WebP, MP4, WebM or MOV file under 50 MB", true);
+  function attachFiles(files: FileList | null) {
+    if (!files?.length) return;
+    const room = MAX_ATTACHMENTS - attachments.length;
+    if (room <= 0) {
+      setToast(
+        locale === "en"
+          ? `Each post can attach up to ${MAX_ATTACHMENTS} files.`
+          : `Mỗi bài viết chỉ đính kèm tối đa ${MAX_ATTACHMENTS} tệp.`,
+        true,
+      );
       return;
     }
-    let url: string | undefined;
-    try {
-      url = URL.createObjectURL(file);
-      trackObjectURL(url, file);
-    } catch {
-      if (url) URL.revokeObjectURL(url);
-      setToast("Could not read this file. Choose another file.", true);
-      return;
+    const next: Attachment[] = [];
+    for (const file of Array.from(files).slice(0, room)) {
+      if (!ACCEPTED_FILE_TYPES.includes(file.type) || file.size >= MAX_FILE_BYTES) {
+        setToast(
+          locale === "en"
+            ? "Choose a JPEG, PNG, GIF, WebP, MP4, WebM, or MOV file under 50 MB."
+            : "Chọn tệp JPEG, PNG, GIF, WebP, MP4, WebM hoặc MOV dưới 50 MB.",
+          true,
+        );
+        continue;
+      }
+      try {
+        const url = URL.createObjectURL(file);
+        trackObjectURL(url, file);
+        next.push({
+          type: file.type.startsWith("image/") ? "image" : file.type.startsWith("video/") ? "video" : "document",
+          url,
+          name: file.name,
+          file,
+        });
+      } catch {
+        setToast(
+          locale === "en"
+            ? "Could not read this file. Please choose another."
+            : "Không đọc được tệp này. Chọn tệp khác.",
+          true,
+        );
+      }
     }
-    retireAttachment();
-    setAttachment({ type, url, name: file.name, file });
+    if (next.length) setAttachments([...attachments, ...next]);
   }
 
-  function removeAttachment() {
-    retireAttachment();
-    if (preview?.url === attachment?.url) setPreview(null);
-    setAttachment(null);
+  function removeAttachment(attachment: Attachment) {
+    retireAttachment(attachment);
+    if (preview?.url === attachment.url) setPreview(null);
+    setAttachments(attachments.filter(item => item.url !== attachment.url));
     input.current?.focus({ preventScroll: true });
+  }
+
+  function clearDraft() {
+    for (const attachment of attachments) retireAttachment(attachment);
+    setLocalText("");
+    localTextRef.current = "";
+    syncTextNow("");
+    setAttachments([]);
+    setPostType("SHARE");
+    setAuthorScore(null);
+    setAttributes([]);
+    setReviewAiUnavailable(false);
+    setComposerDraft((draft) => ({ ...draft, text: "", target: null }));
+    selection.current = { start: 0, end: 0 };
+  }
+
+  async function resolveMediaIds(): Promise<string[]> {
+    const ids: string[] = [];
+    for (const attachment of attachments) {
+      if (attachment.mediaId) ids.push(attachment.mediaId);
+      else if (attachment.file) {
+        const uploaded = await uploadMedia(attachment.file, "POST");
+        if (!uploaded.mediaId) {
+          throw new Error(
+            locale === "en"
+              ? "Upload did not complete. Please try again."
+              : "Tải tệp lên chưa hoàn tất. Vui lòng thử lại.",
+          );
+        }
+        ids.push(uploaded.mediaId);
+      } else if (attachment.url.startsWith("blob:")) {
+        throw new Error(
+          locale === "en"
+            ? "Attachment is not uploaded yet. Please re-attach and try again."
+            : "Tệp chưa được tải lên. Vui lòng chọn lại tệp và thử lại.",
+        );
+      }
+    }
+    return [...new Set(ids)];
   }
 
   async function publish() {
     if (publishingRef.current) return;
-    if (closedBlockReason) {
-      setFieldErrors((prev) => ({ ...prev, target: closedBlockReason }));
-      setSubmitError({ message: closedBlockReason, code: "PLACE_CLOSED" });
-      setSubmitStatus(null);
-      setToast(closedBlockReason, true);
-      return;
-    }
-    const trimmed = text.trim();
-    const effectiveScore = displayedScoreInput.trim() ? parseScoreInput(displayedScoreInput) : score;
-    const errors = validatePlaceLinkedDraft({
+    syncTextNow(localTextRef.current);
+    const draft = {
       postType,
       target,
-      text: trimmed,
-      hasAttachment: Boolean(attachment),
-      score: effectiveScore,
-      attributes: postType === "REVIEW" ? attributes : undefined,
-    });
-    if (Object.keys(errors).length > 0) {
+      visibility: audience === "Friends" ? "FRIENDS" : "PUBLIC",
+      content: localTextRef.current,
+      mediaIds: attachments.map(attachment => attachment.mediaId).filter((id): id is string => !!id),
+      authorScore,
+      attributes,
+    };
+    // Files that are not uploaded yet still satisfy the content-or-media rule.
+    const pendingMedia = draft.mediaIds.length === 0 && attachments.length > 0;
+    const errors = validateTypedPostDraft(pendingMedia ? { ...draft, mediaIds: ["pending-upload"] } : draft);
+    if (errors) {
       setFieldErrors(errors);
-      setSubmitError(null);
-      setSubmitStatus(null);
-      const firstError = errors.content || errors.target || errors.score || errors.attributes;
-      if (firstError) setToast(firstError, true);
-      if (errors.content) input.current?.focus({ preventScroll: true });
+      setSubmitError("");
+      setNotice("");
+      setToast(
+        locale === "en"
+          ? "Please review the post details before publishing."
+          : "Kiểm tra lại thông tin bài viết trước khi gửi.",
+        true,
+      );
+      if (errors.contentOrMedia) input.current?.focus({ preventScroll: true });
       return;
     }
-    setFieldErrors({});
-    setSubmitError(null);
-    setSubmitStatus(null);
     publishingRef.current = true;
     setPublishing(true);
+    setFieldErrors(null);
+    setSubmitError("");
+    setNotice("");
     try {
-      const result = await createPost({
-        text: trimmed,
-        attachment,
-        audience,
-        postType,
-        target,
-        score: postType === "REVIEW" ? effectiveScore : undefined,
-        attributes: postType === "REVIEW" ? attributes : undefined,
-      });
-      retireAttachment();
-      seededCategoryRef.current = null;
-      const targetName = target!.name;
-      setComposerDraft((draft) => ({
-        ...draft,
-        text: "",
-        attachment: null,
-        target: undefined,
-        score: undefined,
-        scoreInput: "",
-        attributes: [],
-        attributesOpen: false,
-      }));
-      selection.current = { start: 0, end: 0 };
-      input.current?.focus({ preventScroll: true });
-      if (result.pending) {
-        const pendingNotice = `Đã lưu bài ở trạng thái chờ duyệt (${result.publishStatus}). Bài sẽ chỉ hiển thị sau khi đề xuất “${targetName}” được duyệt và chưa xuất hiện trên feed công khai.`;
-        setSubmitStatus({ message: pendingNotice, publishStatus: result.publishStatus });
-        setToast(pendingNotice, true);
-      } else if ("syncWarning" in result && result.syncWarning) {
-        setToast(`Đã đăng bài tại ${targetName}. Đang đồng bộ lại bảng tin.`, true);
+      const mediaIds = await resolveMediaIds();
+      const body = buildCreateTypedPostBody({ ...draft, mediaIds });
+      // Retrying the same payload must reuse the same key; editing rotates it (409 IDEMPOTENCY_KEY_REUSED).
+      const fingerprint = JSON.stringify(body);
+      if (idempotency.current?.fingerprint !== fingerprint) {
+        idempotency.current = { fingerprint, key: createIdempotencyKey() };
+      }
+      const created = await createTypedPost(body, idempotency.current.key);
+      idempotency.current = null;
+      const skippedAttributes = postType === "REVIEW" ? attributes.filter(row => row.score === null).length : 0;
+      const skippedSuffix =
+        skippedAttributes > 0
+          ? locale === "en"
+            ? ` (skipped ${skippedAttributes} unrated attribute${skippedAttributes > 1 ? "s" : ""})`
+            : ` (đã bỏ qua ${skippedAttributes} thuộc tính chưa chấm sao)`
+          : "";
+      if (created.publishStatus === "PENDING_PLACE") {
+        clearDraft();
+        setNotice(
+          locale === "en"
+            ? `Post saved and awaiting place approval.${skippedSuffix}`
+            : `Bài viết đã được lưu ở trạng thái chờ duyệt địa điểm.${skippedSuffix}`,
+        );
+        setToast(
+          locale === "en"
+            ? `Post is awaiting place approval.${skippedSuffix}`
+            : `Bài viết đang chờ duyệt địa điểm.${skippedSuffix}`,
+        );
+        onPublished?.();
       } else {
-        setToast(`🎉 Đã đăng bài tại ${targetName}!`, true);
+        clearDraft();
+        setToast(
+          locale === "en"
+            ? `Post published to the feed.${skippedSuffix}`
+            : `Bài viết đã được đăng lên bảng tin.${skippedSuffix}`,
+        );
+        onPublished?.();
       }
+      input.current?.focus({ preventScroll: true });
     } catch (cause) {
-      const message = userSafeError(cause, "Không thể gửi bài viết. Nội dung đã nhập vẫn được giữ lại.");
-      const code = cause instanceof ApiError ? cause.code : undefined;
-      const status = cause instanceof ApiError ? cause.status : undefined;
-      if (cause instanceof ApiError && cause.fieldErrors) {
-        const mapped = mapPostFieldErrors(cause.fieldErrors);
-        if (Object.keys(mapped).length > 0) setFieldErrors(mapped);
+      // Keep the draft and the idempotency key: the user retries the same payload.
+      if ((cause as ApiError).code === "IDEMPOTENCY_KEY_REUSED") {
+        // The server saw this key with a different payload; replaying it would deadlock the retry.
+        idempotency.current = null;
       }
-      setSubmitError({ message, code, status });
+      const rawError = mapTypedPostError(cause, "create", locale);
+      const localizedError =
+        typeof userSafeError === "function"
+          ? userSafeError(
+              rawError,
+              locale === "en" ? "Could not publish post. Please try again." : "Không thể đăng bài viết. Vui lòng thử lại.",
+              locale,
+            )
+          : rawError;
+      setSubmitError(localizedError);
     } finally {
       publishingRef.current = false;
       setPublishing(false);
     }
   }
 
+  const targetText = targetLabel(target, locale);
+  const postTypeLabels: Record<PostType, string> = {
+    SHARE: locale === "en" ? "Share" : "Chia sẻ",
+    REVIEW: locale === "en" ? "Review" : "Đánh giá",
+  };
+  const selfDisplayName = self.name?.trim() || "User";
+  const selfAvatarSrc = resolveAvatarSrc(self.avatar, selfDisplayName);
+
   return (
     <motion.div
-      id="shareDock"
+      id={modal ? "shareDockModal" : "shareDock"}
       role="region"
-      aria-label="New post"
+      aria-label={t("composer.title")}
       hidden={!visible}
-      className={`floating-share-dock ${expanded ? "" : "collapsed"}`}
-      layout
+      className={modal ? "w-full" : `bento-shell w-full ${expanded ? "is-active" : ""}`}
       initial={false}
-      transition={{
-        layout: { duration: 0.24, ease: [0.2, 0.8, 0.2, 1] },
-      }}
-      style={{
-        x: "-50%",
-        borderRadius: expanded ? 16 : 30,
-        transition: "none",
-      }}
       onPointerDownCapture={() => setKeyboardFocus(false)}
       onKeyDownCapture={(event) => {
         if (event.key === "Tab") setKeyboardFocus(true);
       }}
     >
-      <Button
-        ref={toggle}
-        id="composerToggle"
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="composer-toggle"
-        hidden={expanded}
-        aria-label="Create a post"
-        aria-expanded={expanded}
-        aria-controls="composerPanel"
-        onClick={(event) => {
-          setKeyboardFocus(event.detail === 0);
-          focusTarget.current = "input";
-          setExpanded(true);
-        }}
-      >
-        <Plus aria-hidden="true" style={{ width: 32, height: 32 }} />
-      </Button>
-      <div
-        id="composerPanel"
-        className="composer-panel"
-        hidden={!expanded}
-        style={{ animation: "none" }}
-      >
-        {visible && expanded && (
-          <LocationDialog
-            selected={target}
-            onSelect={(next) => {
-              setTarget(next);
-              input.current?.focus({ preventScroll: true });
+      <div className={modal ? "p-0" : "bento-core p-4"}>
+        {!modal && (
+        <div hidden={expanded} style={{ display: expanded ? "none" : "flex" }} className="flex-col gap-3">
+          <Button
+            ref={toggle}
+            id="composerToggle"
+            type="button"
+            variant="ghost"
+            className="w-full h-auto justify-start gap-3 rounded-2xl px-3.5 py-3 text-left transition-colors hover:brightness-105"
+            aria-label={t("composer.toggleOpen")}
+            aria-expanded={expanded}
+            aria-controls="composerPanel"
+            style={{
+              backgroundColor: "var(--surface-subtle)",
+              color: "var(--text-main)",
+            }}
+            onClick={(event) => {
+              setKeyboardFocus(event.detail === 0);
+              focusTarget.current = "input";
+              setExpanded(true);
             }}
           >
-            <fieldset disabled={publishing} style={{ display: "contents" }} aria-busy={publishing}>
-              <div className="composer-heading">
-                <span>Tạo bài viết mới</span>
-                <Button
-                  id="minimizeComposer"
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="minimize-composer"
-                  aria-label="Minimize new post"
-                  onClick={() => {
-                    rememberSelection();
-                    focusTarget.current = "toggle";
-                    setExpanded(false);
-                  }}
+            <span className="vibe-avatar-ring inline-flex shrink-0">
+              <img
+                className="w-10 h-10 rounded-full object-cover shrink-0 block"
+                src={selfAvatarSrc}
+                alt=""
+                onError={(event) => {
+                  const fallback = monogramDataUrl(selfDisplayName);
+                  if (event.currentTarget.src !== fallback) event.currentTarget.src = fallback;
+                }}
+              />
+            </span>
+            <span className="text-[13px] sm:text-sm font-medium truncate flex-1" style={{ color: "var(--text-sub)" }}>
+              {locale === "en" ? "Where did you chill? Drop a review…" : "Hôm nay chill đâu? Review liền…"}
+            </span>
+          </Button>
+
+          <div
+            className="grid grid-cols-3 gap-1.5 sm:gap-2 pt-2.5 border-t"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              onClick={() => {
+                setPostType("SHARE");
+                setExpanded(true);
+                setTimeout(() => mediaInput.current?.click(), 50);
+              }}
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl min-h-[38px] px-2 text-[11.5px] sm:text-xs font-semibold border-0 bg-transparent hover:bg-[var(--surface-subtle)] cursor-pointer transition-colors whitespace-nowrap"
+              style={{ color: "var(--text-main)" }}
+            >
+              <span
+                className="w-6 h-6 rounded-lg inline-flex items-center justify-center shrink-0"
+                style={{ backgroundColor: "rgba(56, 189, 248, 0.14)", color: "var(--status-open)" }}
+                aria-hidden="true"
+              >
+                <ImagePlus size={14} />
+              </span>
+              <span>{locale === "en" ? "Photo" : "Ảnh / Video"}</span>
+            </motion.button>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              onClick={() => {
+                setPostType("REVIEW");
+                setExpanded(true);
+              }}
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl min-h-[38px] px-2 text-[11.5px] sm:text-xs font-semibold border-0 bg-transparent hover:bg-[var(--surface-subtle)] cursor-pointer transition-colors whitespace-nowrap"
+              style={{ color: "var(--text-main)" }}
+            >
+              <span
+                className="w-6 h-6 rounded-lg inline-flex items-center justify-center shrink-0"
+                style={{ backgroundColor: "rgba(251, 191, 36, 0.14)", color: "var(--score-amber)" }}
+                aria-hidden="true"
+              >
+                <Star size={14} />
+              </span>
+              <span>{locale === "en" ? "Review" : "Đánh giá"}</span>
+            </motion.button>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              onClick={() => {
+                setExpanded(true);
+                setPickerOpen(true);
+              }}
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl min-h-[38px] px-2 text-[11.5px] sm:text-xs font-semibold border-0 bg-transparent hover:bg-[var(--surface-subtle)] cursor-pointer transition-colors whitespace-nowrap"
+              style={{ color: "var(--text-main)" }}
+            >
+              <span
+                className="w-6 h-6 rounded-lg inline-flex items-center justify-center shrink-0"
+                style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent-ink)" }}
+                aria-hidden="true"
+              >
+                <MapPin size={14} />
+              </span>
+              <span>{locale === "en" ? "Place" : "Địa điểm"}</span>
+            </motion.button>
+          </div>
+        </div>
+        )}
+
+        <div id="composerPanel" className="composer-panel flex flex-col gap-3" hidden={!expanded}>
+          {visible && expanded && (
+            <>
+              <fieldset disabled={publishing} style={{ display: "contents" }} aria-busy={publishing}>
+                <div
+                  className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 pb-2.5 border-b"
+                  style={{ borderColor: "var(--border-subtle)" }}
                 >
-                  <Minus aria-hidden="true" />
-                </Button>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" id="composerPostType">
-                <div role="radiogroup" aria-label="Loại bài viết" className="flex gap-1">
-                  {postKinds.map(([kind, label]) => (
-                    <Button
-                      key={kind}
-                      id={`postType${kind}`}
-                      type="button"
-                      role="radio"
-                      variant={postType === kind ? "default" : "ghost"}
-                      size="sm"
-                      className="h-7 px-3"
-                      aria-checked={postType === kind}
-                      onClick={() => setPostType(kind)}
+                  {!modal && (
+                    <span
+                      className="order-1 flex-1 sm:flex-initial text-sm font-bold truncate min-w-0"
+                      style={{ color: "var(--text-main)" }}
                     >
-                      {label}
-                    </Button>
-                  ))}
-                </div>
-                {postType === "REVIEW" && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div
-                      role="radiogroup"
-                      aria-label="Điểm đánh giá"
-                      aria-invalid={Boolean(fieldErrors.score)}
-                      aria-describedby={fieldErrors.score ? "composerScoreError" : undefined}
-                      id="reviewScore"
-                      className="flex items-center"
-                    >
-                      {[1, 2, 3, 4, 5].map((value) => (
-                        <Button
-                          key={value}
-                          type="button"
-                          role="radio"
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7"
-                          data-score={value}
-                          aria-checked={score === value}
-                          aria-label={`${value} sao`}
-                          onClick={() => setStarScore(value)}
-                        >
-                          <Star aria-hidden="true" size={16} fill={score && value <= score ? "currentColor" : "none"} />
-                        </Button>
-                      ))}
-                    </div>
-                    <Input
-                      id="reviewScoreInput"
-                      type="number"
-                      inputMode="numeric"
-                      aria-label="Điểm đánh giá (1 đến 5)"
-                      aria-invalid={Boolean(fieldErrors.score)}
-                      aria-describedby={fieldErrors.score ? "composerScoreError" : undefined}
-                      placeholder="1–5"
-                      value={displayedScoreInput}
-                      disabled={publishing}
-                      className="h-7 w-16 px-2 text-center text-xs"
-                      onChange={(event) => handleScoreInputChange(event.target.value)}
-                    />
-                  </div>
-                )}
-              </div>
-              {postType === "REVIEW" && fieldErrors.score && (
-                <p id="composerScoreError" role="alert" className="text-xs text-red-600 dark:text-red-400">
-                  {fieldErrors.score}
-                </p>
-              )}
-              <div
-                className={`share-input-capsule ${keyboardFocus ? "focus-within:outline-2 focus-within:outline-offset-4 focus-within:outline-violet-500" : ""}`}
-                style={{ height: "auto", minHeight: 32 }}
-              >
-                <img
-                  className="share-avatar-mini"
-                  src={assetUrl(self.avatar)}
-                  alt=""
-                />
-                <Textarea
-                  ref={input}
-                  id="shareTextInput"
-                  className="share-text-input"
-                  aria-label="Share something"
-                  aria-invalid={Boolean(fieldErrors.content)}
-                  aria-describedby={fieldErrors.content ? "composerContentError" : undefined}
-                  placeholder={postType === "REVIEW" ? "Chia sẻ đánh giá trải nghiệm tại địa điểm…" : "Share something"}
-                  autoComplete="off"
-                  rows={Math.min(4, text.split("\n").length)}
-                  value={text}
-                  disabled={publishing}
-                  style={{
-                    minHeight: 32,
-                    resize: "none",
-                    outline: "none",
-                    boxShadow: "none",
-                    border: 0,
-                    borderRadius: 0,
-                    padding: "6px 0",
-                    lineHeight: "20px",
-                  }}
-                  onChange={(event) => {
-                    setText(event.target.value);
-                    rememberSelection();
-                  }}
-                  onSelect={rememberSelection}
-                  onBlur={rememberSelection}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key === "Enter" &&
-                      !event.shiftKey &&
-                      !event.nativeEvent.isComposing &&
-                      event.nativeEvent.keyCode !== 229
-                    ) {
-                      event.preventDefault();
-                      publish();
-                    }
-                  }}
-                />
-                <EmojiPicker
-                  rememberSelection={rememberSelection}
-                  onInsert={insertEmoji}
-                  restoreSelection={restoreSelection}
-                />
-              </div>
-              {fieldErrors.content && (
-                <p id="composerContentError" role="alert" className="text-xs text-red-600 dark:text-red-400">
-                  {fieldErrors.content}
-                </p>
-              )}
-              <div
-                id="attachmentPreviewBar"
-                className={`attachment-preview-bar ${attachment || target ? "has-items" : ""}`}
-              >
-                {attachment && (
+                      {t("composer.title")}
+                    </span>
+                  )}
                   <div
-                    className="preview-pill"
-                    data-type={attachment.type === "document" ? "file" : "image"}
+                    role="tablist"
+                    aria-label={t("composer.title")}
+                    className={`${modal ? "flex w-full sm:inline-flex sm:w-auto" : "order-3 sm:order-2 flex w-full sm:inline-flex sm:w-auto sm:mr-auto"} items-center rounded-full p-0.5 border shrink-0`}
+                    style={{
+                      backgroundColor: "var(--surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                    }}
                   >
-                    {attachment.type === "document" ? (
-                      <a
-                        className="preview-open-btn"
-                        href={attachment.url}
-                        download={attachment.name}
-                        aria-label={`Download ${attachment.name}`}
-                      >
-                        <FileText aria-hidden="true" size={14} />
-                        <span className="truncate">{attachment.name}</span>
-                      </a>
-                    ) : (
-                      <motion.button
+                    {(["SHARE", "REVIEW"] as PostType[]).map(value => (
+                      <Button
+                        key={value}
                         type="button"
-                        className="preview-open-btn"
-                        layoutId={layoutId}
-                        transition={{ duration: 0.2 }}
-                        aria-label={`Preview ${attachment.name}`}
-                        onClick={() => setPreview({ ...attachment, layoutId })}
+                        role="tab"
+                        id={`postTypeTab${value}`}
+                        aria-selected={postType === value}
+                        variant="ghost"
+                        size="sm"
+                        className="flex-1 sm:flex-initial h-7 rounded-full px-3 text-xs font-semibold whitespace-nowrap"
+                        style={{
+                          backgroundColor: postType === value ? "var(--accent)" : "transparent",
+                          color: postType === value ? "var(--accent-fg)" : "var(--text-sub)",
+                        }}
+                        disabled={publishing || (value === "REVIEW" && reviewTabBlocked)}
+                        onClick={() => {
+                          if (value === "REVIEW" && reviewTabBlocked) return;
+                          setPostType(value);
+                          setFieldErrors(null);
+                          if (value === "SHARE") setAttributes([]);
+                        }}
                       >
-                        {attachment.type === "video" ? (
-                          <video
-                            src={attachment.url}
-                            muted
-                            playsInline
-                            preload="metadata"
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <img src={attachment.url} alt="" />
-                        )}
-                        <span className="truncate">{attachment.name}</span>
-                      </motion.button>
-                    )}
+                        {postTypeLabels[value] ?? POST_TYPE_LABELS[value]}
+                      </Button>
+                    ))}
+                  </div>
+                  {!modal && (
                     <Button
+                      id="minimizeComposer"
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="preview-remove-btn h-6 w-6 shrink-0"
-                      aria-label="Remove attachment"
-                      disabled={publishing}
-                      onClick={removeAttachment}
+                      className="order-2 sm:order-3 minimize-composer h-8 w-8 rounded-full shrink-0"
+                      aria-label={t("composer.toggleClose")}
+                      onClick={() => {
+                        rememberSelection();
+                        focusTarget.current = "toggle";
+                        setExpanded(false);
+                      }}
                     >
-                      <X aria-hidden="true" size={12} />
+                      <Minus aria-hidden="true" size={16} />
                     </Button>
+                  )}
+                </div>
+
+                <div
+                  className={`share-input-capsule rounded-2xl px-3 py-2 border flex items-start gap-2.5 ${keyboardFocus ? "ring-2" : ""}`}
+                  style={{
+                    height: "auto",
+                    minHeight: 56,
+                    backgroundColor: "var(--surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  <div className="flex items-start pt-1 shrink-0 self-start">
+                    <img
+                      className="share-avatar-mini w-8 h-8 rounded-full object-cover shrink-0 border"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                      src={selfAvatarSrc}
+                      alt=""
+                      onError={(event) => {
+                        const fallback = monogramDataUrl(selfDisplayName);
+                        if (event.currentTarget.src !== fallback) event.currentTarget.src = fallback;
+                      }}
+                    />
                   </div>
-                )}
-                {target && (
-                  <div
-                    className="preview-pill"
-                    data-type="location"
-                    id="composerPlace"
-                    data-target-kind={target.kind}
-                    data-category-id={target.primaryCategoryId || ""}
-                  >
-                    <DialogTrigger asChild>
+                  <Textarea
+                    ref={input}
+                    id="shareTextInput"
+                    className="share-text-input flex-1 min-w-0 bg-transparent text-sm resize-none"
+                    aria-label={t("composer.title")}
+                    placeholder={postType === "REVIEW" ? t("composer.placeholderReview") : t("composer.placeholderShare")}
+                    autoComplete="off"
+                    rows={Math.max(2, Math.min(6, text.split("\n").length))}
+                    value={text}
+                    disabled={publishing}
+                    style={{
+                      minHeight: 44,
+                      resize: "none",
+                      outline: "none",
+                      boxShadow: "none",
+                      border: 0,
+                      borderRadius: 0,
+                      padding: "4px 0",
+                      lineHeight: "20px",
+                      color: "var(--text-main)",
+                    }}
+                    onChange={(event) => {
+                      setText(event.target.value);
+                      rememberSelection();
+                    }}
+                    onSelect={rememberSelection}
+                    onBlur={rememberSelection}
+                    onKeyDown={(event) => {
+                      const composing = Boolean(event.nativeEvent?.isComposing) || event.nativeEvent?.keyCode === 229;
+                      if (
+                        event.key === "Enter" &&
+                        (event.ctrlKey || event.metaKey) &&
+                        !composing
+                      ) {
+                        event.preventDefault();
+                        void publish();
+                      }
+                    }}
+                  />
+                  <EmojiPicker
+                    rememberSelection={rememberSelection}
+                    onInsert={insertEmoji}
+                    restoreSelection={restoreSelection}
+                  />
+                </div>
+
+                <div id="attachmentPreviewBar" className={`attachment-preview-bar ${attachments.length || targetText ? "has-items" : ""}`}>
+                  {attachments.map((attachment) => (
+                    <div key={attachment.url} className="preview-pill" data-type={attachment.type === "document" ? "file" : "image"}>
+                      {attachment.type === "document" ? (
+                        <a
+                          className="preview-open-btn"
+                          href={attachment.url}
+                          download={attachment.name}
+                          aria-label={locale === "en" ? `Download ${attachment.name}` : `Tải xuống ${attachment.name}`}
+                        >
+                          <FileText aria-hidden="true" size={14} />
+                          <span className="truncate">{attachment.name}</span>
+                        </a>
+                      ) : (
+                        <motion.button
+                          type="button"
+                          className="preview-open-btn"
+                          transition={{ duration: 0.2 }}
+                          aria-label={locale === "en" ? `Preview ${attachment.name}` : `Xem trước ${attachment.name}`}
+                          onClick={() => setPreview({ ...attachment })}
+                        >
+                          {attachment.type === "video" ? (
+                            <video src={attachment.url} muted playsInline preload="metadata" aria-hidden="true" />
+                          ) : (
+                            <img src={attachment.url} alt="" />
+                          )}
+                          <span className="truncate">{attachment.name}</span>
+                        </motion.button>
+                      )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="preview-remove-btn h-6 w-6 shrink-0"
+                        aria-label={`${t("composer.removeAttachment")} ${attachment.name}`}
+                        disabled={publishing}
+                        onClick={() => removeAttachment(attachment)}
+                      >
+                        <X aria-hidden="true" size={12} />
+                      </Button>
+                    </div>
+                  ))}
+                  {targetText && (
+                    <div className="preview-pill" data-type="location">
                       <Button
                         type="button"
                         variant="ghost"
                         className="preview-open-btn h-auto"
-                        aria-label={`Đổi địa điểm: ${target.name}`}
+                        aria-label={`${t("composer.changePlacePrefix")}: ${targetText}`}
+                        onClick={() => setPickerOpen(true)}
                       >
-                        {target.kind === "proposal" ? <Clock aria-hidden="true" size={14} /> : <MapPin aria-hidden="true" size={14} />}
-                        <span className="truncate">{target.name}{target.kind === "proposal" ? " (chờ duyệt)" : ""}</span>
+                        <MapPin aria-hidden="true" size={14} />
+                        <span className="truncate">{targetText}</span>
                       </Button>
-                    </DialogTrigger>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="preview-remove-btn h-6 w-6 shrink-0"
-                      aria-label="Bỏ địa điểm"
-                      onClick={() => {
-                        setTarget(undefined);
-                        input.current?.focus({ preventScroll: true });
-                      }}
-                    >
-                      <X aria-hidden="true" size={12} />
-                    </Button>
-                  </div>
-                )}
-              </div>
-              {fieldErrors.target && (
-                <p id="composerPlaceError" role="alert" className="text-xs text-red-600 dark:text-red-400">
-                  {fieldErrors.target}
-                </p>
-              )}
-              {target?.kind === "proposal" && (
-                <p id="composerPendingNotice" role="status" className="rounded-md bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-                  Đề xuất địa điểm đang chờ duyệt: bài viết sẽ được lưu ở trạng thái chờ duyệt và chưa xuất hiện trên feed công khai cho đến khi được duyệt.
-                </p>
-              )}
-              {closedBlockReason && (
-                <p
-                  id="composerPlaceClosedNotice"
-                  role="status"
-                  data-business-status={target?.businessStatus || ""}
-                  className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
-                >
-                  {closedBlockReason}
-                </p>
-              )}
-              {postType === "REVIEW" && (
-                <div id="reviewAttributesSection" className="rounded-lg border border-border/70 px-2.5 py-2 text-xs">
-                  <Button
-                    id="toggleReviewAttributes"
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-auto w-full justify-between px-1 py-0.5 text-xs font-medium"
-                    aria-expanded={attributesOpen}
-                    aria-controls="reviewAttributesPanel"
-                    onClick={toggleReviewAttributes}
-                  >
-                    <span>Đánh giá thuộc tính chuyên sâu (tùy chọn)</span>
-                    {attributesOpen ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-                  </Button>
-                  {attributesOpen && (
-                    <div id="reviewAttributesPanel" className="mt-2 grid gap-2">
-                      {!target ? (
-                        <p id="reviewAttributesHint" className="text-muted-foreground">
-                          Hãy chọn địa điểm hoặc đề xuất trước để tải thuộc tính chuyên sâu theo lĩnh vực.
-                        </p>
-                      ) : !categoryId ? (
-                        <p id="reviewAttributesHint" className="text-muted-foreground">
-                          Địa điểm chưa có danh mục chính để gợi ý thuộc tính chuyên sâu.
-                        </p>
-                      ) : loadingAttributes ? (
-                        <p role="status" className="text-muted-foreground">Đang tải thuộc tính theo lĩnh vực…</p>
-                      ) : attributesLoadError ? (
-                        <p role="alert" className="text-red-600 dark:text-red-400">{attributesLoadError}</p>
-                      ) : (
-                        <>
-                          {attributes.length === 0 ? (
-                            <p id="reviewAttributesEmpty" className="text-muted-foreground">
-                              Không chọn thuộc tính chuyên sâu nào (các thuộc tính bỏ qua sẽ không tự gán điểm 3).
-                            </p>
-                          ) : (
-                            <div id="reviewAttributesList" className="grid gap-1.5">
-                              {attributes.map((entry) => {
-                                const def = categoryAttributes.find((item) => item.id === entry.attributeId);
-                                const label = def?.name || entry.attributeId;
-                                return (
-                                  <div
-                                    key={entry.attributeId}
-                                    data-attribute-id={entry.attributeId}
-                                    className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/40 px-2 py-1"
-                                  >
-                                    <span className="font-medium">{label}</span>
-                                    <div className="flex items-center gap-1">
-                                      <div role="radiogroup" aria-label={`Điểm thuộc tính ${label}`} className="flex items-center">
-                                        {[1, 2, 3, 4, 5].map((value) => (
-                                          <Button
-                                            key={value}
-                                            type="button"
-                                            role="radio"
-                                            variant="ghost"
-                                            size="icon"
-                                            className="h-6 w-6"
-                                            data-attribute-score={value}
-                                            aria-checked={entry.score === value}
-                                            aria-label={`${label}: ${value} sao`}
-                                            onClick={() => setAttributeScore(entry.attributeId, value)}
-                                          >
-                                            <Star
-                                              aria-hidden="true"
-                                              size={13}
-                                              fill={entry.score && value <= entry.score ? "currentColor" : "none"}
-                                            />
-                                          </Button>
-                                        ))}
-                                      </div>
-                                      <span className="min-w-[4.5rem] text-right text-[11px] text-muted-foreground">
-                                        {entry.score ? `${entry.score}/5 sao` : "Chưa chấm"}
-                                      </span>
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon"
-                                        className="h-6 w-6"
-                                        data-remove-attribute={entry.attributeId}
-                                        aria-label={`Bỏ thuộc tính ${label}`}
-                                        onClick={() => removeAttribute(entry.attributeId)}
-                                      >
-                                        <X aria-hidden="true" size={12} />
-                                      </Button>
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                          {nextSuggestedAttribute && (
-                            <Button
-                              id="addReviewAttributeBtn"
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              className="h-7 w-fit px-2 text-xs"
-                              data-add-attribute={nextSuggestedAttribute.id}
-                              onClick={() => addNextAttribute(nextSuggestedAttribute.id)}
-                            >
-                              + Thêm thuộc tính: {nextSuggestedAttribute.name}
-                            </Button>
-                          )}
-                          <p className="text-[11px] text-muted-foreground">
-                            Tùy chọn: thuộc tính chưa chấm hoặc đã bỏ sẽ không gửi lên và không tự gán điểm 3.
-                          </p>
-                        </>
-                      )}
-                      {fieldErrors.attributes && (
-                        <p id="composerAttributesError" role="alert" className="text-red-600 dark:text-red-400">
-                          {fieldErrors.attributes}
-                        </p>
-                      )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="preview-remove-btn h-6 w-6 shrink-0"
+                        aria-label={t("composer.removeAttachment")}
+                        disabled={publishing}
+                        onClick={() => {
+                          setComposerDraft((draft) => ({ ...draft, target: null, attributes: [] }));
+                          input.current?.focus({ preventScroll: true });
+                        }}
+                      >
+                        <X aria-hidden="true" size={12} />
+                      </Button>
                     </div>
                   )}
                 </div>
-              )}
-              {submitError && (
-                <div
-                  id="composerSubmitError"
-                  role="alert"
-                  data-error-code={submitError.code || ""}
-                  data-error-status={submitError.status ?? ""}
-                  className="rounded-md border border-red-300 bg-red-50 px-2.5 py-1.5 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
-                >
-                  {submitError.message}
-                </div>
-              )}
-              {submitStatus && (
-                <div
-                  id="composerSubmitStatus"
-                  role="status"
-                  data-publish-status={submitStatus.publishStatus}
-                  className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
-                >
-                  {submitStatus.message}
-                </div>
-              )}
-              <div
-                className="share-actions-bar"
-                style={{ height: "auto", minHeight: 30, flexWrap: "wrap" }}
-              >
-                <div
-                  className="share-tools-group"
-                  style={{
-                    flexWrap: "wrap",
-                    columnGap: "clamp(5px, 2vw, 16px)",
-                    rowGap: 4,
-                  }}
-                >
-                  <Input
-                    ref={mediaInput}
-                    id="imageAttachmentInput"
-                    type="file"
-                    accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime"
-                    disabled={publishing}
-                    hidden
-                    aria-label="Attach image or video"
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      event.target.value = "";
-                      if (file) attachFile(file);
+
+                {postType === "REVIEW" && (
+                  <div
+                    className="flex flex-wrap items-center gap-1.5 rounded-2xl px-3 py-2 border"
+                    role="group"
+                    aria-label={t("composer.starScoreLabel")}
+                    style={{
+                      backgroundColor: "var(--surface-subtle)",
+                      borderColor: "var(--border-subtle)",
                     }}
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="tool-btn h-auto p-0"
-                    title="Attach Image or Video"
-                    disabled={publishing}
-                    onClick={() => mediaInput.current?.click()}
                   >
-                    <ImagePlus aria-hidden="true" />
-                    <span>Media</span>
-                  </Button>
-                  <DialogTrigger asChild>
+                    <span className="text-xs font-semibold mr-1" style={{ color: "var(--text-main)" }}>
+                      {t("composer.starScoreLabel")}
+                    </span>
+                    <div className="inline-flex items-center gap-1 shrink-0">
+                      {[1, 2, 3, 4, 5].map(score => (
+                        <Button
+                          key={score}
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7 rounded-full"
+                          data-author-score={score}
+                          aria-label={t("composer.starAria", { score })}
+                          aria-pressed={authorScore === score}
+                          disabled={publishing}
+                          style={{ color: authorScore !== null && score <= authorScore ? "var(--score-amber)" : "var(--text-sub)" }}
+                          onClick={() => setAuthorScore(authorScore === score ? null : score)}
+                        >
+                          <Star size={16} aria-hidden="true" fill={authorScore !== null && score <= authorScore ? "currentColor" : "none"} />
+                        </Button>
+                      ))}
+                    </div>
+                    {authorScore !== null && (
+                      <span className="ml-auto text-xs font-bold tabular-nums" style={{ color: "var(--score-amber)" }}>
+                        {authorScore}.0 / 5
+                      </span>
+                    )}
+                    {fieldErrors?.authorScore && (
+                      <p id="composerAuthorScoreError" role="alert" className="w-full text-xs text-destructive m-0">
+                        {fieldErrors.authorScore}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {postType === "REVIEW" ? (
+                  reviewCategoryId ? (
+                    <DeepReviewSection
+                      categoryId={reviewCategoryId}
+                      rows={attributes}
+                      onChange={setAttributes}
+                      expanded={deepReviewExpanded}
+                      onExpandedChange={setDeepReviewExpanded}
+                      disabled={publishing}
+                      locale={locale}
+                    />
+                  ) : (
+                    <p id="composerReviewHint" role="status" className="text-xs m-0" style={{ color: "var(--text-sub)" }}>
+                      {locale === "en"
+                        ? "Select a place first to view category-specific review criteria."
+                        : "Chọn địa điểm trước để xem các thuộc tính đánh giá."}
+                    </p>
+                  )
+                ) : (
+                  <p className="text-xs m-0" style={{ color: "var(--text-sub)" }}>
+                    {t("composer.shareModeNote")}
+                  </p>
+                )}
+
+                {postType === "REVIEW" && (
+                  <ReviewAiAssist
+                    key={JSON.stringify([targetPlace?.id, reviewCategoryId, localText, audience])}
+                    placeId={targetPlace?.id ?? null}
+                    categoryId={reviewCategoryId}
+                    content={localText}
+                    friends={audience === "Friends"}
+                    rows={attributes}
+                    onChange={setAttributes}
+                    onApplied={() => setDeepReviewExpanded(true)}
+                    unavailable={reviewAiUnavailable}
+                    onUnavailable={() => setReviewAiUnavailable(true)}
+                    disabled={publishing || reviewTabBlocked}
+                    locale={locale}
+                  />
+                )}
+
+                {targetTempClosed && (
+                  <p
+                    data-testid="composer-closure-notice"
+                    role="status"
+                    className="rounded-xl border px-3 py-2 text-xs font-medium m-0"
+                    style={{
+                      backgroundColor: "var(--score-amber-soft)",
+                      borderColor: "color-mix(in srgb, var(--score-amber) 45%, var(--border-subtle))",
+                      color: "var(--text-main)",
+                    }}
+                  >
+                    {t("composer.closureTempNotice")}
+                  </p>
+                )}
+                {targetClosedHard && (
+                  <p
+                    data-testid="composer-closure-notice"
+                    role="alert"
+                    className="rounded-xl border px-3 py-2 text-xs font-medium m-0"
+                    style={{
+                      backgroundColor: "color-mix(in srgb, var(--danger) 10%, var(--surface-subtle))",
+                      borderColor: "color-mix(in srgb, var(--danger) 35%, var(--border-subtle))",
+                      color: "var(--danger)",
+                    }}
+                  >
+                    {targetPlace?.businessStatus === "RELOCATED"
+                      ? t("composer.closureRelocatedNotice")
+                      : t("composer.closurePermNotice")}
+                  </p>
+                )}
+                {fieldErrors?.target && (
+                  <p id="composerTargetError" role="alert" className="text-xs text-destructive m-0">
+                    {fieldErrors.target}
+                  </p>
+                )}
+                {fieldErrors?.contentOrMedia && (
+                  <p id="composerContentError" role="alert" className="text-xs text-destructive m-0">
+                    {fieldErrors.contentOrMedia}
+                  </p>
+                )}
+                {fieldErrors?.mediaIds && (
+                  <p id="composerMediaError" role="alert" className="text-xs text-destructive m-0">
+                    {fieldErrors.mediaIds}
+                  </p>
+                )}
+                {fieldErrors?.attributes && (
+                  <p id="composerAttributesError" role="alert" className="text-xs text-destructive m-0">
+                    {fieldErrors.attributes}
+                  </p>
+                )}
+                {submitError && (
+                  <p id="composerSubmitError" role="alert" className="text-xs text-destructive m-0">
+                    {submitError}
+                  </p>
+                )}
+                {notice && (
+                  <p id="composerNotice" role="status" className="text-xs font-medium m-0" style={{ color: "var(--status-open)" }}>
+                    {notice}
+                  </p>
+                )}
+
+                <div className="share-actions-bar flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ height: "auto", minHeight: 34, borderColor: "var(--border-subtle)" }}>
+                  <div className="share-tools-group flex flex-wrap items-center gap-2">
+                    <Input
+                      ref={mediaInput}
+                      id="imageAttachmentInput"
+                      type="file"
+                      accept={ACCEPTED_FILE_TYPES.join(",")}
+                      multiple
+                      disabled={publishing}
+                      hidden
+                      aria-label={t("composer.addMedia")}
+                      onChange={(event) => {
+                        attachFiles(event.target.files);
+                        event.target.value = "";
+                      }}
+                    />
                     <Button
-                      id="locationToolBtn"
                       type="button"
                       variant="ghost"
-                      className="tool-btn h-auto p-0"
-                      title="Chọn địa điểm (bắt buộc)"
-                      aria-invalid={Boolean(fieldErrors.target)}
-                      aria-describedby={fieldErrors.target ? "composerPlaceError" : undefined}
+                      className="tool-btn h-8 rounded-full px-2.5 text-xs font-semibold"
+                      title={t("composer.addMedia")}
+                      disabled={publishing || attachments.length >= MAX_ATTACHMENTS}
+                      onClick={() => mediaInput.current?.click()}
                     >
-                      <MapPin aria-hidden="true" />
-                      <span>Địa điểm</span>
+                      <ImagePlus aria-hidden="true" size={15} />
+                      <span>{locale === "en" ? "Media" : "Ảnh/Video"}</span>
                     </Button>
-                  </DialogTrigger>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        id="privacySelectBtn"
-                        type="button"
-                        variant="ghost"
-                        className="tool-btn privacy-select-btn h-auto p-0"
-                        title="Quyền hiển thị"
-                        data-visibility={audienceToVisibility(audience)}
-                        aria-label={`Quyền hiển thị: ${visibilityLabel(audience)}`}
-                      >
-                        <Globe aria-hidden="true" />
-                        <span id="privacyLabel">{visibilityLabel(audience)}</span>
-                        <ChevronDown className="chevron-svg" aria-hidden="true" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                      id="privacyMenu"
-                      className="privacy-menu show"
-                      side="top"
-                      align="start"
-                      collisionPadding={16}
-                      style={{
-                        position: "relative",
-                        bottom: "auto",
-                        left: "auto",
-                      }}
+                    <Button
+                      id="placeTargetBtn"
+                      type="button"
+                      variant="ghost"
+                      className="tool-btn h-8 rounded-full px-2.5 text-xs font-semibold"
+                      title={t("composer.selectPlace")}
+                      aria-label={targetText ? `${t("composer.selectPlace")}: ${targetText}` : t("composer.selectPlace")}
+                      disabled={publishing}
+                      onClick={() => setPickerOpen(true)}
                     >
-                      <DropdownMenuRadioGroup
-                        value={audience}
-                        onValueChange={(value) => {
-                          setSelectedAudience(value);
-                          setToast(`Quyền hiển thị: ${visibilityLabel(value)}`);
-                        }}
+                      <MapPin aria-hidden="true" size={15} />
+                      <span>{t("composer.selectPlace")}</span>
+                    </Button>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          id="privacySelectBtn"
+                          type="button"
+                          variant="ghost"
+                          className="tool-btn privacy-select-btn h-8 rounded-full px-2.5 text-xs font-semibold"
+                          title={t("composer.privacyLabel")}
+                          aria-label={`${t("composer.privacyLabel")}: ${audience}`}
+                        >
+                          <Globe aria-hidden="true" size={15} />
+                          <span id="privacyLabel">
+                            {audience === "Friends" ? t("composer.privacyFriends") : t("composer.privacyPublic")}
+                          </span>
+                          <ChevronDown className="chevron-svg" aria-hidden="true" size={14} />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        id="privacyMenu"
+                        className="privacy-menu show"
+                        side="top"
+                        align="start"
+                        collisionPadding={16}
+                        style={{ position: "relative", bottom: "auto", left: "auto" }}
                       >
-                        {composerAudiences.map((value) => (
-                          <DropdownMenuRadioItem
-                            key={value}
-                            value={value}
-                            data-audience={value}
-                            data-visibility={audienceToVisibility(value)}
-                            className={`privacy-opt ${audience === value ? "active" : ""}`}
-                            style={{ paddingLeft: 28 }}
-                          >
-                            {visibilityLabel(value)} ({value})
-                          </DropdownMenuRadioItem>
-                        ))}
-                      </DropdownMenuRadioGroup>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                        <DropdownMenuRadioGroup
+                          value={audience}
+                          onValueChange={(value) => {
+                            setSelectedAudience(value);
+                            setToast(
+                              locale === "en"
+                                ? `Audience set to: ${value}`
+                                : `Quyền riêng tư: ${value === "Friends" ? "Bạn bè" : "Công khai"}`,
+                            );
+                          }}
+                        >
+                          {AUDIENCE_OPTIONS.map((value) => (
+                            <DropdownMenuRadioItem
+                              key={value}
+                              value={value}
+                              className={`privacy-opt ${audience === value ? "active" : ""}`}
+                              style={{ paddingLeft: 28 }}
+                            >
+                              {value === "Friends" ? t("composer.privacyFriends") : t("composer.privacyPublic")}
+                            </DropdownMenuRadioItem>
+                          ))}
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 ml-auto">
+                    <span className="hidden sm:inline text-[11px]" style={{ color: "var(--text-sub)" }}>
+                      {t("composer.ctrlEnterHint")}
+                    </span>
+                    <Button
+                      id="sendPostBtn"
+                      type="button"
+                      className="send-post-btn rounded-full px-4 h-8 text-xs font-semibold"
+                      style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
+                      onClick={() => void publish()}
+                      disabled={publishing || targetClosedHard}
+                    >
+                      {publishing ? t("composer.publishing") : t("composer.publish")}
+                    </Button>
+                  </div>
                 </div>
-                <Button
-                  id="sendPostBtn"
-                  type="button"
-                  className="send-post-btn ml-auto"
-                  onClick={publish}
-                  disabled={publishing || Boolean(closedBlockReason)}
-                >
-                  {publishing ? "Đang gửi…" : "Đăng"}
-                </Button>
-              </div>
-            </fieldset>
-          </LocationDialog>
-        )}
+              </fieldset>
+              <PlaceTargetPicker
+                open={pickerOpen}
+                onOpenChange={setPickerOpen}
+                postType={postType}
+                selected={target}
+                accountId={session?.accountId}
+                onSelect={setTarget}
+                locale={locale}
+              />
+            </>
+          )}
+        </div>
       </div>
     </motion.div>
   );

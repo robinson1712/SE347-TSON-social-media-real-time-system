@@ -1,4 +1,4 @@
-"""Deterministic DevTools startup regression tests."""
+"""/: deterministic DevTools startup regression tests."""
 import io
 import json
 from pathlib import Path

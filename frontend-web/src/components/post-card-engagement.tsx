@@ -8,7 +8,8 @@ import { Input } from "@/components/ui/input";
 import { SecureImage } from "./secure-media";
 import { useSocial } from "./social-provider";
 import { api } from "@/lib/api-client";
-import { resolveVisiblePlaceCoverImageUrl } from "@/lib/place-search";
+import { translate, type Locale } from "@/lib/i18n";
+import { resolveVisiblePlaceCoverImageUrl } from "@/lib/place-contract";
 import type { Post, PostComment } from "@/lib/types";
 
 const REACTION_EMOJI: Record<string, string> = {
@@ -28,8 +29,8 @@ export function useNearViewport(ref: { current: Element | null }): boolean {
     if (near) return;
     const node = ref.current;
     if (!node || typeof IntersectionObserver !== "function") {
-      const id = setTimeout(() => setNear(true), 0);
-      return () => clearTimeout(id);
+      setNear(true);
+      return;
     }
     const observer = new IntersectionObserver(
       entries => {
@@ -65,11 +66,13 @@ export function runLimited<T>(task: () => Promise<T>): Promise<T> {
 export function ExpandableText({
   text,
   lines = 5,
+  locale,
   className,
   textProps,
 }: {
   text: string;
   lines?: number;
+  locale: Locale;
   className?: string;
   textProps?: Record<string, unknown>;
 }) {
@@ -102,7 +105,7 @@ export function ExpandableText({
           aria-expanded={expanded}
           onClick={() => setExpanded(value => !value)}
         >
-          {expanded ? "Thu gọn" : "Xem thêm"}
+          {translate(locale, expanded ? "post.seeLess" : "post.seeMore")}
         </button>
       )}
     </div>
@@ -114,10 +117,12 @@ export function PlacePhotoFallback({
   placeName,
   coverImageUrl,
   authenticated,
+  locale,
 }: {
   placeName?: string;
   coverImageUrl?: string | null;
   authenticated: boolean;
+  locale: Locale;
 }) {
   const [failed, setFailed] = useState<string | null>(null);
   const cover = resolveVisiblePlaceCoverImageUrl(coverImageUrl, authenticated);
@@ -132,7 +137,7 @@ export function PlacePhotoFallback({
   return (
     <figure className="post-place-visual m-0" data-testid="post-place-cover">
       {cover.startsWith("/api/media/") ? (
-        <SecureImage src={cover} alt={placeName ?? ""} className="post-place-visual-img" />
+        <SecureImage src={cover} alt={placeName ?? ""} allowAnonymous className="post-place-visual-img" />
       ) : (
         <img
           src={cover}
@@ -144,7 +149,7 @@ export function PlacePhotoFallback({
       )}
       <figcaption className="post-place-visual-label">
         <MapPin size={11} aria-hidden="true" />
-        <span>Ảnh của quán, không phải ảnh người đăng</span>
+        <span>{translate(locale, "post.placePhotoLabel")}</span>
       </figcaption>
     </figure>
   );
@@ -158,7 +163,7 @@ type SummaryState = {
   baseLikes: number;
 };
 
-export function computeReactionSummary(state: SummaryState | null, postId: string, current?: string) {
+function reactionSummary(state: SummaryState | null, postId: string, current?: string) {
   if (!state || state.postId !== postId) return null;
   const counts = { ...state.counts };
   const bump = (type: string | undefined, delta: number) => {
@@ -166,6 +171,7 @@ export function computeReactionSummary(state: SummaryState | null, postId: strin
     const key = type.toUpperCase();
     counts[key] = Math.max(0, (counts[key] ?? 0) + delta);
   };
+  // The summary was read with the viewer's reaction at `base`; a later change (or its rollback) only shifts that one type.
   if ((state.base ?? undefined) !== current) {
     bump(state.base, -1);
     bump(current, 1);
@@ -185,20 +191,21 @@ export function computeReactionSummary(state: SummaryState | null, postId: strin
  */
 export function PostEngagement({
   post,
+  locale,
   canComment,
   authenticated,
   onOpenComments,
   onSubmitComment,
 }: {
   post: Post;
+  locale: Locale;
   canComment: boolean;
   authenticated: boolean;
   onOpenComments: (replyToId?: string) => void;
   onSubmitComment: (text: string) => Promise<boolean>;
 }) {
-  const social = useSocial();
-  const loadComments = social?.loadComments;
-  const people = social?.people ?? [];
+  const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) => translate(locale, key, params);
+  const { loadComments, people } = useSocial();
   const rootRef = useRef<HTMLDivElement>(null);
   const near = useNearViewport(rootRef);
   const published = !post.publishStatus || post.publishStatus === "PUBLISHED";
@@ -227,7 +234,7 @@ export function PostEngagement({
       ? summary
       : null;
 
-  const shown = computeReactionSummary(activeSummary, post.id, currentReaction);
+  const shown = reactionSummary(activeSummary, post.id, currentReaction);
   const expectedOptimisticLikes = activeSummary
     ? Math.max(0, activeSummary.baseLikes + (currentReaction ? 1 : 0) - (activeSummary.base ? 1 : 0))
     : likeCount;
@@ -240,7 +247,7 @@ export function PostEngagement({
     : post.id;
   const hasSyncedSummary = Boolean(activeSummary && !serverLikesDiverged);
   useEffect(() => {
-    if (!near || !published || likeCount <= 0 || hasSyncedSummary || typeof api?.request !== "function") return;
+    if (!near || !published || likeCount <= 0 || hasSyncedSummary) return;
     if (summaryRequested.current === summaryFetchKey) return;
     summaryRequested.current = summaryFetchKey;
     const postId = post.id;
@@ -250,6 +257,7 @@ export function PostEngagement({
     const query = `targetType=POST&targetId=${encodeURIComponent(postId)}`;
     void runLimited(() => api.request<{ counts?: Record<string, number>; total?: number }>(`/api/reactions/summary?${query}`, { anonymous: !authenticated }))
       .then(result => {
+        // Stale (account switched) or the viewer/server updated meanwhile: drop stale read.
         if (version !== api.getVersion() || reactionNow.current !== startedWith || likesNow.current !== startedLikes) return;
         if (!result || typeof result !== "object" || typeof result.total !== "number" || !result.counts) return;
         setSummary({
@@ -294,13 +302,13 @@ export function PostEngagement({
   }
 
   const hasStats = reactionTotal > 0 || commentCount > 0 || repostCount > 0;
-  const nameOf = (item: PostComment) => item.author?.trim() || people.find(p => p.id === item.authorId)?.name || "Người dùng";
+  const nameOf = (item: PostComment) => item.author?.trim() || people.find(p => p.id === item.authorId)?.name || (locale === "en" ? "User" : "Người dùng");
   return (
     <div ref={rootRef} className="post-engagement flex flex-col gap-2 min-w-0" data-testid="post-engagement">
       {hasStats && (
         <div className="post-stats" data-testid="post-stats">
           {reactionTotal > 0 && (
-            <span className="post-stat" data-testid="post-reaction-summary" aria-label={`${reactionTotal} lượt cảm xúc`}>
+            <span className="post-stat" data-testid="post-reaction-summary" aria-label={t("post.statReactions", { count: reactionTotal })}>
               {shown && shown.top.length > 0 && (
                 <span className="post-stat-emoji" aria-hidden="true">
                   {shown.top.map(type => <span key={type}>{REACTION_EMOJI[type]}</span>)}
@@ -311,11 +319,11 @@ export function PostEngagement({
           )}
           {commentCount > 0 && (
             <button type="button" className="post-stat post-stat-link" data-testid="post-comment-count" onClick={() => onOpenComments()}>
-              {`${commentCount} bình luận`}
+              {t("post.statComments", { count: commentCount })}
             </button>
           )}
           {repostCount > 0 && (
-            <span className="post-stat" data-testid="post-repost-count">{`${repostCount} lượt đăng lại`}</span>
+            <span className="post-stat" data-testid="post-repost-count">{t("post.statReposts", { count: repostCount })}</span>
           )}
         </div>
       )}
@@ -325,16 +333,16 @@ export function PostEngagement({
             <li key={item.id} className="post-preview-item" data-testid="post-preview-comment" data-comment-id={item.id}>
               <div className="min-w-0 flex-1">
                 <strong className="post-preview-author">{nameOf(item)}</strong>
-                <ExpandableText text={item.text} lines={3} className="post-preview-text m-0 break-words [overflow-wrap:anywhere] whitespace-pre-wrap" />
+                <ExpandableText text={item.text} lines={3} locale={locale} className="post-preview-text m-0 break-words [overflow-wrap:anywhere] whitespace-pre-wrap" />
               </div>
               {canComment && (
                 <button
                   type="button"
                   className="post-preview-reply"
-                  aria-label={`Trả lời ${nameOf(item)}`}
+                  aria-label={t("post.previewReply", { name: nameOf(item) })}
                   onClick={() => onOpenComments(item.id)}
                 >
-                  Trả lời
+                  {t("comments.reply")}
                 </button>
               )}
             </li>
@@ -344,7 +352,7 @@ export function PostEngagement({
       {commentCount > 0 && (
         <button type="button" className="post-view-all" data-testid="post-view-all-comments" onClick={() => onOpenComments()}>
           <MessageCircle size={13} aria-hidden="true" />
-          {`Xem tất cả ${commentCount} bình luận`}
+          {t("post.viewAllComments", { count: commentCount })}
         </button>
       )}
       {canComment && authenticated && (
@@ -352,11 +360,11 @@ export function PostEngagement({
           <Input
             value={draft}
             disabled={busy}
-            placeholder="Viết bình luận..."
-            aria-label="Viết bình luận..."
+            placeholder={t("comments.placeholder")}
+            aria-label={t("comments.placeholder")}
             onChange={event => setDraft(event.target.value)}
           />
-          <Button type="submit" size="icon" variant="ghost" disabled={busy || !draft.trim()} aria-label="Gửi bình luận">
+          <Button type="submit" size="icon" variant="ghost" disabled={busy || !draft.trim()} aria-label={t("comments.send")}>
             <Send size={15} aria-hidden="true" />
           </Button>
         </form>

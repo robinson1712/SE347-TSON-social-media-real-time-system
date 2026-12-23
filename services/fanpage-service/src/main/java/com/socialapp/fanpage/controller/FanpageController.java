@@ -9,8 +9,13 @@ import com.socialapp.fanpage.entity.Fanpage;
 import com.socialapp.fanpage.entity.PageAdmin;
 import com.socialapp.fanpage.entity.PageFollower;
 import com.socialapp.fanpage.service.FanpageService;
+import com.socialapp.fanpage.verification.OfficialPlaceFanpageRepository;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
@@ -32,6 +37,26 @@ import org.springframework.web.bind.annotation.RestController;
 public class FanpageController {
 
     private final FanpageService fanpageService;
+    private final OfficialPlaceFanpageRepository officials;
+
+    /** Exposes verified/officialPlaceId so clients can tell an Official Fanpage without extra calls. */
+    private <T extends Iterable<Fanpage>> T withOfficial(T pages) {
+        Map<String, Fanpage> byId = new HashMap<>();
+        pages.forEach(p -> byId.put(p.getId(), p));
+        if (!byId.isEmpty()) {
+            officials.findByFanpageIdIn(byId.keySet()).forEach(o -> {
+                Fanpage p = byId.get(o.getFanpageId());
+                p.setVerified(true);
+                p.setOfficialPlaceId(o.getPlaceId());
+            });
+        }
+        return pages;
+    }
+
+    private Fanpage withOfficial(Fanpage page) {
+        withOfficial(List.of(page));
+        return page;
+    }
 
     @PostMapping
     public ResponseEntity<ApiResponse<Fanpage>> create(@Valid @RequestBody CreateFanpageRequest request) {
@@ -43,14 +68,14 @@ public class FanpageController {
 
     @GetMapping("/{id}")
     public ResponseEntity<ApiResponse<Fanpage>> getById(@PathVariable String id) {
-        return ResponseEntity.ok(ApiResponse.success(fanpageService.getPage(id)));
+        return ResponseEntity.ok(ApiResponse.success(withOfficial(fanpageService.getPage(id))));
     }
 
     @PatchMapping("/{id}")
     public ResponseEntity<ApiResponse<Fanpage>> update(
             @PathVariable String id,
             @Valid @RequestBody UpdateFanpageRequest request) {
-        return ResponseEntity.ok(ApiResponse.success("Fanpage updated", fanpageService.updatePage(id, request)));
+        return ResponseEntity.ok(ApiResponse.success("Fanpage updated", withOfficial(fanpageService.updatePage(id, request))));
     }
 
     @DeleteMapping("/{id}")
@@ -63,7 +88,7 @@ public class FanpageController {
     public ResponseEntity<ApiResponse<PageResponse<Fanpage>>> list(
             @RequestParam(required = false) String name,
             @PageableDefault(size = 20) Pageable pageable) {
-        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(fanpageService.listPages(name, capPageable(pageable)))));
+        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(withOfficial(fanpageService.listPages(name, capPageable(pageable))))));
     }
 
     @PostMapping("/{id}/follow")
@@ -102,12 +127,12 @@ public class FanpageController {
 
     @GetMapping("/me/managed")
     public ResponseEntity<ApiResponse<PageResponse<Fanpage>>> myManagedPages(@PageableDefault(size = 20) Pageable pageable) {
-        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(fanpageService.myManagedPages(capPageable(pageable)))));
+        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(withOfficial(fanpageService.myManagedPages(capPageable(pageable))))));
     }
 
     @GetMapping("/me/followed")
     public ResponseEntity<ApiResponse<PageResponse<Fanpage>>> myFollowedPages(@PageableDefault(size = 20) Pageable pageable) {
-        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(fanpageService.myFollowedPages(capPageable(pageable)))));
+        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(withOfficial(fanpageService.myFollowedPages(capPageable(pageable))))));
     }
 
     private static Pageable capPageable(Pageable pageable) {

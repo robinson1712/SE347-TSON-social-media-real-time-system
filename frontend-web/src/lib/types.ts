@@ -1,5 +1,8 @@
-import type { PlaceTarget, PostKind, ReviewAttributeAnswer, ReviewAttributeDraft } from "./place-post";
-
+import type { ThreadLockReason } from "./chat-request-contract.ts";
+import type { FanpageReviewReply } from "./place-contract.ts";
+import type { DeepReviewDraftRow, PlaceTarget } from "./place-post-contract.ts";
+import type { ProfileGender } from "./profile-contract.ts";
+export type { Locale } from "./i18n.ts";
 export type Person = {
   id: string;
   cover?: string;
@@ -7,9 +10,10 @@ export type Person = {
   avatar: string;
   bio: string;
   location: string;
-  workplace?: string;
-  gender?: "MALE" | "FEMALE" | "OTHER" | "";
+  /** `LocalDate` from `UserProfileResponse`, ISO `YYYY-MM-DD`. */
   dob?: string;
+  gender?: ProfileGender;
+  workplace?: string;
   readReceiptsEnabled?: boolean;
 };
 export type SharedPost = {
@@ -29,13 +33,23 @@ export type Message = {
   pending?: boolean;
   sharedPost?: SharedPost;
 };
-export type Conversation = { id?: string; participantId?: string; unread: number; messages: Message[] };
-export type Attachment = {
+export type Conversation = {
   id?: string;
+  participantId?: string;
+  fanpageId?: string;
+  chatRequestId?: string;
+  lockedReason?: ThreadLockReason;
+  unread: number;
+  lastMessagePreview?: string;
+  lastMessageAt?: string;
+  messages: Message[];
+};
+export type Attachment = {
   file?: File;
   url: string;
   type: "image" | "video" | "document";
   name: string;
+  mediaId?: string;
   postId?: string;
   pageId?: string;
   author?: Person;
@@ -48,9 +62,29 @@ export type PostComment = {
   createdAt: string;
   parentId?: string;
 };
+/** Backend-declared capabilities (`PostFull.permissions`). `false` is a hard no, never a hint. */
+export type PostPermissions = {
+  canViewAuthor: boolean;
+  canReact: boolean;
+  canComment: boolean;
+  canRate: boolean;
+  canFanpageReply?: boolean;
+};
 export type Post = {
+  permissions?: PostPermissions;
   authorId?: string;
   pageId?: string;
+  postType?: "SHARE" | "REVIEW";
+  placeId?: string;
+  placeProposalId?: string;
+  publishStatus?: string;
+  version?: number;
+  editCount?: number;
+  authorScore?: number;
+  feedReason?: string;
+  reviewAttributes?: { attributeId: string; score: number }[];
+  fanpageReplies?: FanpageReviewReply[];
+  accessMode?: string;
   sharedPostId?: string;
   commentCount?: number;
   shareCount?: number;
@@ -67,42 +101,17 @@ export type Post = {
   location?: string;
   audience?: string;
   own?: boolean;
-  /** PB-16 / PB-17 place-linked fields; absent on legacy Posts. */
-  postType?: "SHARE" | "REVIEW" | "PROMOTION";
-  placeId?: string;
-  score?: number;
-  version?: number;
-  feedReason?: string;
-  reviewAttributes?: ReviewAttributeAnswer[];
-  /** PB-48: publisher Fanpage and running state of a PROMOTION post. */
-  promotion?: { fanpageId: string; kind: "PROMOTION" | "OFFER" | "EVENT"; status: "ACTIVE" | "SCHEDULED" | "EXPIRED" };
-  /** PB-41 AC3: DTO access/permission metadata propagated from backend. */
-  accessMode?: "FULL" | "OWNER_STATE" | "ANONYMOUS_READ_ONLY";
-  authorDisplay?: string;
-  publishStatus?: string;
-  discardReason?: string;
-  retryAt?: string;
-  permissions?: {
-    canViewAuthor: boolean;
-    canReact: boolean;
-    canComment: boolean;
-    canRate: boolean;
-  };
-  placeBusinessStatus?: string;
-  placeCoverImageUrl?: string | null;
-  placeAddress?: string | null;
 };
 export type Preview = Attachment & { layoutId?: string };
 export type ComposerDraft = {
   text: string;
-  attachment: Attachment | null;
-  target?: PlaceTarget;
-  postType?: PostKind;
-  score?: number;
-  scoreInput?: string;
-  attributes?: ReviewAttributeDraft[];
-  attributesOpen?: boolean;
+  attachments: Attachment[];
+  location?: string;
   audience: string | null;
+  postType?: "SHARE" | "REVIEW";
+  target?: PlaceTarget | null;
+  authorScore?: number | null;
+  attributes?: DeepReviewDraftRow[];
 };
 export type LocalReport = {
   postId: string;
