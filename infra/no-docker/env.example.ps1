@@ -31,6 +31,12 @@ $CloudEnvironment = @{
     SUPABASE_FANPAGE_PASSWORD = ""
     SUPABASE_MODERATION_USER = ""
     SUPABASE_MODERATION_PASSWORD = ""
+    SUPABASE_RECOMMENDATION_USER = ""
+    SUPABASE_RECOMMENDATION_PASSWORD = ""
+
+    # Optional AI provider for recommendation-service and chatbot-service. Never commit real keys.
+    GEMINI_API_KEY = ""
+    OPENAI_API_KEY = ""
 
     # One Atlas free cluster can host both logical databases.
     MONGODB_CHAT_URI = "mongodb+srv://<user>:<password>@<cluster>/chat_db?retryWrites=true&w=majority"
@@ -52,6 +58,8 @@ $CloudEnvironment = @{
     STORAGE_BUCKET = "social-media"
     # Dedicated PRIVATE bucket; enable only after legacy Post media migration.
     STORAGE_PRIVATE_BUCKET = ""
+    # One-off move of legacy Post media into the private bucket: OFF | DRY_RUN | APPLY.
+    MEDIA_LEGACY_MIGRATION_MODE = "OFF"
 
     JWT_SECRET = "__GENERATED_JWT_SECRET__"
     # Exact browser origin(s), comma separated. Set to the public HTTPS origin for deployment.

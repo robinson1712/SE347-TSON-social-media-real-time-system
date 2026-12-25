@@ -74,8 +74,21 @@ def environment_file(path, values):
     atomic(path, ('\n'.join(lines) + '\n').encode())
 
 
+# Uvicorn drops idle connections after 5 s by default. The gateway reuses pooled connections and does not retry POST,
+# so a request sent at that moment failed with 500 (#242). Keep idle connections well past that.
+PYTHON_KEEP_ALIVE_SECONDS = 75
+
+
 def unit(service, release):
     name, port = service['name'], service['port']
+    python = service.get('runtime') == 'python'
+    directory = (release / 'source' / service['module'] if python else ROOT).as_posix()
+    executable = ((python_environment(service) / 'bin/python').as_posix()
+                  + f' -m uvicorn app.asgi:app --host 127.0.0.1 --port {port}'
+                  + f' --timeout-keep-alive {PYTHON_KEEP_ALIVE_SECONDS}') if python else (
+                      f'/usr/bin/java $JAVA_OPTS -jar {release}/apps/{name}.jar')
+    redis = 'EnvironmentFile=/opt/doan/env/native-redis.env' if python else (
+        'EnvironmentFile=-/opt/doan/env/native-redis.env')
     return f'''[Unit]
 Description=DoAn {name}
 After=network-online.target doan-kafka.service
@@ -85,10 +98,10 @@ StartLimitBurst=3
 [Service]
 User=doan
 Group=doan
-WorkingDirectory=/opt/doan
+WorkingDirectory={directory}
 EnvironmentFile={release}/env/{name}.env
-EnvironmentFile=-/opt/doan/env/native-redis.env
-ExecStart=/usr/bin/java $JAVA_OPTS -jar {release}/apps/{name}.jar
+{redis}
+ExecStart={executable}
 ExecStartPost=/opt/doan/deploy-agent/wait-health.sh {port} 300
 Restart=on-failure
 RestartSec=60
@@ -98,6 +111,33 @@ StandardError=append:/opt/doan/logs/{name}.err.log
 NoNewPrivileges=true
 PrivateTmp=true
 '''
+
+
+def python_environment(service):
+    name, digest = service['name'], service['requirements_sha256']
+    if not re.fullmatch(r'[a-z][a-z0-9-]{1,63}', name) or not re.fullmatch(r'[0-9a-f]{64}', digest):
+        raise ValueError('Invalid Python environment name or requirements hash')
+    return ROOT / 'python-venvs' / name / digest
+
+
+def prepare_python(release, service, log):
+    requirements = release / 'source' / service['module'] / 'requirements.txt'
+    if hashlib.sha256(requirements.read_bytes()).hexdigest() != service['requirements_sha256']:
+        raise ValueError('Python requirements checksum mismatch')
+    environment = python_environment(service)
+    ready = environment / '.ready'
+    if ready.is_file():
+        return
+    # An interrupted install is never reused. This path is confined to our managed venv cache.
+    if not environment.resolve().is_relative_to((ROOT / 'python-venvs').resolve()):
+        raise ValueError('Python environment outside managed cache')
+    if environment.exists():
+        shutil.rmtree(environment)
+    environment.parent.mkdir(parents=True, exist_ok=True)
+    command(['/usr/bin/python3.12', '-m', 'venv', str(environment)], log)
+    command([str(environment / 'bin/python'), '-m', 'pip', 'install', '--disable-pip-version-check',
+             '--no-cache-dir', '--only-binary=:all:', '-r', str(requirements)], log)
+    atomic(ready, service['requirements_sha256'].encode())
 
 
 def active_names():
@@ -125,15 +165,167 @@ def validate_manifest(manifest):
         ports.add(port)
         if not re.fullmatch(r'(services|infra)/[a-z0-9-]+', service['module']):
             raise ValueError('Invalid service module')
+        if service.get('runtime', 'java') not in {'java', 'python'}:
+            raise ValueError('Unsupported service runtime')
+        if service.get('runtime') == 'python':
+            python_environment(service)
     if not {'eureka-server','config-server','api-gateway'}.issubset(names):
         raise ValueError('Missing infrastructure')
     if not re.fullmatch(r'[a-z0-9.-]+', manifest['backend_host']):
         raise ValueError('Invalid backend hostname')
 
 
+def jdbc_with_schema(base, schema):
+    parts = urllib.parse.urlsplit(base.removeprefix('jdbc:'))
+    query = dict(urllib.parse.parse_qsl(parts.query))
+    if schema:
+        query['currentSchema'] = schema
+    return 'jdbc:' + urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
+
+
+def apply_local_stores(manifest):
+    """Apply private VM-local store overrides (/opt/doan/config/local-stores.json) for all-in-one Azure VM."""
+    override_path = ROOT / 'config/local-stores.json'
+    if not override_path.is_file():
+        return manifest
+    if os.name != 'nt' and (override_path.stat().st_mode & 0o077) != 0:
+        raise ValueError('local-stores.json must have 0600 permissions (no group or world access)')
+    cfg = json.loads(override_path.read_text(encoding='utf-8'))
+    if cfg.get('backend_host'):
+        host = str(cfg['backend_host']).strip()
+        if not re.fullmatch(r'[a-z0-9.-]+', host):
+            raise ValueError('Invalid local-stores backend_host')
+        manifest['backend_host'] = host
+    pg = cfg.get('postgres') or {}
+    if pg.get('jdbc_base'):
+        jdbc_base = str(pg['jdbc_base']).strip()
+        pg_user = str(pg.get('username', 'postgres')).strip()
+        pg_pass = str(pg.get('password', ''))
+        manifest['database_admin'] = {'url': jdbc_base, 'user': pg_user, 'password': pg_pass}
+    mongo = cfg.get('mongo') or {}
+    redis = cfg.get('redis') or {}
+    storage = cfg.get('storage') or {}
+    cors = cfg.get('cors_allowed_origins')
+    for service in manifest.get('services', []):
+        env = service.get('env')
+        if not isinstance(env, dict):
+            continue
+        if pg.get('jdbc_base') and 'CLOUD_POSTGRES_JDBC_URL' in env:
+            env['CLOUD_POSTGRES_JDBC_URL'] = jdbc_with_schema(str(pg['jdbc_base']).strip(), service.get('schema'))
+            env['CLOUD_POSTGRES_USERNAME'] = str(pg.get('username', 'postgres')).strip()
+            env['CLOUD_POSTGRES_PASSWORD'] = str(pg.get('password', ''))
+        if service.get('name') in mongo and mongo[service['name']]:
+            env['CLOUD_MONGODB_URI'] = str(mongo[service['name']]).strip()
+        if redis and 'CLOUD_REDIS_HOST' in env:
+            for k, v in redis.items():
+                if re.fullmatch(r'CLOUD_REDIS_[A-Z0-9_]+', str(k)):
+                    env[str(k)] = str(v)
+        if storage and service.get('name') == 'media-service':
+            for k, v in storage.items():
+                if re.fullmatch(r'CLOUD_STORAGE_[A-Z0-9_]+', str(k)):
+                    env[str(k)] = str(v)
+        if cors and 'CORS_ALLOWED_ORIGINS' in env:
+            env['CORS_ALLOWED_ORIGINS'] = str(cors).strip()
+    return manifest
+
+
+def parse_nextjs_upstream():
+    flag = ROOT / 'config/nextjs-upstream'
+    if not flag.exists():
+        return None
+    upstream = flag.read_text().strip()
+    match = re.fullmatch(r'(127\.0\.0\.1|localhost):([0-9]{1,5})', upstream)
+    if not match or not 1024 <= int(match[2]) <= 65535:
+        raise ValueError('Invalid nextjs-upstream: expected 127.0.0.1:PORT or localhost:PORT (1024-65535)')
+    return upstream, int(match[2])
+
+
+def frontend_unit(release, port, gateway_port):
+    ui_root = (release / 'ui').as_posix()
+    return f'''[Unit]
+Description=DoAn Next.js Frontend
+After=network-online.target doan-api-gateway.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=doan
+Group=doan
+WorkingDirectory={ui_root}/frontend-web
+Environment=NODE_ENV=production
+Environment=PORT={port}
+Environment=GATEWAY_UPSTREAM=http://127.0.0.1:{gateway_port}
+Environment=NEXT_PUBLIC_API_BASE_URL=
+Environment=NEXT_PUBLIC_WS_BASE_URL=
+ExecStart=/usr/bin/node {ui_root}/infra/no-docker/nextjs/run.mjs start
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+'''
+
+
+def prepare_frontend(release, manifest, log):
+    meta = manifest.get('frontend')
+    upstream = parse_nextjs_upstream()
+    if not meta or not upstream:
+        return
+    archive_name = meta.get('archive', 'frontend.tar')
+    lock_digest = meta.get('lock_sha256', '')
+    if archive_name != 'frontend.tar' or not re.fullmatch(r'[0-9a-f]{64}', lock_digest):
+        raise ValueError('Invalid frontend release metadata')
+    ui_dir = release / 'ui'
+    extract(release / archive_name, ui_dir)
+    fe_dir = ui_dir / 'frontend-web'
+    lock_file = fe_dir / 'package-lock.json'
+    if not lock_file.is_file() or hashlib.sha256(lock_file.read_bytes()).hexdigest() != lock_digest:
+        raise ValueError('Frontend package-lock checksum mismatch')
+    node_cache = ROOT / 'node-envs' / lock_digest
+    if not node_cache.resolve().is_relative_to((ROOT / 'node-envs').resolve()):
+        raise ValueError('Node environment outside managed cache')
+    ready = node_cache / '.ready'
+    if not ready.is_file():
+        if node_cache.exists():
+            shutil.rmtree(node_cache)
+        node_cache.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(fe_dir / 'package.json', node_cache / 'package.json')
+        shutil.copy2(lock_file, node_cache / 'package-lock.json')
+        command(['chown', '-R', 'doan:doan', str(node_cache)], log)
+        npm_env = dict(os.environ, HOME=str(ROOT), npm_config_cache=str(ROOT / '.npm'))
+        command(['runuser', '-u', 'doan', '--', 'npm', 'ci', '--omit=dev', '--no-audit', '--no-fund', '--prefix', str(node_cache)], log, npm_env)
+        atomic(ready, lock_digest.encode())
+    nm_link = fe_dir / 'node_modules'
+    if nm_link.exists() or nm_link.is_symlink():
+        if nm_link.is_dir() and not nm_link.is_symlink():
+            shutil.rmtree(nm_link)
+        else:
+            nm_link.unlink()
+    os.symlink(node_cache / 'node_modules', nm_link)
+    command(['chown', '-R', 'doan:doan', str(ui_dir)], log)
+    gateway_port = next(s['port'] for s in manifest['services'] if s['name'] == 'api-gateway')
+    _, fe_port = upstream
+    atomic(release / 'units/doan-nextjs.service', frontend_unit(release, fe_port, gateway_port).encode(), 0o644)
+
+
+def frontend_health(port, timeout_seconds=30):
+    deadline = time.time() + timeout_seconds
+    last_error = None
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f'http://127.0.0.1:{port}/', timeout=5) as response:
+                if response.status == 200:
+                    return
+        except Exception as err:
+            last_error = err
+            time.sleep(1)
+    raise RuntimeError(f'Frontend health failed on 127.0.0.1:{port}: {last_error}')
+
+
 def prepare(release, manifest, log):
-    if manifest.get('format') != 'prebuilt-jars-v1':
+    if manifest.get('format') not in {'prebuilt-jars-v1', 'prebuilt-services-v2'}:
         raise ValueError('CI-built prebuilt JAR release required; upgrade the publisher')
+    apply_local_stores(manifest)
     source = release / 'source'
     extract(release / 'source.tar', source)
     validate_manifest(manifest)
@@ -141,8 +333,9 @@ def prepare(release, manifest, log):
     ports = {s['name']: s['port'] for s in manifest['services']}
     for service in manifest['services']:
         name = service['name']
-        jar = release / 'apps' / (name + '.jar')
-        if not jar.is_file():
+        if service.get('runtime') == 'python':
+            prepare_python(release, service, log)
+        elif not (release / 'apps' / (name + '.jar')).is_file():
             raise RuntimeError('Missing executable JAR: ' + name)
         values = dict(service['env'])
         values['EUREKA_URI'] = f"http://127.0.0.1:{ports['eureka-server']}/eureka/"
@@ -187,18 +380,37 @@ def prepare(release, manifest, log):
             continue
         command(['runuser', '-u', 'doan', '--', 'psql', '-X', '--dbname', url, '-v', 'ON_ERROR_STOP=1', '--single-transaction', '-f', str(migration)], log, pg_env)
         atomic(marker, checksum.encode())
+    prepare_frontend(release, manifest, log)
 
 
 def caddy_config(manifest):
     gateway = next(s['port'] for s in manifest['services'] if s['name'] == 'api-gateway')
-    frontend = 'respond 404'
-    flag = ROOT / 'config/nextjs-upstream'
-    if flag.exists():
-        upstream = flag.read_text().strip()
-        match = re.fullmatch(r'(127\.0\.0\.1|localhost):([0-9]{1,5})', upstream)
-        if not match or not 1024 <= int(match[2]) <= 65535:
-            raise ValueError('Invalid nextjs-upstream: expected 127.0.0.1:PORT or localhost:PORT (1024-65535)')
-        frontend = 'reverse_proxy ' + upstream
+    upstream = parse_nextjs_upstream()
+    frontend = (
+        f'''reverse_proxy {upstream[0]} {{
+      header_up X-Forwarded-For {{http.request.remote.host}}
+      header_up X-Real-IP {{http.request.remote.host}}
+      header_up -Forwarded
+    }}'''
+        if upstream
+        else 'respond 404'
+    )
+    media_blocks = ''
+    s3_flag = ROOT / 'config/local-s3-root'
+    if s3_flag.exists():
+        s3_root = s3_flag.read_text().strip()
+        if not re.fullmatch(r'/opt/doan/data/[A-Za-z0-9._-]+', s3_root) or '..' in s3_root:
+            raise ValueError('Invalid local-s3-root: expected /opt/doan/data/<name>')
+        media_blocks = f'''  @public_media path /social-media/*
+  handle @public_media {{
+    root * {s3_root}
+    file_server
+  }}
+  @private_media path /post-private/*
+  handle @private_media {{
+    respond 403
+  }}
+'''
     return f'''{manifest['backend_host']} {{
   @api path /api/* /ws /ws/* /ws-notifications /ws-notifications/*
   handle @api {{
@@ -208,7 +420,7 @@ def caddy_config(manifest):
       header_up -Forwarded
     }}
   }}
-  handle {{
+{media_blocks}  handle {{
     {frontend}
   }}
 }}
@@ -226,6 +438,10 @@ def promote(release, manifest, log):
         existing = UNITS / ('doan-' + name + '.service')
         if existing.exists():
             shutil.copy2(existing, backup / existing.name)
+    has_frontend_unit = (release / 'units/doan-nextjs.service').is_file()
+    existing_frontend = UNITS / 'doan-nextjs.service'
+    if has_frontend_unit and existing_frontend.exists():
+        shutil.copy2(existing_frontend, backup / existing_frontend.name)
     for target in (ROOT / 'config/services.tsv', CADDY):
         shutil.copy2(target, backup / target.name)
     config_files = [ROOT/'env/alloy.env', ROOT/'config/config.alloy', ROOT/'config/kafka.properties']
@@ -264,6 +480,12 @@ def promote(release, manifest, log):
         for name in names:
             command(['systemctl', 'start', 'doan-' + name], log)
         health(services)
+        if has_frontend_unit:
+            command(['systemctl', 'enable', 'doan-nextjs.service'], log)
+            command(['systemctl', 'restart', 'doan-nextjs.service'], log)
+            upstream = parse_nextjs_upstream()
+            if upstream:
+                frontend_health(upstream[1])
         command(['systemctl', 'reload-or-restart', 'caddy'], log)
         atomic(ROOT / 'config/services.tsv', ''.join(f"{s['name']}\t{s['port']}\n" for s in services).encode(), 0o644)
         for name in set(previous) - set(names):
@@ -275,8 +497,19 @@ def promote(release, manifest, log):
                 command(['systemctl', 'stop'] + ['doan-' + n for n in names], log)
             except subprocess.CalledProcessError:
                 pass  # Restore previous units even when a new unit failed to load.
+            if has_frontend_unit:
+                try:
+                    command(['systemctl', 'stop', 'doan-nextjs.service'], log)
+                except subprocess.CalledProcessError:
+                    pass
             for name in set(names) - set(previous):
                 (UNITS / ('doan-' + name + '.service')).unlink(missing_ok=True)
+            if has_frontend_unit and not (backup / 'doan-nextjs.service').exists():
+                try:
+                    command(['systemctl', 'disable', 'doan-nextjs.service'], log)
+                except subprocess.CalledProcessError:
+                    pass
+                (UNITS / 'doan-nextjs.service').unlink(missing_ok=True)
             for file in backup.glob('*.service'):
                 shutil.copy2(file, UNITS / file.name)
             shutil.copy2(backup / 'services.tsv', ROOT / 'config/services.tsv')
@@ -289,6 +522,8 @@ def promote(release, manifest, log):
             command(['systemctl','restart','doan-kafka','doan-alloy'], log)
             for name in previous:
                 command(['systemctl', 'start', 'doan-' + name], log)
+            if has_frontend_unit and (backup / 'doan-nextjs.service').exists():
+                command(['systemctl', 'restart', 'doan-nextjs.service'], log)
             command(['systemctl', 'reload-or-restart', 'caddy'], log)
         raise
 
