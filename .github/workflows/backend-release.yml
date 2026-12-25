@@ -28,6 +28,8 @@ jobs:
     timeout-minutes: 30
     # TL must configure this environment and its Azure OIDC subject before enabling CD.
     environment: staging
+    env:
+      AZURE_BACKEND_REVIEW_WAIVER_SHA: ${{ vars.AZURE_BACKEND_REVIEW_WAIVER_SHA }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,7 +40,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Require successful main CI and a merged approved PR for this exact SHA
+      - name: Require successful main CI and merged PR review policy for this exact SHA
         id: revision
         env:
           GH_TOKEN: ${{ github.token }}
@@ -55,6 +57,27 @@ jobs:
         if: steps.revision.outputs.current == 'true'
         run: mvn -B -Pnative-runtime clean package -Dmaven.test.skip=true
 
+      - uses: actions/setup-node@v4
+        if: steps.revision.outputs.current == 'true'
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend-web/package-lock.json
+
+      - name: Build production Next.js UI for Azure VM
+        if: steps.revision.outputs.current == 'true'
+        working-directory: frontend-web
+        env:
+          GATEWAY_UPSTREAM: http://127.0.0.1:18080
+          NEXT_PUBLIC_API_BASE_URL: ''
+          NEXT_PUBLIC_WS_BASE_URL: ''
+          NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${{ secrets.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || vars.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
+          NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID: ${{ vars.NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID }}
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
       - name: Load backend environment from GitHub Secret
         if: steps.revision.outputs.current == 'true'
         shell: pwsh
@@ -65,18 +88,24 @@ jobs:
           New-Item -ItemType Directory -Force .runtime | Out-Null
           [IO.File]::WriteAllText("$PWD/.runtime/env.ps1", $env:BACKEND_ENV_PS1, [Text.UTF8Encoding]::new($false))
 
-      - name: Package CI-built backend JARs and runtime settings
+      - name: Package CI-built backend JARs, Next.js UI, and runtime settings
         if: steps.revision.outputs.current == 'true'
         env:
           REVISION: ${{ steps.revision.outputs.sha }}
           BACKEND_HOST: ${{ vars.AZURE_BACKEND_HOST }}
           PAGES_ORIGIN: ${{ vars.AZURE_PAGES_ORIGIN }}
+          GATEWAY_UPSTREAM: http://127.0.0.1:18080
+          NEXT_PUBLIC_API_BASE_URL: ''
+          NEXT_PUBLIC_WS_BASE_URL: ''
+          NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${{ secrets.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || vars.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
+          NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID: ${{ vars.NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID }}
         run: |
           python -m pip install --disable-pip-version-check PyYAML==6.0.2
           pwsh -NoProfile -File infra/azure/export-cloud-settings.ps1 -Output "$RUNNER_TEMP/cloud-settings.json"
           python infra/azure/package_backend.py --cloud-settings "$RUNNER_TEMP/cloud-settings.json" \
             --revision "$REVISION" --output "$RUNNER_TEMP/backend.tar.gz" \
-            --backend-host "$BACKEND_HOST" --pages-origin "$PAGES_ORIGIN"
+            --backend-host "$BACKEND_HOST" --pages-origin "$PAGES_ORIGIN" \
+            --frontend-dir frontend-web
 
       - uses: azure/login@v2
         if: steps.revision.outputs.current == 'true'
@@ -103,7 +132,7 @@ jobs:
           elif [ "${exists,,}" = "false" ]; then
             az storage blob upload --account-name "$AZURE_STORAGE_ACCOUNT" --container-name releases \
               --name "packages/$REVISION.tar.gz" --file "$RUNNER_TEMP/backend.tar.gz" \
-              --auth-mode login --overwrite false --only-show-errors --output none
+              --auth-mode login --overwrite false --max-connections 8 --only-show-errors --output none
           else
             echo "Cannot determine whether the immutable package exists."
             exit 1

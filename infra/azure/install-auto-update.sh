@@ -30,7 +30,7 @@ case "$updater_state" in
 esac
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install --no-install-recommends -y python3 openjdk-17-jre-headless postgresql-client curl
+apt-get install --no-install-recommends -y python3 python3.12-venv openjdk-17-jre-headless postgresql-client curl
 install -d -m 755 /opt/doan/deploy-agent /var/lib/doan-deploy /var/log/doan-deploy
 install -d -m 755 /opt/doan/bin
 install -m 700 "$script_dir/deploy_agent.py" /opt/doan/deploy-agent/deploy_agent.py
