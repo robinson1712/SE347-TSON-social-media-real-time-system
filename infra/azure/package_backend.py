@@ -127,9 +127,13 @@ def discover(root, cloud, pages_origin):
                 "CLOUD_POSTGRES_USERNAME": cloud.get(f"SUPABASE_{prefix}_USER") or required(cloud, "SUPABASE_DB_USER"),
                 "CLOUD_POSTGRES_PASSWORD": cloud.get(f"SUPABASE_{prefix}_PASSWORD") or required(cloud, "SUPABASE_DB_PASSWORD"),
                 "SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE": "0", "SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE": "2",
-                "SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT": "15000", "SPRING_DATASOURCE_HIKARI_VALIDATION_TIMEOUT": "5000",
+                "SPRING_DATASOURCE_HIKARI_VALIDATION_TIMEOUT": "5000",
                 "SPRING_DATASOURCE_HIKARI_IDLE_TIMEOUT": "60000",
             })
+            # auth-service sets hikari.data-source-properties; SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT
+            # triggers Spring Boot relaxed binding on getConnection() and seals the pool early (see Common.ps1).
+            if name != "auth-service":
+                env["SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT"] = "15000"
         elif store == "mongo":
             env["CLOUD_MONGODB_URI"] = required(cloud, extra.get("mongo_key", f"MONGODB_{prefix}_URI"))
         elif store:

@@ -83,6 +83,13 @@ class DiscoveryTests(unittest.TestCase):
         for service in services:
             if service['name']!='auth-service':self.assertNotIn('SMTP_PASSWORD',service['env'])
 
+    def test_auth_service_omits_hikari_connection_timeout_env(self):
+        services = package.discover(REPO, self.cloud(), 'https://example.pages.dev')
+        auth = next(s for s in services if s['name'] == 'auth-service')
+        post = next(s for s in services if s['name'] == 'post-service')
+        self.assertNotIn('SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT', auth['env'])
+        self.assertEqual(post['env'].get('SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT'), '15000')
+
     def test_current_repo_discovers_all_runnable_modules(self):
         services = package.discover(REPO, self.cloud(), 'https://example.pages.dev')
         pom=package.ET.parse(REPO/'pom.xml').getroot()

@@ -37,7 +37,22 @@ create schema if not exists sma_recommendation authorization sma_recommendation_
 
 revoke all on schema sma_auth, sma_user, sma_media, sma_post, sma_comment,
     sma_reaction, sma_fanpage, sma_moderation, sma_recommendation
-    from public, anon, authenticated;
+    from public;
+
+do $$
+declare
+    role_name text;
+begin
+    foreach role_name in array array['anon', 'authenticated'] loop
+        if exists (select 1 from pg_roles where rolname = role_name) then
+            execute format(
+                'revoke all on schema sma_auth, sma_user, sma_media, sma_post, sma_comment, sma_reaction, sma_fanpage, sma_moderation, sma_recommendation from %I',
+                role_name
+            );
+        end if;
+    end loop;
+end
+$$;
 
 grant usage, create on schema sma_auth to sma_auth_service;
 grant usage, create on schema sma_user to sma_user_service;
