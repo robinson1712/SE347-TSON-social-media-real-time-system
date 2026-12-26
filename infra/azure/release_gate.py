@@ -7,7 +7,7 @@ import re
 import subprocess
 
 
-def validate(run, repository, latest_sha, checkout_sha, pulls, reviews):
+def validate(run, repository, latest_sha, checkout_sha, pulls, reviews, review_waiver_sha=""):
     sha = run.get('head_sha', '')
     expected = {'name': 'CI/CD', 'path': '.github/workflows/ci-cd.yml',
                 'status': 'completed', 'conclusion': 'success', 'event': 'push', 'head_branch': 'main'}
@@ -40,7 +40,10 @@ def validate(run, repository, latest_sha, checkout_sha, pulls, reviews):
         if approved:
             return {'commit_sha': sha, 'ci_run_id': run['id'], 'pull_request': pull['number'],
                     'reviewed_head_sha': head, 'approved_by': sorted(approved)}
-    raise ValueError('No merged main PR with a current non-author approval and no outstanding changes requested')
+        if review_waiver_sha == sha:
+            return {'commit_sha': sha, 'ci_run_id': run['id'], 'pull_request': pull['number'],
+                    'pull_request_head_sha': head, 'review_waiver_sha': sha, 'approved_by': []}
+    raise ValueError('No merged main PR with a current non-author approval or exact-SHA review waiver and no outstanding changes requested')
 
 
 def api(endpoint, paginate=False):
@@ -64,7 +67,8 @@ def main():
     associated = api(f'repos/{repository}/commits/{sha}/pulls?per_page=100', paginate=True)
     pulls = [api(f"repos/{repository}/pulls/{int(pull['number'])}") for pull in associated]
     reviews = {pull['number']: api(f"repos/{repository}/pulls/{pull['number']}/reviews?per_page=100", paginate=True) for pull in pulls}
-    evidence = validate(run, repository, latest, checkout, pulls, reviews)
+    evidence = validate(run, repository, latest, checkout, pulls, reviews,
+                        review_waiver_sha=os.environ.get('AZURE_BACKEND_REVIEW_WAIVER_SHA', ''))
     Path(args.output).write_text(json.dumps(evidence, indent=2) + '\n')
     output = os.environ.get('GITHUB_OUTPUT')
     if output:
